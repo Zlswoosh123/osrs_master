@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 import functions2 as f2
+import runtime_vars as v
 
 
 def gfindWindow(data):  # Find window name and set as active
@@ -182,23 +183,9 @@ def click_image(
         "best_score": matches[0]["score"],
         "targets": targets,
     }
-
-while True:
-    # count = f2.Image_count('empty_slot.png')
-    # print(count)
-    # Click best match inside your inventory area (client-relative coords)
-    ok, info = click_image(
-        "bracelet.png",
-        threshold=0.80,
-        region=[624, 465, 814, 737],  # inventory bbox (client-relative)
-        debug=True
-    )
-
-    # # Click ALL matches found in a region (e.g., click all items of a kind)
-    # ok, info = click_image(
-    #     "some_item.png",
-    #     threshold=0.88,
-    #     region=[0, 0, 865, 830],
-    #     click_all=True,
-    #     debug=True
-    # )
+lap = 1
+if __name__ == "__main__":
+    while True:
+        f2.click_color_bgr_in_region(f2.DARK_YELLOW_BGR, tol=10)
+        # for obj in v.alch_list:
+        #     f2.alch_all_of_item(obj, debug=True)

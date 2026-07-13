@@ -209,7 +209,7 @@ if __name__ == "__main__":
     # --------- CHANGE TO RUN FOR AMOUNT OF HOURS ----------------
     Run_Duration_hours = 2
     # --------------------------------------------------------------------------------------------------
-    monster_list = ['chicken', 'guard', 'cow', 'monk', 'imp', 'skeleton', 'dwarf', 'giant frog', 'goblin']
+    monster_list = ['chicken', 'guard', 'cow', 'monk', 'imp', 'skeleton', 'dwarf', 'giant frog', 'goblin', 'chilled jelly']
 
-    powerattack_text('monk', Take_Human_Break=False, Run_Duration_hours=Run_Duration_hours)
+    powerattack_text('chilled jelly', Take_Human_Break=False, Run_Duration_hours=Run_Duration_hours)
     #os.system('shutdown -s -f')

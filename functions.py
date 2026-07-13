@@ -352,7 +352,7 @@ def Miner_Image_quick():
 def Image_to_Text(preprocess, image, parse_config='--psm 7'):
     # print('Starting image_to_text')
     resizeImage(image)
-    change_brown_black()
+    # change_brown_black()
     # construct the argument parse and parse the arguments
     image = cv2.imread('images/' + image)
     image = cv2.bitwise_not(image)
@@ -469,6 +469,11 @@ def screen_block(image):
 def change_brown_black():
     # Load the aerial image and convert to HSV colourspace
     image = cv2.imread("images/textshot.png")
+    print(image)
+
+    if image is None:
+        raise FileNotFoundError("Could not load mlm.png")
+
     safe_open(image, 'textshot.png')
     # hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     # define the list of boundaries

@@ -20,6 +20,7 @@ from functions import Image_to_Text
 from functions import invent_crop
 from functions import resizeImage
 from functions import resize_quick
+import functions2 as f2
 from PIL import ImageGrab
 
 from functions import random_breaks
@@ -666,6 +667,17 @@ def turn_in_cycle():
         if before is not None:
             if after < before:
                 print(f"[turn-in] Inventory decreased: {before} -> {after} ✔")
+                print('Dropping Gems now')
+                gem_list = ['gem_icon.png', 'gem_icon2.png', 'gem_icon3.png', 'gem_icon4.png', ]
+                for gem in gem_list:
+                    pyautogui.keyDown('shift')
+                    ok, info = f2.click_image(
+                        template_name=gem,
+                        threshold=0.65,
+                        region=[624, 465, 814, 737],  # inventory bbox (client-relative)
+                        debug=True
+                    )
+                    pyautogui.keyUp('shift')
                 return 1
             else:
                 print(f"[turn-in] WARNING: inventory not reduced ({before} -> {after}). Retrying deposit once…")
@@ -869,11 +881,13 @@ def powerminer_text(ore, num, Take_Human_Break=False, Run_Duration_hours=5):
     count = 0
     safety = 0
 
-    while time.time() < state.t_end:
+    while time.time() < state.t_end and f2.Image_count('mlm_error.png', left=22, top=665, right=521, bottom=782) == 0:
         # --- inventory visibility + decision logic ---
-        inventory = inv_count('mlm') #todo
+        # inventory = inv_count('mlm') #todo
+        inventory = 28 - f2.Image_count('empty_slot.png')
+        ore = f2.Image_count('mlm_ore.png')
         print('Inventory Count is: ', inventory)
-        if inventory == 0:
+        if inventory == 28 and ore == 0:
             # Try once to reveal inventory (prefer F1 if bound; Esc if you truly rely on it)
             with state.lock:
                 state.actions = 'opening inventory'
@@ -886,9 +900,11 @@ def powerminer_text(ore, num, Take_Human_Break=False, Run_Duration_hours=5):
                 pass
 
             # Prefer a specific tab key over Esc to avoid toggling closed; adjust if needed
+            pyautogui.press('F1')
+            time.sleep(0.3)
             pyautogui.press('esc')
             time.sleep(0.3)
-            inventory = count_mlm_ore()
+            inventory = 28 - f2.Image_count('empty_slot.png')
             inv_check += 1
 
             print(f"Inventory has {inventory} tracked ores")
@@ -933,10 +949,10 @@ def powerminer_text(ore, num, Take_Human_Break=False, Run_Duration_hours=5):
         resize_quick()
         resizeImage()
         functions.mlm_text()
-        mined_text_local = Image_to_Text('thresh', 'mlm.png')
+        mined_text_local = f2.Image_to_Text('thresh', 'mlm.png')
         # print('Mined text local is:', mined_text_local)
 
-        if mined_text_local.strip().lower().replace(",","") not in ('mining', 'mininq,', 'Mining', 'Mining,'):
+        if mined_text_local.strip().lower().replace(",","") not in ('mining', 'mininq,', 'Mining', 'Mining,') and inventory != 28:
             mined_text_local = 'Not Mining'
             # Find a target; may return None
             # new_spot = findarea_single(num, 150, 150)
@@ -966,7 +982,7 @@ actions = 'None'
 # mined_text = 'Not Mining'
 time_left = 0
 BANK_MODE = True          # set True to enable pop-up + manual banking flow
-BANK_THRESHOLD = 25       # trigger when inventory has 27 or more items
+BANK_THRESHOLD = 28       # trigger when inventory has 27 or more items
 #-------------------------------
 
 powerlist = ['tin', 'copper', 'coal', 'iron', 'gold', 'clay', 'red', 'green', 'amber']
@@ -991,6 +1007,6 @@ if __name__ == "__main__":
 
     # --------- CHANGE TO RUN FOR AMOUNT OF HOURS ----------------
     Run_Duration_hours = 4.5
-
                 # | ore | marker color | take break | how long to run for in hours
+
     powerminer_text(iron, red, Take_Human_Break=True, Run_Duration_hours=Run_Duration_hours)

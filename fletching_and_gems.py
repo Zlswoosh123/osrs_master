@@ -7,6 +7,7 @@ import yaml
 
 
 import functions
+import functions2
 
 global hwnd
 global iflag
@@ -70,7 +71,7 @@ def random_wait(a=.1, b=.3):
 
 
 if __name__ == "__main__":
-    t = (450//27) + 1
+    t = (5000//27) + 1
     flag = False # Determines if a second chisel is applied to gem to make tips
     while t > 0:
         move_mouse(125, 140, 120, 130) # move to first item in bank
@@ -116,7 +117,7 @@ if __name__ == "__main__":
         click_object()
         random_wait(.6, .75)
 
-        move_mouse(695, 710, 500, 515)  # move to 2nd obj in inv (nests)
+        move_mouse(*functions2.special_spots['empty'])  # move to 2nd obj in inv (nests)
         random_wait(.05, .2)
         click_object()
         random_wait(1, 1.2)
