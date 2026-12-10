@@ -37,7 +37,7 @@ except BaseException:
     core.printWindows()
     pass
 
-def find_tree():
+def find_resource():
     print('Looking for tree')
     if f2.click_color_bgr_in_region(target_bgr=f2.BLUE_BGR)[0] == False:
         f2.hop_worlds()
@@ -86,13 +86,6 @@ if __name__ == "__main__":
         print('empty_count is: ', empty_count)
         print('text_local is: ', text_local)
 
-        # green = f2.click_color_bgr_in_region(target_bgr=f2.GREEN_BGR, click=False, region=f2.SEARCH_REGION, tol = 20)[0]
-        # if green:
-        #     print('Forestry event detected!')
-        #     f2.click_color_bgr_in_region(target_bgr=f2.GREEN_BGR, click=True, tol = 20, region=f2.SEARCH_REGION, debug=True)
-        #     time.sleep(5)
-        #     green = f2.click_color_bgr_in_region(target_bgr=f2.GREEN_BGR, tol = 20, region = f2.SEARCH_REGION, click=False)[0]
-
         if time.time() > spec_timer and v.gem_spec:
             print('Spec time!')
             spec_wait = random.randint(310, 400)
@@ -107,7 +100,7 @@ if __name__ == "__main__":
             empty_count = f2.Image_count('empty_slot.png')
 
         if text_local.strip().lower().replace(",", "") not in ('mining', 'minin') and empty_count != 0:
-            find_tree()
+            find_resource()
             time.sleep(random.uniform(5,7))
 
         if empty_count != last_count:
@@ -119,7 +112,7 @@ if __name__ == "__main__":
         # only salvage if stuck for 20 seconds OR count == 0
         if (time.time() - last_change_time >= v.chop_delay) or empty_count == (28 - len(gem_exclude)):
             print("Delay met — clicking tree")
-            find_tree()
+            find_resource()
             last_change_time = time.time()  # reset timer after clicking
             stuck += 1
             time.sleep(15)

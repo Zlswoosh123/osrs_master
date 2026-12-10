@@ -1,3 +1,4 @@
+from random import randint
 
 import win32gui
 import numpy as np
@@ -8,9 +9,9 @@ import time
 import functions
 import core
 import yaml
-from functions import screen_Image
-from functions import safe_open
-from functions import double_random
+import functions2 as f2
+from functions2 import PURPLE_BGR, DARK_YELLOW_BGR, expanding_color_search, SEARCH_REGION_WEST, random_wait
+import runtime_vars as v
 
 # Variables
 global hwnd
@@ -56,129 +57,118 @@ except BaseException:
     print(BaseException)
     pass
 
-
-fish_lower = [110, 100, 0] # 00FFFF
-fish_upper = [195, 180, 60]
-blue_lower = [120, 20, 20] # 1300FF #stored: blue_lower = [90, 10, 20] # 1300FF
-blue_upper = [150, 210, 90] # blue_upper = [130, 200, 80]
-# extra blue values? purple_lower = [140, 20, 30] # FF00FF # store: purple_lower = [140, 20, 20] # FF00FF
-# purple_upper = [180, 150, 60]
-yellow_lower = [0, 100, 150] # #FFFF00
-yellow_upper = [50, 255, 255]
-red_lower = [0, 150, 125] # FF0000
-red_upper = [0, 255, 255]
-yellow, red, blue = [yellow_lower, yellow_upper], [red_lower, red_upper],[blue_lower, blue_upper]
-black_lower = [0, 0, 0] # 000000
-black_upper = [255, 255, 255]
-purple_lower = [120, 0, 100]
-purple_upper = [220, 100, 200] # done?
-green_lower = [50, 100, 0] 	# 00FF00
-green_upper = [65, 180, 60]
-def find_fish(showCoords=False, left=0, top=0, right=800, bottom=800, boundaries=[(fish_lower, fish_upper)]):
-    global window
-    functions.screen_Image(left, top, right, bottom) # take screenshot
-    screen_Image(0, 0, 800, 800)
-    image = cv2.imread('images/screenshot.png')
-    safe_open(image, 'screenshot.png')
-    functions.screen_block(image) # block out inventory, chat, and map
-    cv2.imshow('Image', image)
-    cv2.waitKey(0)
-    cv2.destroyAllWindows()
-
-    # loop over the boundaries
-    for (lower, upper) in boundaries:
-        # create NumPy arrays from the boundaries
-        lower = np.array(lower, dtype="uint8")
-        upper = np.array(upper, dtype="uint8")
-        safe_open(image, 'screenshot.png')
-        # find the colors within the specified boundaries and apply the mask
-        print(f'image before mask is {image}')
-        contours = ""
-        if image is not None:
-            mask = cv2.inRange(image, lower, upper)
-            # Apply morphological operations to remove small white dots
-            kernel = np.ones((1, 1), np.uint8)
-            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-
-            # Apply mask threshold and find contours
-            ret, thresh = cv2.threshold(mask, 0, 255, cv2.THRESH_BINARY)
-            contours, hierarchy = cv2.findContours(thresh, cv2.RETR_TREE, cv2.CHAIN_APPROX_NONE)
-
-            # Create a blank image with the same size as the original image
-            filled_image = np.zeros_like(image)
-
-            # Draw and fill contours on the blank image
-            cv2.drawContours(filled_image, contours, -1, (255, 255, 255), thickness=cv2.FILLED)
-            cv2.imshow('filled', filled_image)
-            # Visualize the mask
-            # cv2.imshow('Mask', mask)
-            cv2.waitKey(0)
-            cv2.destroyAllWindows()
-    if len(contours) != 0:
-        c = max(contours, key=cv2.contourArea)
-        x, y, w, h = cv2.boundingRect(c)
-        print(f'Coords: x is:{x}, y is:{y}, w is:{w}, h is:{h}')
-        whalf = max(round(w / 2), 1)
-        hhalf = max(round(h / 2), 1)
-        x = random.randrange(x + 5, x + max(whalf - 5, 6)) + left  # 950,960
-        y = random.randrange(y + 5, y + max(hhalf - 5, 6)) + top - 5 # 490,500
-        b = random.uniform(0.2, 0.4)
-        pyautogui.moveTo(x, y, duration=b)
-        b = random.uniform(0.01, 0.05)
-        pyautogui.click(duration=b)
-        return (x, y)
+def click_next_step(color = f2.BLUE_BGR, obstacle = 1):
+    print('We are looking for obstacle: ', obstacle, '. Color is: ', color)
+    if f2.click_color_bgr_in_region(target_bgr= f2.YELLOW_BGR, region=f2.SEARCH_REGION_1, click=False)[0] == True and obstacle != 1:
+        f2.click_color_multi(target_bgr=f2.YELLOW_BGR, region=f2.SEARCH_REGION_1,min_clicks=2, max_clicks=3)
+        time.sleep(3.6)
+        if f2.click_color_bgr_in_region(target_bgr=f2.YELLOW_BGR, region=f2.SEARCH_REGION_1, click=False)[0] == False:
+            print('Successful Click! Advancing color')
+            if obstacle == 5:
+                color, obstacle = advance_color(color, obstacle)
+            color, obstacle = advance_color(color, obstacle)
+            time.sleep(.6)
+            return color, obstacle
+        return color, obstacle
     else:
-        print('No contours found!')
-        return False
+        if f2.expanding_color_search(color, min_clicks=2, max_clicks=3):
+            roll = random.randint(1,15)
+            if roll == 1:
+                wait = random.uniform(3,8)
+            elif roll in [2,3,4,5]:
+                wait = random.uniform(.6, 1.8)
+            else:
+                wait = 0.0001
+            print('Roll is: ', roll, '. We are waiting for: ', wait)
+            print('We found and clicked the obstacle: ', color)
+            # f2.random_wait(obstacle_wait[obstacle], obstacle_wait[obstacle] + wait)
+            time.sleep(obstacle_wait[obstacle] + wait)
+            color, obstacle = advance_color(color, obstacle) # remove if needed
+            # if f2.click_color_bgr_in_region(target_bgr= color, region=f2.SEARCH_REGION_ZOOMED, click=False)[0] == False:
+            #     print('Successful Click! Advancing color')
+            #     color, obstacle = advance_color(color, obstacle)
+            # else:
+            #     print('Uhoh I think we misclicked, not advancing color')
+            return color, obstacle
+        else:
+            print('Warning! No obstacle found! Retrying')
+            # obstacle = obstacle - 3
+            # color = color_dict[obstacle]
+            return False
+            # return color, obstacle
 
-def timer_countdown():
-    global Run_Duration_hours
-    global timer_log
-    global inv_cap
-    t_end = time.time() + (60 * 60 * Run_Duration_hours)
-    #print(t_end)
-    final = round((60 * 60 * Run_Duration_hours) / 1)
-    #print(final)
-    for i in range(final):
-        # the exact output you're looking for:
-        if timer_log % 10 == 0:
-            print(bcolors.OK + f'\r[%-10s] %d%%' % ('='*round((i/final)*10), round((i/final)*100)), f'time left: {(t_end - time.time())/60 :.2f} mins', end='')
-        timer_log += 1
+def reset():
+    print('Fell on 3! Resetting!')
+    next = f2.BLUE_BGR
+    obstacle = 1
+    return next, obstacle
+
+def click_portal():
+    pass
+
+def advance_color(current_color = f2.BLUE_BGR, obstacle = 1):
+    print('Advancing obstacle and color. Before value is: ', obstacle)
+    obstacle += 1
+    if obstacle == 13:
+        obstacle = 1
+        f2.random_afk_roll(15, 45, 140)
+    current_color = color_dict[obstacle]
+    return current_color, obstacle
+    # if current_color == f2.BLUE_BGR:
+    #     current_color = f2.PINK_BGR
+    #     print('New Color and obstacle are: ', obstacle,'. Color: ', current_color)
+    #     return current_color, obstacle
+    # if current_color == f2.PINK_BGR:
+    #     current_color = f2.GREEN_BGR
+    #     print('New Color and obstacle are: ', obstacle, '. Color: ', current_color)
+    #     return current_color, obstacle
+    # if current_color == f2.GREEN_BGR:
+    #     current_color = f2.ORANGE_BGR
+    #     print('New Color and obstacle are: ', obstacle, '. Color: ', current_color)
+    #     return current_color, obstacle
+    # if current_color == f2.ORANGE_BGR:
+    #     current_color = f2.BLUE_BGR
+    #     print('New Color and obstacle are: ', obstacle, '. Color: ', current_color)
+    #     return current_color, obstacle
 
 
-def agility_run( Run_Duration_hours):
-    t_end = time.time() + (60 * 60 * Run_Duration_hours)
-    while time.time() < t_end:
-        screen_Image(0, 0, 800, 800)
-        find_fish(boundaries=[(fish_lower, fish_upper)])
-        # find_fish(boundaries=[(red_lower, red_upper)])
-        time.sleep(double_random(3,5))
-        screen_Image(0, 0, 800, 800)
-        find_fish(boundaries=[(yellow_lower, yellow_upper)])
-        time.sleep(double_random(3,5))
-        screen_Image(0, 0, 800, 800)
-        find_fish(boundaries=[(purple_lower, purple_upper)])
-        time.sleep(double_random(3,5))
-def rand_click(xrand, yrand):
-    xrand = random.randrange(100, 450)
-    yrand = random.randrange(250, 600)
-    return xrand, yrand
-
+obstacle_wait = [0, 7.2, 11.4, 3.6, 3, 3, 2.4, 7.2, 4.8, 6, 6, 5.4, 7.2]
+color_dict = {1: f2.BLUE_BGR,
+              2: f2.PINK_BGR,
+              3: f2.GREEN_BGR,
+              4: f2.ORANGE_BGR,
+              5: f2.GREEN_BGR,
+              6: f2.PINK_BGR,
+              7: f2.GREEN_BGR,
+              8: f2.ORANGE_BGR,
+              9: f2.BLUE_BGR,
+              10: f2.PINK_BGR,
+              11: f2.GREEN_BGR,
+              12: f2.ORANGE_BGR,
+              }
+# blue, pink, green, orange, fail on 3 and 8
+t_end = time.time() + (60 * 60 * v.run_duration_hours)
 if __name__ == "__main__":
-    print(f'window is {window}')
-    xrand = 0
-    yrand = 0
-    xrand, yrand = rand_click(xrand, yrand)
-    print(f'xrand is {xrand}')
-    print(f'yrand is {yrand}')
-    time.sleep(1)
-    screen_Image(0, 0, 555, 660)
-    x = xrand
-    print(f'Right click x cord is: {x}')
-    y = yrand
-    print(f'Right click y cord is: {y}')
-    pyautogui.click(x, y, button='right')
-    # --------- CHANGE TO RUN FOR AMOUNT OF HOURS ----------------
-    Run_Duration_hours = random.uniform(4.5, 5.5)
-    agility_run(Run_Duration_hours=Run_Duration_hours)
+    next = f2.BLUE_BGR
+    obstacle = 1
+    while time.time() < t_end:
+        if obstacle in [2, 3, 4] and f2.click_color_bgr_in_region(f2.PURPLE_BGR, click=False, region=f2.SEARCH_REGION, tol=10)[0] == True:
+            time.sleep(1)
+            next, obstacle = reset()
+            time.sleep(3)
+            f2.click_color_multi(f2.RED_BGR, region= SEARCH_REGION_WEST, min_clicks=2, max_clicks=3)
+            # expanding_color_search(f2.RED_BGR)
+            time.sleep(6)
+
+        if obstacle in [9] and f2.click_color_bgr_in_region(f2.PURPLE_BGR, region = f2.SEARCH_REGION_2)[0] == True:
+            print('We fell! Going back up the ladder')
+            time.sleep(3)
+            f2.click_color_multi(f2.PURPLE_BGR, min_clicks=2, max_clicks=3)
+            # expanding_color_search(f2.PURPLE_BGR)
+            time.sleep(5)
+        next, obstacle = click_next_step(next, obstacle)
+        f2.random_afk_roll(100, 10, 45)
+
+
+
+

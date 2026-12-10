@@ -274,11 +274,13 @@ def withdraw_ore(lap, ore = 'mithril', gold = False):
     time.sleep(1)
     count = 0
     retry = 0
-    if lap != 1:
+    # if lap != 1:
+    if v.gold:
         move_mouse(*f2.inventory_spots[0], click=True)  # move to first obj in inv (load coal sack)
-        random_wait(.1, .3)
+    random_wait(.1, .3)
+    print('Refilling coal sack')
     move_mouse(*f2.inventory_spots[0], click = True)  # move to first obj in inv (load coal sack)
-    time.sleep(.5)
+    time.sleep(1)
     while count < 27:
         if not gold:
             if ore == 'mithril':
@@ -312,21 +314,20 @@ def withdraw_ore(lap, ore = 'mithril', gold = False):
             if retry >= 5:
                 break
         else:
-            if ore == 'mithril':
+            if ore == 'mithril':  #todo fix
                 # if lap > 3:
                 #     lap = lap - 3
                 if lap % 2 == 0:
                     move_mouse(*f2.bank_spots[0], click = True) # move to first item in bank (grab ore)
                 else:
-                    move_mouse(*f2.bank_spots[2], click = True) # move to 2nd item in bank (grab gold)
-
+                    move_mouse(*f2.bank_spots[2], click = True) # move to 3rd item in bank (grab gold)
             # if ore == 'iron':
             #     if lap % 2 == 0:
             #         move_mouse(*f2.bank_spots[0], click = True)  # move to first item in bank (grab ore)
             #     else:
             #         move_mouse(*f2.bank_spots[2], click = True) # move to 2nd item in bank (grab gold)
 
-            if ore == 'adamant':
+            if ore == 'adamant':  #todo fix
                 if lap % 3 == 0:
                     move_mouse(*f2.bank_spots[0], click = True)  # move to first item in bank (grab ore)
                 else:
@@ -554,9 +555,9 @@ if __name__ == "__main__":
     # while True:
     #     count = inv_count('coal_ore') + inv_count('gold_ore')
     #     print(count)
-    print('Must have coal sack for this to work.')
+    print('Must have coal sack in slot 1 for this to work.')
     print('Ensure ore is in first slot, coal in second, gold in third (if applicable)')
-    print('Start in the bank interface with ice gloves equipped (gold gaunts in inv)')
+    print('Start in the bank interface with ice gloves equipped (gold gaunts in inv, slot 2 )')
     print('If gold is enabled, ensure a batch (26 coal) is already inside')
     Run_Duration_hours = v.run_duration_hours
     t_end = time.time() + (60 * 60 * Run_Duration_hours)
@@ -590,7 +591,9 @@ if __name__ == "__main__":
                 pickup_bars(gold=v.gold)
 
             if ore == 'adamant':
-                if lap % 2 == 0:
+                if lap % 2 == 0 and not v.gold:
+                    pickup_bars(gold=v.gold)
+                if lap % 3 == 0 and v.gold:
                     pickup_bars(gold=v.gold)
 
             if ore == 'rune':

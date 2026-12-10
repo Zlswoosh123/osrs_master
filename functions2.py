@@ -25,44 +25,48 @@ DARK_BLUE_BGR = (181, 0, 0)
 DARK_PINK = (153, 1 , 162)
 
 SEARCH_REGION = [0, 180, 600, 635]
-ACTIVE_BOUNDS = (SEARCH_REGION[0], SEARCH_REGION[1], SEARCH_REGION[2], SEARCH_REGION[3])
+SEARCH_REGION_1 = [370, 370, 465, 450]
+SEARCH_REGION_2 = [210, 300, 510, 530]
+SEARCH_REGION_3 = [105, 240, 550, 585]
+SEARCH_REGION_ZOOMED = [390,390,440,450]
+SEARCH_REGION_WEST = [0, 180, 400, 635]
 
 inventory_spots = [
-    (641, 668, 495, 500),  # Spot 1
+    (645, 668, 495, 500),  # Spot 1
     (693, 703, 495, 500),  # Spot 2
     (736, 746, 495, 500),  # Spot 3
     (779, 789, 495, 500),  # Spot 4
-    (641, 668, 533, 540),  # Spot 5
+    (645, 668, 533, 540),  # Spot 5
     (693, 703, 533, 540),  # Spot 6
     (736, 746, 533, 540),  # Spot 7
     (779, 789, 533, 540),  # Spot 8
-    (641, 668, 568, 575),  # Spot 9
+    (645, 668, 568, 575),  # Spot 9
     (693, 703, 568, 575),  # Spot 10
     (736, 746, 568, 575),  # Spot 11
     (779, 789, 568, 575),  # Spot 12
-    (641, 668, 603, 610),  # Spot 13
+    (645, 668, 603, 610),  # Spot 13
     (693, 703, 603, 610),  # Spot 14
     (736, 746, 603, 610),  # Spot 15
     (779, 789, 603, 610),  # Spot 16
-    (641, 668, 638, 645),  # Spot 17
+    (645, 668, 638, 645),  # Spot 17
     (693, 703, 638, 645),  # Spot 18
     (736, 746, 638, 645),  # Spot 19
     (779, 789, 638, 645),  # Spot 20
-    (641, 668, 673, 680),  # Spot 21
+    (645, 668, 673, 680),  # Spot 21
     (693, 703, 673, 680),  # Spot 22
     (736, 746, 673, 680),  # Spot 23
     (779, 789, 673, 680),  # Spot 24
-    (641, 668, 708, 715),  # Spot 25
+    (645, 668, 708, 715),  # Spot 25
     (693, 703, 708, 715),  # Spot 26
     (736, 746, 708, 715),  # Spot 27
     (779, 789, 708, 715),  # Spot 28
 ]
 
 bank_spots = [
-    (125, 140, 120,130), # Spot 1
-    (175, 190, 120, 130), # Spot 2
-    (226, 235, 120, 130), # Spot 3
-    (273, 283, 120, 130), # Spot 3
+    (128, 140, 120,128), # Spot 1
+    (175, 190, 120, 128), # Spot 2
+    (226, 235, 120, 128), # Spot 3
+    (273, 283, 120, 128), # Spot 4
 ]
 
 shop_spots = {
@@ -511,12 +515,12 @@ def move_mouse_alt(x1, y1, x2, y2, click=False, type='left', min_wait = .15, max
 
 def click_color_bgr_in_region(
     target_bgr=(255,173,0),          # teal in BGR (FF00ADFF -> ARGB -> BGR)
-    tol=45,                           # per-channel tolerance (try 45–60 while tuning)
+    tol=20,                           # per-channel tolerance (try 45–60 while tuning)
     region=SEARCH_REGION,                      # [l,t,r,b] client-relative (None = whole client)
     min_area=30,                      # accept small blobs; we'll still click centroid fallback
     max_tries=3,
     morph_kernel=3,
-    post_click_sleep=(0.45, 0.9),
+    post_click_sleep=(0.01, 0.011),
     debug=False,
     use_hsv=True,
     click = True
@@ -540,8 +544,8 @@ def click_color_bgr_in_region(
             tH, tS, tV = cv2.cvtColor(tgt, cv2.COLOR_BGR2HSV)[0, 0]
             tH, tS, tV = int(tH), int(tS), int(tV)  # avoid uint8 overflow
             h_tol = 10
-            s_tol = max(50, tol)
-            v_tol = max(50, tol)
+            s_tol = max(10, tol)
+            v_tol = max(10, tol)
             h_lo, h_hi = tH - h_tol, tH + h_tol
             s_lo, s_hi = max(0, tS - s_tol), min(255, tS + s_tol)
             v_lo, v_hi = max(0, tV - v_tol), min(255, tV + v_tol)
@@ -659,6 +663,36 @@ def click_color_bgr_in_region(
 
     return False, last_info
 
+def click_color_multi(
+    target_bgr=(255,173,0),          # teal in BGR (FF00ADFF -> ARGB -> BGR)
+    tol=20,                           # per-channel tolerance (try 45–60 while tuning)
+    region=SEARCH_REGION,                      # [l,t,r,b] client-relative (None = whole client)
+    min_area=30,                      # accept small blobs; we'll still click centroid fallback
+    max_tries=3,
+    morph_kernel=3,
+    post_click_sleep=(0.01, 0.011),
+    debug=False,
+    use_hsv=True, # set True if BGR path is flaky
+    click = True,
+    min_clicks = 1,
+    max_clicks = 3
+):
+    clicks = random.randint(min_clicks, max_clicks)
+    for i in range(clicks):
+        wait = random.uniform(.025,.17)
+        click_color_bgr_in_region(
+            target_bgr=target_bgr,
+            tol = tol,
+            region=region,
+            min_area=min_area,
+            max_tries=max_tries,
+            morph_kernel=morph_kernel,
+            post_click_sleep=post_click_sleep,
+            debug=debug,
+            use_hsv=use_hsv,
+            click=click
+        )
+        time.sleep(wait)
 
 def inv_count(name, threshhold = .8):
     return Image_count(name, threshold=threshhold, left=0, top=0, right=810, bottom=750)
@@ -762,6 +796,56 @@ def Image_to_Text(preprocess, image, parse_config='--psm 7'):
     functions.os.remove(filename)
     return text
 
+def resizeImageNew(image):
+    img = cv2.imread('images/' + image)
+
+    enhanced = cv2.resize(
+        img,
+        None,
+        fx=5,
+        fy=5,
+        interpolation=cv2.INTER_NEAREST
+    )
+
+    cv2.imwrite(
+        'images/' + image + '_enhanced.png',
+        enhanced
+    )
+
+def Image_to_Number(
+    preprocess,
+    image,
+    parse_config='--psm 8 -c tessedit_char_whitelist=0123456789'
+):
+    resizeImage(image)
+
+    img = cv2.imread('images/' + image + '_enhanced.png')
+
+    # Convert image to HSV
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+
+    # Separate channels
+    h, s, v = cv2.split(hsv)
+
+    # Keep pixels that are colorful and reasonably bright
+    gray = (
+        (s > 140) &
+        (v > 120)
+    ).astype(np.uint8) * 255
+
+    filename = "{}.png".format(functions.os.getpid())
+    cv2.imwrite(filename, gray)
+
+    with functions.Image.open(filename) as im:
+        text = functions.pytesseract.image_to_string(
+            im,
+            config=parse_config
+        )
+
+    functions.os.remove(filename)
+
+    return text.strip()
+
 def first_bank_item(click=True):
     move_mouse(125, 140, 120, 130, click=click)  # move to first item in bank
 
@@ -828,3 +912,41 @@ def alch_all_of_item(
             # No item found, click away to exit high alch
             move_mouse(610, 611, 765, 766, click=True)
             state = False
+
+def read_hp():
+    screen_Image(616, 88, 636, 105, 'hp.png')
+
+    hp = Image_to_Number(
+        'thresh',
+        'hp.png',
+        '--psm 8 -c tessedit_char_whitelist=0123456789'
+    )
+
+    hp = ''.join(filter(str.isdigit, hp))
+
+    return int(hp) if hp else None
+
+def expanding_color_search(color=BLUE_BGR, min_clicks = 1, max_clicks = 3):
+    SEARCH_LIST = [
+        SEARCH_REGION_1,
+        SEARCH_REGION_2,
+        SEARCH_REGION_3,
+        SEARCH_REGION
+    ]
+
+    for i, region in enumerate(SEARCH_LIST):
+        if click_color_bgr_in_region(
+            target_bgr=color,
+            region=region,
+            click = False
+        )[0]:
+            click_color_multi(
+                target_bgr=color,
+                region=region,
+                min_clicks=min_clicks,
+                max_clicks=max_clicks)
+            print('Found color in Search:', i, ',', region)
+            return True
+        else:
+            print('Did not find color in Search:', i, ',', region)
+    return False

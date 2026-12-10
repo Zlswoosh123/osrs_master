@@ -4,6 +4,7 @@ import pyautogui
 import win32gui
 import core
 import yaml
+import functions2 as f2
 
 
 import functions
@@ -60,7 +61,7 @@ if __name__ == "__main__": # Fixed version for vm
     x1, y1 = 423, 530  # Position of the knight
     x2, y2 = 654, 501  # Position of coin pouch
     clicks_per_cycle = random.randint(80,98)  # Number of pickpockets per cycle
-    max_repeats = 4  # Maximum number of full pickpocket+pouch cycles
+    max_repeats = 18  # Maximum number of full pickpocket+pouch cycles
 
     # --- LOOP ---
     try:
@@ -71,7 +72,7 @@ if __name__ == "__main__": # Fixed version for vm
 
             # Click the knight multiple times
             for i in range(clicks_per_cycle):
-                pyautogui.click(x1, y1)
+                f2.click_color_bgr_in_region(target_bgr=f2.BLUE_BGR)
                 delay = random.uniform(0.5, 1.25)
                 time.sleep(delay)
                 print('Clicked ', i, 'times out of ', clicks_per_cycle, ' on cycle ', cycle + 1, ' of ', max_repeats)
@@ -81,6 +82,11 @@ if __name__ == "__main__": # Fixed version for vm
             pyautogui.click(x2, y2)
             time.sleep(random.uniform(0.6, 1.2))  # Optional delay before next cycle
             clicks_per_cycle = random.randint(80, 98)
+            f2.click_color_bgr_in_region(f2.GREEN_BGR, region=f2.inv_region)
+            time.sleep(1.8)
+            if cycle % 3 == 0:
+                f2.click_color_bgr_in_region(f2.GREEN_BGR, region=f2.inv_region)
+            f2.random_afk_roll(12, 30, 150)
 
         print("Done. All cycles completed.")
 

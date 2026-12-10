@@ -19,6 +19,7 @@ newTime_break = False
 global timer
 global timer_break
 global ibreak
+import functions2 as f2
 
 
 
@@ -58,7 +59,7 @@ def random_wait(a=.1, b=.3):
 
 
 if __name__ == "__main__": # Fixed version for vm
-    t = (781//28) + 1
+    t = (296//28) + 1
     while t > 0:
         wait_roll = random.randint(1,4000)
         wait_time_long = random.randint(45,260)
@@ -92,15 +93,11 @@ if __name__ == "__main__": # Fixed version for vm
                 s = random.uniform(0, 0.07)
                 f2.move_mouse(*inventory_spots[i], s, min_wait=.05, max_wait=.2)
 
+        f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR, region=(0, 180, 600, 635),
+                                     click=True)  # click banker (pink)
+        f2.random_wait(.6, 4)
 
-        move_mouse(425, 430, 345, 365)  # move to banker center screen
-        random_wait(.05, .2)
-        click_object()
-        random_wait(.45,.65)
-
-        move_mouse(480, 490, 625, 635)  # empty all
-        random_wait(.05, .2)
-        click_object()
-        random_wait(.05, .2)
+        f2.move_mouse(*f2.special_spots['empty'], click=True)  # empty all
+        f2.random_wait(.7, 3)
         t -= 1
         print(f'{t} actions remaining')
