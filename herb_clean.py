@@ -5,10 +5,12 @@ import win32gui
 import core
 import yaml
 import functions2 as f2
+import runtime_vars as v
 
 
 import functions
 from functions import inventory_spots, move_mouse, click_object
+from functions2 import special_spots
 
 global hwnd
 global iflag
@@ -56,42 +58,85 @@ def random_wait(a=.1, b=.3):
     c = random.uniform(a, b)
     time.sleep(c)
 
+def spell_check():
+    functions.screen_Image(620, 470, 816, 730, 'spells.png')
+    spell = functions.image_count('spells.png', 'degrime.png')
+    if spell > 0:
+        print('We see the spell, continuing script')
+        return True
+    if spell == 0:
+        pyautogui.press('escape')
+        random_wait(.1,.8)
+        pyautogui.press('f6')
+        functions.screen_Image(620, 470, 816, 730, 'spells.png')
+        check2 = functions.image_count('spells.png', 'degrime.png')
+        if check2 > 0:
+            print('We see the spell, continuing script')
+            return True
+        elif check2 == 0:
+            print('Check2 did not find spell, terminating script')
+            return False
+        else:
+            print('Something weird with check2 happened, exiting')
+            return False
 
+
+
+t_end = time.time() + (60 * 60 * v.run_duration_hours)
+mode = 'spell'  #manual or spell
+failsafe= False
 
 if __name__ == "__main__": # Fixed version for vm
-    t = (296//28) + 1
-    while t > 0:
-        wait_roll = random.randint(1,4000)
+    t = (4000//28) + 1
+    while t > 0 and time.time() < t_end and failsafe == False:
+        wait_roll = random.randint(1,100)
         wait_time_long = random.randint(45,260)
         wait_time_short = random.randint(15, 60)
         print(f'The anti-ban dice have been thrown! You rolled a {wait_roll}')
-        if wait_roll == 500:
+        if wait_roll <= 1:
             print(f'Weve initiated a long wait for anti-ban for {wait_time_long}s')
             time.sleep(wait_time_long)
             n = 5
-        elif wait_roll % 800 == 0:
+        elif wait_roll >= 93:
             print(f'Weve initiated a short wait for anti-ban for {wait_time_short}s')
             time.sleep(wait_time_short)
             n = 5
         else:
             pass
 
-        dur = random.uniform(0.1, 0.25)
+        dur = random.uniform(0.1, 0.38)
         move_mouse(130, 140, 117, 127, dur)  # move to first obj in tab (nest)
-        random_wait(.05, .2)
+        if wait_roll > 90:
+            random_wait(.5, 2)
+        else:
+            random_wait(.05, .2)
+
         click_object() # withdraw nest
-        random_wait()
+        if wait_roll > 90:
+            random_wait(.5, 2)
+        else:
+            random_wait()
         pyautogui.press('escape')
         # click herbs here
-        nums = [0,1,4,5,8,9,12,13,16,17,20,21,24,25]
-        for i in range(28):  # pattern 1
-            if i in nums:
-                s = random.uniform(0, 0.07)
-                f2.move_mouse(*inventory_spots[i], s, min_wait=.05, max_wait=.2)
-        for i in range(28):  # pattern 2
-            if i not in nums:
-                s = random.uniform(0, 0.07)
-                f2.move_mouse(*inventory_spots[i], s, min_wait=.05, max_wait=.2)
+        if mode == 'manual':
+            nums = [0,1,4,5,8,9,12,13,16,17,20,21,24,25]
+            for i in range(28):  # pattern 1
+                if i in nums:
+                    s = random.uniform(0, 0.07)
+                    f2.move_mouse(*inventory_spots[i], min_wait=.05, max_wait=.2)
+            for i in range(28):  # pattern 2
+                if i not in nums:
+                    s = random.uniform(0, 0.07)
+                    f2.move_mouse(*inventory_spots[i], min_wait=.05, max_wait=.2)
+        if mode == 'spell':
+            check = spell_check()
+            if check:
+                random_wait(.1,.3)
+                f2.move_mouse(*f2.special_spots['degrime'], click=True, min_wait=.05, max_wait=.2)
+                random_wait(5.2, 6.1)
+            else:
+                print('Couldnt find spell, triggered failsafe')
+                failsafe = True
 
         f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR, region=(0, 180, 600, 635),
                                      click=True)  # click banker (pink)

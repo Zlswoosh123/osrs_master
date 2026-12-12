@@ -76,7 +76,8 @@ shop_spots = {
 special_spots = {
     'empty':(480, 490, 625, 635),
     'spec_orb':(675, 687, 175, 188),
-    'empty_deposit_box':(180, 195, 457, 472)
+    'empty_deposit_box':(180, 195, 457, 472),
+    'degrime':(763, 773, 606, 618)  # (763, 773, 606, 618)
 } # call using: move_mouse(*special_spots["empty"])
 
 worlds = [303, 304, 305, 306, 307, 310, 311, 312, 313, 314, 315, 317, 319, 320, 321, 322, 323,

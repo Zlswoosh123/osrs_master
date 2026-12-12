@@ -127,14 +127,13 @@ def main():
         print(exc)
         return
 
-    worlds = f2.worlds_us
+    worlds = f2.worlds_us[50:]
     message_mode = "main"
 
     main_messages = [
-        "Yoyo bankstanding people, I bring new music to grind to for the interested",
-        "I produce the music myself and its actually solid if you like the genre",
-        "For EDM Fans here, checkout 'Fire in the Sound - Songs of Siren' (all platforms)",
-        "Much love for any subs if you enjoy the music. Ty for the time and gl grinding",
+        "Happy Friday 'Scapers, I bring some new chill music to grind to",
+        "For Lofi Fans, check 'Work and Study Lofi - Songs of Siren' on yt",
+        "Much love for subs if you vibe with it. Ty for the time and enjoy the weekend",
     ]
 
     side_messages = [
@@ -165,7 +164,7 @@ def main():
 
             if message_mode == "main":
                 send_messages(main_messages, delay_between=3)
-                random_wait_interruptible(16, 24)
+                random_wait_interruptible(20, 25)
 
             elif message_mode == "side":
                 send_messages(side_messages, delay_between=5)
