@@ -87,7 +87,7 @@ mode = 'spell'  #manual or spell
 failsafe= False
 
 if __name__ == "__main__": # Fixed version for vm
-    t = (4000//28) + 1
+    t = (10000//28) + 1
     while t > 0 and time.time() < t_end and failsafe == False:
         wait_roll = random.randint(1,100)
         wait_time_long = random.randint(45,260)
