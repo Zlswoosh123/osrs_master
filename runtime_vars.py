@@ -1,5 +1,5 @@
 # General
-run_duration_hours = 1
+run_duration_hours = 5
 breaks = False
 exclude = [0, 1, 2, 26, 27]
 
