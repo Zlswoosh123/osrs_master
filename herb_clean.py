@@ -87,7 +87,7 @@ mode = 'spell'  #manual or spell
 failsafe= False
 
 if __name__ == "__main__": # Fixed version for vm
-    t = (10000//28) + 1
+    t = (20000//28) + 1
     while t > 0 and time.time() < t_end and failsafe == False:
         wait_roll = random.randint(1,100)
         wait_time_long = random.randint(45,260)
@@ -97,7 +97,7 @@ if __name__ == "__main__": # Fixed version for vm
             print(f'Weve initiated a long wait for anti-ban for {wait_time_long}s')
             time.sleep(wait_time_long)
             n = 5
-        elif wait_roll >= 93:
+        elif wait_roll >= 95:
             print(f'Weve initiated a short wait for anti-ban for {wait_time_short}s')
             time.sleep(wait_time_short)
             n = 5
