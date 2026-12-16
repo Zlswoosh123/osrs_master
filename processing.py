@@ -89,5 +89,6 @@ if __name__ == "__main__":
         if stuck < 1:
             #  interact_processor(run_to_processor_ticks=5, amount_to_process=28, process_ticks=3) cooking
             interact_processor(run_to_processor_ticks=6, amount_to_process=9, process_ticks=5) # smithing
+            # interact_processor(run_to_processor_ticks=3, amount_to_process=28, process_ticks=8)  # firemaking
             count += 28
             f2.random_afk_roll(100)

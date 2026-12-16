@@ -4,7 +4,7 @@ breaks = True
 exclude = [0, 1, 2, 26, 27]
 
 #Processing Params
-amount_to_do = 3500
+amount_to_do = 3000
 
 # Herb Params
 potion_mixing_type = 2 # 1 for unf, 2 for potions
