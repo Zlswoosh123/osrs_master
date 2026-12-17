@@ -71,6 +71,7 @@ def banking():
     pyautogui.press('escape')
 
 def manage_fish(action = v.fishing_action):  # type can be 'drop', 'eel' (hammer fish), or bank
+    f2.open_inventory_menu()
     print('manage_fish start')
     if action == 'drop':
         f2.drop_loot(exclude=v.exclude)
@@ -98,7 +99,7 @@ def manage_fish(action = v.fishing_action):  # type can be 'drop', 'eel' (hammer
 
 def find_fish():
     print('find_fish start')
-    f2.click_color_bgr_in_region(f2.DARK_PINK, click=True)
+    f2.click_color_bgr_in_region(f2.PINK_BGR, click=True)
     time.sleep(12)
 
 fishing_text = 'Not Fishing'

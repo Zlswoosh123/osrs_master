@@ -1,10 +1,10 @@
 # General
-run_duration_hours = 5.5
+run_duration_hours = 3
 breaks = True
-exclude = [0, 1, 2, 26, 27]
+exclude = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 #Processing Params
-amount_to_do = 3000
+amount_to_do = 850
 
 # Herb Params
 potion_mixing_type = 2 # 1 for unf, 2 for potions
@@ -44,4 +44,4 @@ ore = 'mithril'
 
 # Fishing
 fish_barrel = False
-fishing_action = 'bank'  #bank/drop
+fishing_action = 'drop'  #bank/drop
