@@ -1,36 +1,61 @@
-from threading import Thread
-import pywintypes
-import win32con
-import win32gui
-import win32api
-import numpy as np
-import cv2
-import pyautogui as p
-import random
-import time
-import os
-import functions
-import pytesseract
-import core
-import yaml
-from PIL import Image
-from functions import Image_count
-from functions import image_Rec_clicker
-from functions import screen_Image
-from functions import release_drop_item
-from functions import drop_item
-from functions import Image_to_Text
-from functions import invent_crop
-from functions import resizeImage
-from functions import random_breaks
-from functions import image_eel_clicker
-from functions import screen_front
-from functions import offscreen_mouse
-from functions import super_random_breaks
-from functions import safe_open, find_and_click
-from test import find_object, find_and_click
 
-x, y = find_object(boundaries=[([192, 0, 192], [255, 64, 255])])
-if x is not None and y is not None:
-    functions.move_mouse(x - 8, x-7, y+1, y+2, click=True, type='right')
-# time.sleep(3)
+# Shared window variables
+hwnd = None
+x_win, y_win, w_win, h_win = None, None, None, None
+
+
+def gfindWindow(data):
+    global hwnd
+
+    hwnd = win32gui.FindWindow(None, data)
+
+    if not hwnd:
+        raise RuntimeError(f"Window not found: {data}")
+
+    win32gui.SetActiveWindow(hwnd)
+    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
+
+    # Get actual window and client dimensions
+    left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+    _, _, client_w, client_h = win32gui.GetClientRect(hwnd)
+    client_x, client_y = win32gui.ClientToScreen(hwnd, (0, 0))
+
+    # Target client dimensions and origin from VM
+    target_w, target_h = 849, 822
+    target_x, target_y = 8, 0
+
+    # Calculate corrections
+    new_x = left + target_x - client_x
+    new_y = top + target_y - client_y
+    new_w = (right - left) + target_w - client_w
+    new_h = (bottom - top) + target_h - client_h
+
+    win32gui.MoveWindow(hwnd, new_x, new_y, new_w, new_h, True)
+
+    return hwnd
+
+
+def startup(config_path="pybot-config.yaml"):
+    global hwnd, x_win, y_win, w_win, h_win
+
+    # Load configuration
+    with open(config_path, "r") as yamlfile:
+        data = yaml.safe_load(yamlfile)
+
+    client_title = data[0]['Config']['client_title']
+
+    # Find and initialize window
+    try:
+        hwnd = gfindWindow(client_title)
+
+        x_win, y_win, w_win, h_win = core.getWindow(client_title)
+
+    except Exception as e:
+        print(f"Unable to initialize window: {client_title}")
+        print(f"Error: {e}")
+        core.printWindows()
+        raise
+
+    print(f"Successfully initialized: {client_title}")
+
+    return x_win, y_win, w_win, h_win

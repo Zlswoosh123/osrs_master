@@ -106,14 +106,72 @@ INVENT_CAPACITY = 28
 INV_LEFT, INV_TOP, INV_RIGHT, INV_BOTTOM = 620, 460, 814, 737
 inv_region = (620, 460, 814, 737)
 
-def gfindWindow(data):  # find window name returns PID of the window
+# Shared window variables
+hwnd = None
+x_win, y_win, w_win, h_win = None, None, None, None
+
+def gfindWindow(data):
     global hwnd
+
     hwnd = win32gui.FindWindow(None, data)
-    # hwnd = win32gui.GetForegroundWindow()860
-    #print('findWindow:', hwnd)
+
+    if not hwnd:
+        raise RuntimeError(f"Window not found: {data}")
+
     win32gui.SetActiveWindow(hwnd)
-    # win32gui.ShowWindow(hwnd)
-    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True) #(hwnd, 0, 0, 865, 830, True)
+    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
+
+    # Get actual window and client dimensions
+    left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+    _, _, client_w, client_h = win32gui.GetClientRect(hwnd)
+    client_x, client_y = win32gui.ClientToScreen(hwnd, (0, 0))
+
+    # Target client dimensions and origin from VM
+    target_w, target_h = 865, 830
+    target_x, target_y = 0, 0
+
+    # Calculate corrections
+    new_x = left + target_x - client_x
+    new_y = top + target_y - client_y
+    new_w = (right - left) + target_w - client_w
+    new_h = (bottom - top) + target_h - client_h
+
+    win32gui.MoveWindow(hwnd, new_x, new_y, new_w, new_h, True)
+
+    return hwnd
+
+def startup(config_path="pybot-config.yaml"):
+    global hwnd, x_win, y_win, w_win, h_win
+
+    with open(config_path, "r") as yamlfile:
+        data = yaml.safe_load(yamlfile)
+
+    client_title = data[0]['Config']['client_title']
+
+    try:
+        hwnd = gfindWindow(client_title)
+
+        print("BEFORE core.getWindow():")
+        print("Window bounds:", win32gui.GetWindowRect(hwnd))
+        print("Client bounds:", win32gui.GetClientRect(hwnd))
+        print("Client origin:", win32gui.ClientToScreen(hwnd, (0, 0)))
+
+        x_win, y_win, w_win, h_win = core.getWindow(client_title)
+
+        print("AFTER core.getWindow():")
+        print("Window bounds:", win32gui.GetWindowRect(hwnd))
+        print("Client bounds:", win32gui.GetClientRect(hwnd))
+        print("Client origin:", win32gui.ClientToScreen(hwnd, (0, 0)))
+
+    except Exception as e:
+        print(f"Unable to initialize window: {client_title}")
+        print(f"Error: {e}")
+        core.printWindows()
+        raise
+
+    print(f"Successfully initialized: {client_title}")
+
+    return x_win, y_win, w_win, h_win
 
 with open("pybot-config.yaml", "r") as yamlfile:
     data = yaml.load(yamlfile, Loader=yaml.FullLoader)
@@ -491,6 +549,9 @@ def move_mouse(x1, x2, y1, y2, click=False, type='left', min_wait = .15, max_wai
     x_move = random.randrange(x1, x2) # - 4
     y_move = random.randrange(y1, y2) # - 4
     pyautogui.moveTo(x_move, y_move, duration=b)
+    print("Requested position:", (x_move, y_move))
+    print("Actual position:", pyautogui.position())
+    print("Win32 position:", win32gui.GetCursorPos())
     if click and type == 'left':
         pyautogui.click()
     if click and type == 'right':
