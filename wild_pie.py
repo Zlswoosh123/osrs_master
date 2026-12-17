@@ -47,7 +47,7 @@ t_end = time.time() + (60 * 60 * Run_Duration_hours)
 if __name__ == "__main__":
     print('Start in Bank screen. Order: Pie Shell, Beef, Chompy, Rabbit')
     print('Ensure banker is tagged as pink and inventory is opened. Withdraw X=7')
-    t = (v.amount_to_do_herb //7) + 1
+    t = (4000 //7) + 1
     while t > 0 and time.time() < t_end:
         f2.move_mouse(*f2.bank_spots[0], click=True) # move to first item in bank
         f2.random_wait(.2, .3)
