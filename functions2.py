@@ -128,7 +128,7 @@ def gfindWindow(data):
 
     # Target client dimensions and origin from VM
     target_w, target_h = 849, 814
-    target_x, target_y = 0, 0
+    target_x, target_y = 8, 0
 
     # Calculate corrections
     new_x = left + target_x - client_x
