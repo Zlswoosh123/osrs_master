@@ -64,7 +64,7 @@ def banking():
     else:
         return True
 
-
+cooking = False
 
 
 if __name__ == "__main__":
@@ -87,8 +87,11 @@ if __name__ == "__main__":
             f2.random_afk_roll(100)
         f2.random_wait(.3,1)
         if stuck < 1:
-            #  interact_processor(run_to_processor_ticks=5, amount_to_process=28, process_ticks=3) cooking
-            # interact_processor(run_to_processor_ticks=6, amount_to_process=9, process_ticks=5) # smithing
-            interact_processor(run_to_processor_ticks=3, amount_to_process=25, process_ticks=8)  # firemaking
+            if cooking:
+                f2.move_mouse(*f2.inventory_spots[0], click=True)  # move to first item in bank (grab object)
+                f2.random_wait(.2,.8)
+            # interact_processor(run_to_processor_ticks=1, amount_to_process=28, process_ticks=3) # cooking (5 tick run in hosid)
+            interact_processor(run_to_processor_ticks=6, amount_to_process=9, process_ticks=5) # smithing
+            # interact_processor(run_to_processor_ticks=3, amount_to_process=25, process_ticks=8)  # firemaking
             count += 28
             f2.random_afk_roll(100)
