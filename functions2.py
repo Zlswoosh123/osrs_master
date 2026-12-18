@@ -32,34 +32,34 @@ SEARCH_REGION_ZOOMED = [390,390,440,450]
 SEARCH_REGION_WEST = [0, 180, 400, 635]
 
 inventory_spots = [
-    (645, 668, 495, 500),  # Spot 1
-    (693, 703, 495, 500),  # Spot 2
-    (736, 746, 495, 500),  # Spot 3
-    (779, 789, 495, 500),  # Spot 4
-    (645, 668, 533, 540),  # Spot 5
-    (693, 703, 533, 540),  # Spot 6
-    (736, 746, 533, 540),  # Spot 7
-    (779, 789, 533, 540),  # Spot 8
-    (645, 668, 568, 575),  # Spot 9
-    (693, 703, 568, 575),  # Spot 10
-    (736, 746, 568, 575),  # Spot 11
-    (779, 789, 568, 575),  # Spot 12
-    (645, 668, 603, 610),  # Spot 13
-    (693, 703, 603, 610),  # Spot 14
-    (736, 746, 603, 610),  # Spot 15
-    (779, 789, 603, 610),  # Spot 16
-    (645, 668, 638, 645),  # Spot 17
-    (693, 703, 638, 645),  # Spot 18
-    (736, 746, 638, 645),  # Spot 19
-    (779, 789, 638, 645),  # Spot 20
-    (645, 668, 673, 680),  # Spot 21
-    (693, 703, 673, 680),  # Spot 22
-    (736, 746, 673, 680),  # Spot 23
-    (779, 789, 673, 680),  # Spot 24
-    (645, 668, 708, 715),  # Spot 25
-    (693, 703, 708, 715),  # Spot 26
-    (736, 746, 708, 715),  # Spot 27
-    (779, 789, 708, 715),  # Spot 28
+    (637, 660, 495, 500),  # Spot 1
+    (685, 695, 495, 500),  # Spot 2
+    (728, 738, 495, 500),  # Spot 3
+    (771, 781, 495, 500),  # Spot 4
+    (637, 660, 533, 540),  # Spot 5
+    (685, 695, 533, 540),  # Spot 6
+    (728, 738, 533, 540),  # Spot 7
+    (771, 781, 533, 540),  # Spot 8
+    (637, 660, 568, 575),  # Spot 9
+    (685, 695, 568, 575),  # Spot 10
+    (728, 738, 568, 575),  # Spot 11
+    (771, 781, 568, 575),  # Spot 12
+    (637, 660, 603, 610),  # Spot 13
+    (685, 695, 603, 610),  # Spot 14
+    (728, 738, 603, 610),  # Spot 15
+    (771, 781, 603, 610),  # Spot 16
+    (637, 660, 638, 645),  # Spot 17
+    (685, 695, 638, 645),  # Spot 18
+    (728, 738, 638, 645),  # Spot 19
+    (771, 781, 638, 645),  # Spot 20
+    (637, 660, 673, 680),  # Spot 21
+    (685, 695, 673, 680),  # Spot 22
+    (728, 738, 673, 680),  # Spot 23
+    (771, 781, 673, 680),  # Spot 24
+    (637, 660, 708, 715),  # Spot 25
+    (685, 695, 708, 715),  # Spot 26
+    (728, 738, 708, 715),  # Spot 27
+    (771, 781, 708, 715),  # Spot 28
 ]
 
 bank_spots = [
@@ -127,7 +127,7 @@ def gfindWindow(data):
     client_x, client_y = win32gui.ClientToScreen(hwnd, (0, 0))
 
     # Target client dimensions and origin from VM
-    target_w, target_h = 865, 830
+    target_w, target_h = 849, 814
     target_x, target_y = 0, 0
 
     # Calculate corrections
@@ -549,9 +549,9 @@ def move_mouse(x1, x2, y1, y2, click=False, type='left', min_wait = .15, max_wai
     x_move = random.randrange(x1, x2) # - 4
     y_move = random.randrange(y1, y2) # - 4
     pyautogui.moveTo(x_move, y_move, duration=b)
-    print("Requested position:", (x_move, y_move))
-    print("Actual position:", pyautogui.position())
-    print("Win32 position:", win32gui.GetCursorPos())
+    # print("Requested position:", (x_move, y_move))
+    # print("Actual position:", pyautogui.position())
+    # print("Win32 position:", win32gui.GetCursorPos())
     if click and type == 'left':
         pyautogui.click()
     if click and type == 'right':
