@@ -9,6 +9,7 @@ import random
 from PIL import Image, ImageGrab
 import functions
 import runtime_vars as v
+import math
 
 DEBUG = True  # flip False to quiet logs
 
@@ -200,13 +201,6 @@ def ensure_client_foreground():
     except Exception:
         pass
 
-def click_client(x, y, jitter=0, move_dur=(0.001, 0.002)):
-    x0, y0 = get_client_origin()
-    tx = x0 + x + random.randint(-jitter, jitter)
-    ty = y0 + y + random.randint(-jitter, jitter)
-    pyautogui.moveTo(tx, ty, duration=random.uniform(*move_dur))
-    pyautogui.click()
-
 def get_client_origin():
     """
     Return (x0, y0) top-left of client window, always without raising NameError.
@@ -232,12 +226,255 @@ def get_client_origin():
                 x0, y0 = 0, 0
     return x0, y0
 
-def random_afk_roll(max = 50, wait_min=30, wait_max=220):
-    roll = random.randint(0, max)
-    if roll == 1:
-        wait = random.randint(wait_min,wait_max)
-        print('Afk roll success. Pausing for: ', wait)
-        time.sleep(wait)
+# =====================================================================
+#  HUMAN-LIKE TIMING
+# =====================================================================
+
+class _Mood:
+    """Slowly drifting pace multiplier (focus / fatigue). ~0.85 = sharp, ~1.4 = sluggish."""
+    def __init__(self):
+        self.v = 1.0
+
+    def step(self):
+        self.v += random.gauss(0, 0.03) + (1.0 - self.v) * 0.02   # random walk, pulled back toward 1.0
+        self.v = min(max(self.v, 0.8), 1.5)
+        return self.v
+
+MOOD = _Mood()
+
+
+def human_wait(median=0.9, sigma=0.35, lo=0.05, hi=8.0, mood=True):
+    """Right-skewed (log-normal) delay in seconds. Returns the number, does not sleep."""
+    t = random.lognormvariate(math.log(median), sigma)
+    if mood:
+        t *= MOOD.step()
+    return min(max(t, lo), hi)
+
+
+def random_wait(a=.1, b=.3, distract=0.0):
+    """
+    Drop-in replacement. (a, b) is still the 'normal' range, but values now
+    cluster near the middle and occasionally run long instead of being flat.
+    distract = chance (0-1) of a rare 'looked away' pause of a few seconds.
+    """
+    if a <= 0:
+        a = 0.01
+    if b <= a:
+        b = a * 1.5
+    median = math.sqrt(a * b)                # geometric middle of the range
+    sigma = math.log(b / a) / 3.29           # ~90% of draws land inside [a, b]
+    t = human_wait(median, sigma, lo=a * 0.6, hi=b * 3)
+    if distract and random.random() < distract:
+        t += human_wait(3.0, 0.5, lo=1.5, hi=12)
+    time.sleep(t)
+    return t
+
+
+def jitter_sleep(base, rel=0.06):
+    """Sleep for 'base' seconds +/- a proportional amount (6% of 45s is ~ +/-2.7s)."""
+    t = max(0.05, base * random.gauss(1, rel) * MOOD.step())
+    time.sleep(t)
+    return t
+
+
+def wait_for(check_fn, timeout=30, poll=(0.15, 0.35)):
+    """Poll check_fn() until it returns truthy. Returns True if it did before timeout."""
+    start = time.time()
+    while time.time() - start < timeout:
+        if check_fn():
+            return True
+        time.sleep(random.uniform(*poll))
+    return False
+
+
+def idle_wait(total, done_check=None, poll=(0.4, 1.2)):
+    """
+    Wait up to `total` seconds in small slices, doing occasional idle mouse
+    fidgets. If done_check is given, returns early as soon as it's true.
+    """
+    end = time.time() + total
+    while time.time() < end:
+        if done_check is not None and done_check():
+            return True
+        if random.random() < 0.04:
+            _fidget()
+        time.sleep(min(random.uniform(*poll), max(0.0, end - time.time())))
+    return done_check() if done_check is not None else True
+
+
+def _fidget():
+    """Small idle drift of the cursor, like a resting hand."""
+    x, y = pyautogui.position()
+    _bezier_move(x + random.gauss(0, 25), y + random.gauss(0, 18),
+                 duration=random.uniform(0.15, 0.5))
+
+
+def random_afk_roll(max=50, wait_min=30, wait_max=220):
+    """
+    Same signature and odds (1 in max+1). Break lengths are now heavy-tailed:
+    mostly near wait_min, occasionally long, rarely near wait_max.
+    """
+    if random.randint(0, max) != 1:
+        return
+    wait = human_wait(median=wait_min * 1.6, sigma=0.6, lo=wait_min, hi=wait_max, mood=False)
+    print(f'Afk roll success. Pausing for: {wait:.0f}s')
+    if wait > 45 and random.random() < 0.6:
+        _move_off_client()
+    time.sleep(wait)
+
+def make_enabled(make='make_craft.png'):
+    return Image_count(make, threshold=0.95, top=473)
+
+def _move_off_client():
+    """Park the mouse somewhere outside the game window (if the screen has room)."""
+    sw, sh = pyautogui.size()
+    if sw > 1000:
+        tx, ty = random.uniform(900, sw - 40), random.uniform(80, sh - 80)
+    else:
+        tx, ty = random.uniform(20, sw - 20), random.uniform(sh * 0.85, sh - 20)
+    _bezier_move(tx, ty)
+
+
+# =====================================================================
+#  HUMAN-LIKE MOUSE
+# =====================================================================
+
+def _gauss_in_range(lo, hi):
+    """Point in [lo, hi) that clusters toward the centre instead of being flat."""
+    if hi - lo < 2:
+        return (lo + hi) / 2
+    v = random.gauss((lo + hi) / 2, (hi - lo) / 5)
+    return min(max(v, lo), hi - 1)
+
+
+def gauss_point(cx, cy, w, h):
+    """Centre-weighted point inside a w x h box centred on (cx, cy)."""
+    return (_gauss_in_range(cx - w / 2, cx + w / 2),
+            _gauss_in_range(cy - h / 2, cy + h / 2))
+
+
+def _move_duration(dist, min_wait=.15, max_wait=.45):
+    """
+    Fitts-style: short hops are quick, long sweeps slower. The caller's
+    min_wait/max_wait range is what a ~300px move takes.
+    """
+    scale = math.log2(1 + dist / 40) / math.log2(1 + 300 / 40)
+    d = random.uniform(min_wait, max_wait) * scale * MOOD.step()
+    return min(max(d, 0.06), 1.6)
+
+
+def _bezier_move(tx, ty, duration=None, min_wait=.15, max_wait=.45):
+    """Curved, eased, slightly noisy path from the current cursor position to (tx, ty)."""
+    sx, sy = pyautogui.position()
+    dist = math.hypot(tx - sx, ty - sy)
+    if dist < 1:
+        return
+    if duration is None:
+        duration = _move_duration(dist, min_wait, max_wait)
+
+    # Two control points pushed sideways off the straight line -> natural arc
+    nx, ny = -(ty - sy) / dist, (tx - sx) / dist
+    bow = random.gauss(0, 0.12) * dist
+    c1x = sx + (tx - sx) * random.uniform(.2, .4) + nx * bow * random.uniform(.6, 1.2)
+    c1y = sy + (ty - sy) * random.uniform(.2, .4) + ny * bow * random.uniform(.6, 1.2)
+    c2x = sx + (tx - sx) * random.uniform(.6, .8) + nx * bow * random.uniform(.3, .9)
+    c2y = sy + (ty - sy) * random.uniform(.6, .8) + ny * bow * random.uniform(.3, .9)
+
+    steps = max(6, int(duration * random.uniform(80, 120)))   # ~100 updates/sec
+    t0 = time.perf_counter()
+    for i in range(1, steps + 1):
+        u = i / steps
+        s = u * u * u * (10 - 15 * u + 6 * u * u)              # minimum-jerk easing: slow start/end
+        x = (1-s)**3*sx + 3*(1-s)**2*s*c1x + 3*(1-s)*s**2*c2x + s**3*tx
+        y = (1-s)**3*sy + 3*(1-s)**2*s*c1y + 3*(1-s)*s**2*c2y + s**3*ty
+        shake = 0.8 * (1 - u)                                  # tremor that fades on arrival
+        pyautogui.moveTo(round(x + random.uniform(-shake, shake)),
+                         round(y + random.uniform(-shake, shake)), _pause=False)
+        delay = t0 + duration * i / steps - time.perf_counter()
+        if delay > 0:
+            time.sleep(delay)
+    pyautogui.moveTo(round(tx), round(ty), _pause=False)
+
+
+def human_move(tx, ty, min_wait=.15, max_wait=.45):
+    """Curved path; on longer moves, sometimes overshoot slightly then correct."""
+    sx, sy = pyautogui.position()
+    dist = math.hypot(tx - sx, ty - sy)
+    if dist > 120 and random.random() < 0.12:
+        over = random.uniform(0.03, 0.08)
+        ox = tx + (tx - sx) * over + random.gauss(0, 3)
+        oy = ty + (ty - sy) * over + random.gauss(0, 3)
+        _bezier_move(ox, oy, min_wait=min_wait, max_wait=max_wait)
+        time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.3, mood=False))
+        _bezier_move(tx, ty, duration=random.uniform(0.08, 0.18))
+    else:
+        _bezier_move(tx, ty, min_wait=min_wait, max_wait=max_wait)
+
+
+def human_click(button='left'):
+    """Short settle, then press/release with a varied hold time."""
+    time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.3, mood=False))
+    pyautogui.mouseDown(button=button, _pause=False)
+    time.sleep(human_wait(0.085, 0.25, lo=0.035, hi=0.2, mood=False))
+    pyautogui.mouseUp(button=button, _pause=False)
+
+
+def move_mouse(x1, x2, y1, y2, click=False, type='left', min_wait=.15, max_wait=.45):
+    """Drop-in replacement: same arguments as before."""
+    human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2), min_wait, max_wait)
+    if click and type == 'left':
+        human_click('left')
+    if click and type == 'right':
+        human_click('right')
+    if click and type == 'drop':
+        pyautogui.keyDown('shift')
+        time.sleep(human_wait(0.05, 0.3, lo=0.02, hi=0.15, mood=False))
+        human_click('left')
+        pyautogui.keyUp('shift')
+
+
+def move_mouse_alt(x1, y1, x2, y2, click=False, type='left', min_wait=.15, max_wait=.45):
+    """Drop-in replacement (note the different argument order)."""
+    move_mouse(x1, x2, y1, y2, click=click, type=type, min_wait=min_wait, max_wait=max_wait)
+
+
+def click_client(x, y, jitter=0, move_dur=(0.001, 0.002)):
+    """
+    Drop-in replacement. The old near-zero move_dur teleported the cursor;
+    tiny values are now ignored and a normal human speed is used instead.
+    """
+    x0, y0 = get_client_origin()
+    dx, dy = gauss_point(0, 0, 2 * jitter, 2 * jitter) if jitter else (0, 0)
+    lo, hi = move_dur
+    if hi < 0.05:
+        lo, hi = .15, .45
+    human_move(x0 + x + dx, y0 + y + dy, lo, hi)
+    human_click('left')
+
+
+def pick_point_in_contour(c, shape):
+    """
+    Centre-weighted random point guaranteed to be inside the blob
+    (and a couple of pixels away from its edge when the blob is big enough).
+    """
+    filled = np.zeros(shape[:2], np.uint8)
+    cv2.drawContours(filled, [c], -1, 255, thickness=-1)
+    inner = cv2.erode(filled, np.ones((5, 5), np.uint8))
+    if cv2.countNonZero(inner) > 0:
+        filled = inner
+    M = cv2.moments(filled, binaryImage=True)
+    x, y, w, h = cv2.boundingRect(c)
+    if M["m00"] == 0:
+        return x + w // 2, y + h // 2
+    cx, cy = M["m10"] / M["m00"], M["m01"] / M["m00"]
+    for _ in range(25):
+        px = int(round(random.gauss(cx, w / 6)))
+        py = int(round(random.gauss(cy, h / 6)))
+        if 0 <= py < filled.shape[0] and 0 <= px < filled.shape[1] and filled[py, px]:
+            return px, py
+    ys, xs = np.nonzero(filled)
+    i = int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2))
+    return int(xs[i]), int(ys[i])
 
 def region_around_match(template_name: str, threshold: float = 0.70, pad: int = 25, debug: bool = False):
     """
@@ -454,7 +691,7 @@ def screen_Image(left=0, top = 0, right=800, bottom=800, name='screenshot.png'):
     # print('Starting screen_image')
     myScreenshot = ImageGrab.grab(bbox=(left, top, right, bottom))
     # print('About to screen_image: ', name)
-    myScreenshot.save('C:/Users/Zlswo/PycharmProjects/osrs_master/images/' + name)
+    myScreenshot.save('images/' + name)
     # print(f"Screenshot size: {myScreenshot.size}")
     # print(f"Saving region: left={left}, top={top}, right={right}, bottom={bottom}")
     assert 0 <= left < right, "Invalid horizontal coordinates"
@@ -477,9 +714,9 @@ def safe_open(image, png):
         return image
     return image
 
-def random_wait(a=.1, b=.3):
-    c = random.uniform(a, b)
-    time.sleep(c)
+def human_wait(median=0.9, sigma=0.35, lo=0.25, hi=8.0):
+    t = random.lognormvariate(math.log(median), sigma)
+    return min(max(t, lo), hi)
 
 def Image_count(object, image='inventshot.png', threshold=0.8,
                 left=624, top=465, right=814, bottom=737,
@@ -544,36 +781,6 @@ def Image_count_bkp(object, image = 'inventshot.png', threshold=0.8, left=624, t
 def clamp255(x):
     return max(0, min(255, int(x)))
 
-def move_mouse(x1, x2, y1, y2, click=False, type='left', min_wait = .15, max_wait = .45):
-    b = random.uniform(min_wait, max_wait)
-    x_move = random.randrange(x1, x2) # - 4
-    y_move = random.randrange(y1, y2) # - 4
-    pyautogui.moveTo(x_move, y_move, duration=b)
-    # print("Requested position:", (x_move, y_move))
-    # print("Actual position:", pyautogui.position())
-    # print("Win32 position:", win32gui.GetCursorPos())
-    if click and type == 'left':
-        pyautogui.click()
-    if click and type == 'right':
-        pyautogui.rightClick()
-    if click and type == 'drop':
-        pyautogui.keyDown('shift')
-        pyautogui.click()
-        pyautogui.keyUp('shift')
-
-def move_mouse_alt(x1, y1, x2, y2, click=False, type='left', min_wait = .15, max_wait = .45):
-    b = random.uniform(min_wait, max_wait)
-    x_move = random.randrange(x1, x2) # - 4
-    y_move = random.randrange(y1, y2) # - 4
-    pyautogui.moveTo(x_move, y_move, duration=b)
-    if click and type == 'left':
-        pyautogui.click()
-    if click and type == 'right':
-        pyautogui.rightClick()
-    if click and type == 'drop':
-        pyautogui.keyDown('shift')
-        pyautogui.click()
-        pyautogui.keyUp('shift')
 
 def click_color_bgr_in_region(
     target_bgr=(255,173,0),          # teal in BGR (FF00ADFF -> ARGB -> BGR)
@@ -700,14 +907,7 @@ def click_color_bgr_in_region(
             cx = int(np.mean(nz[:, 0, 0]))
             cy = int(np.mean(nz[:, 0, 1]))
         else:
-            M = cv2.moments(c)
-            if M["m00"] == 0:
-                x, y, w, h = cv2.boundingRect(c)
-                cx = x + w // 2
-                cy = y + h // 2
-            else:
-                cx = int(M["m10"] / M["m00"])
-                cy = int(M["m01"] / M["m00"])
+            cx, cy = pick_point_in_contour(c, mask.shape)
 
         rel_x = cx + (0 if region is None else region[0])
         rel_y = cy + (0 if region is None else region[1])
@@ -716,7 +916,7 @@ def click_color_bgr_in_region(
             print(f"[color] click @ client-rel [{rel_x}, {rel_y}] area={area:.1f} found={len(cnts)}")
 
         if click:
-            click_client(rel_x, rel_y, jitter=0, move_dur=(.0001, .0002))
+            click_client(rel_x, rel_y)
         # time.sleep(random.uniform(*post_click_sleep))
 
         last_info["click_x"] = rel_x

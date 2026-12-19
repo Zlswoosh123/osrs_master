@@ -1,4 +1,3 @@
-import config_generator
 import core
 import math
 import numpy as np
