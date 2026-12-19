@@ -714,9 +714,11 @@ def safe_open(image, png):
         return image
     return image
 
-def human_wait(median=0.9, sigma=0.35, lo=0.25, hi=8.0):
-    t = random.lognormvariate(math.log(median), sigma)
-    return min(max(t, lo), hi)
+def hwait(median=0.9, sigma=0.35, lo=0.05, hi=8.0):
+    """Human-like wait: sleeps, and returns how long it slept."""
+    t = human_wait(median, sigma, lo, hi)
+    time.sleep(t)
+    return t
 
 def Image_count(object, image='inventshot.png', threshold=0.8,
                 left=624, top=465, right=814, bottom=737,

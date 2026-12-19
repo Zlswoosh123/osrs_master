@@ -39,7 +39,7 @@ except BaseException:
 
 def interact_processor(run_to_processor_ticks=10, amount_to_process=28, process_ticks=3,
                        ready_check=None, done_check=None):
-    print('Looking for object')
+    print('Interact Start')
     f2.click_color_bgr_in_region(target_bgr=f2.GREEN_BGR, tol=10)
 
     # Walking there: react when the prompt appears, or fall back to a jittered timer
@@ -47,36 +47,40 @@ def interact_processor(run_to_processor_ticks=10, amount_to_process=28, process_
         f2.wait_for(ready_check, timeout=run_to_processor_ticks * 2.5)
     else:
         f2.jitter_sleep(run_to_processor_ticks, rel=0.1)
-    time.sleep(f2.human_wait(0.55, 0.4, lo=0.2, hi=2.5))   # notice the prompt
+    time.sleep(f2.human_wait(0.55, 0.4, lo=0.2, hi=2.5))      # notice the prompt
     pyautogui.press('space')
 
     # Processing: wait in slices with idle fidgets; return early when done
     expected = amount_to_process * process_ticks
     f2.idle_wait(expected * random.gauss(1.0, 0.04) + 3, done_check=done_check)
-    # notice it's finished; ~4% of the time you were "distracted"
-    if random.random() < 0.04:
-        time.sleep(f2.human_wait(6, 0.5, lo=3, hi=20))
+    if random.random() < 0.04:                                  # occasionally "distracted"
+        f2.hwait(6, 0.5, lo=3, hi=20)
     else:
-        time.sleep(f2.human_wait(0.9, 0.5, lo=0.3, hi=4))
+        f2.hwait(0.9, 0.5, lo=0.3, hi=4)       # notice it's finished
+    print('Interact End')
+
 
 def banking():
+    print('Banking Start')
     failsafe = 0
     f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR)
     while f2.icon_check() < 1 and failsafe < 20:
-        f2.random_wait(.7, 1.5)
+        f2.hwait(1.0, 0.3, lo=0.6, hi=2.0)    # poll while walking to bank
         failsafe += 1
         if failsafe == 10:
             f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR)
-    time.sleep(.7)
+    f2.hwait(0.6, 0.35, lo=0.3, hi=2.0)     # react to bank opening
     if f2.icon_check():
         f2.move_mouse(*f2.special_spots['empty'], click=True)  # empty all
-        f2.random_wait(.7, 1.5)
-        f2.move_mouse(125, 140, 120, 130, click=True)  # move to first item in bank (grab object)
-        f2.random_wait(.7, 1.5)
+        f2.hwait(0.55, 0.35, lo=0.25, hi=1.8)
+        f2.move_mouse(125, 140, 120, 130, click=True)          # grab first item in bank
+        f2.hwait(0.55, 0.35, lo=0.2, hi=1.5)
         pyautogui.press('escape')
     if failsafe >= 20:
+        print('Banking end, failsafe triggered!')
         return False
     else:
+        print('Banking End, Success')
         return True
 
 cooking = False
@@ -99,16 +103,13 @@ if __name__ == "__main__":
             stuck += 1
         else:
             stuck = 0
-            f2.random_afk_roll(100)
-        f2.random_wait(.3,1)
+            f2.random_afk_roll(50)
+        f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)       # between bank and next action
         if stuck < 1:
             if cooking:
-                f2.move_mouse(*f2.inventory_spots[0], click=True)  # move to first item in bank (grab object)
-                f2.random_wait(.2,.8)
-            # interact_processor(run_to_processor_ticks=1, amount_to_process=28, process_ticks=3) # cooking (5 tick run in hosid)
-            # interact_processor(run_to_processor_ticks=6, amount_to_process=9, process_ticks=5) # smithing
-            # interact_processor(run_to_processor_ticks=3, amount_to_process=25, process_ticks=8)  # firemaking
+                f2.move_mouse(*f2.inventory_spots[0], click=True)
+                time.sleep(f2.human_wait(0.35, 0.35, lo=0.15, hi=1.2))
             interact_processor(run_to_processor_ticks=6, amount_to_process=9, process_ticks=5,
-                               done_check=lambda: f2.Image_count('steel_bar.png') == 0)  # use your bar's image
+                               done_check=lambda: f2.Image_count('steel_bar.png') == 0)  # your bar image
             count += 28
-            f2.random_afk_roll(100)
+            f2.random_afk_roll(50)
