@@ -67,7 +67,7 @@ def drift_toward_bank():
 
 
 def close_bank():
-    use_habit = random.random() < 0.8
+    use_habit = random.random() < 0.2
     method = CLOSE_HABIT if use_habit else ('x' if CLOSE_HABIT == 'escape' else 'escape')
     if method == 'escape':
         pyautogui.press('escape')

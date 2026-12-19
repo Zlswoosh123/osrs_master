@@ -199,7 +199,7 @@ def safe_open(image, png):
     # print('Starting safe_open')
     count = 0
     while image is None and count < 5:
-        image = cv2.imread('C:/Users/Zlswo/PycharmProjects/osrs_master/images/' + png)
+        image = cv2.imread('images/' + png)
         print(f'Sleeping until image is created')
         time.sleep(2)
         count += 1
