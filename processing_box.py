@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -22,12 +23,12 @@ DEFAULTS = {
     "actions_per_trip": "27",
     "ticks_per_action": "5",
     "use_inv_slot": False,
-    "inv_slot": "0",
+    "inv_slots": "0",
     "bank_slot": "0",
     "use_done_check": False,
     "done_image": "",
     "total_actions": "",
-    "run_hours": "3",
+    "run_hours": "1-5.5",
     "break_every": "100",
 }
 
@@ -53,6 +54,43 @@ def save_presets(presets, last_used=""):
             json.dump({"presets": presets, "last_used": last_used}, file, indent=4)
     except OSError as error:
         messagebox.showerror("Could not save presets", str(error))
+
+
+# ------------------------------------------------------------------- parsing
+def parse_slots(text):
+    """'0-3' or '1,2,5' or '0-2,5' -> [0, 1, 2, 3] etc. First slot listed is the habit slot."""
+    slots = []
+    for part in text.replace(" ", "").split(","):
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            a, b = int(a), int(b)
+            step = 1 if b >= a else -1
+            slots.extend(range(a, b + step, step))
+        else:
+            slots.append(int(part))
+    if not slots:
+        raise ValueError
+    for slot in slots:
+        if not 0 <= slot <= 27:
+            raise ValueError
+    return list(dict.fromkeys(slots))  # drop duplicates, keep order
+
+
+def parse_hours(text):
+    """'3' -> 3.0 (fixed), '1-5.5' -> random value in that range, rounded to 2 decimals."""
+    text = text.replace(" ", "")
+    if "-" in text:
+        a, b = (float(v) for v in text.split("-", 1))
+        lo, hi = min(a, b), max(a, b)
+        if lo <= 0:
+            raise ValueError
+        return round(random.uniform(lo, hi), 2)
+    value = float(text)
+    if value <= 0:
+        raise ValueError
+    return value
 
 
 # ------------------------------------------------------------------------ UI
@@ -94,15 +132,6 @@ def get_user_inputs():
                 raise ValueError(f"{label} must be at most {hi}.")
             return value
 
-        def to_float(key, label):
-            try:
-                value = float(form[key].get().strip())
-            except ValueError:
-                raise ValueError(f"{label} must be a number.")
-            if value <= 0:
-                raise ValueError(f"{label} must be greater than 0.")
-            return value
-
         use_done_check = form["use_done_check"].get()
         done_image = form["done_image"].get().strip()
         if use_done_check:
@@ -112,17 +141,30 @@ def get_user_inputs():
                 raise ValueError(f'"{done_image}" was not found in the images folder.')
 
         use_inv_slot = form["use_inv_slot"].get()
+        inv_slots = [0]
+        if use_inv_slot:
+            try:
+                inv_slots = parse_slots(form["inv_slots"].get())
+            except ValueError:
+                raise ValueError("Safe slots must be numbers 0-27, like 0-3 or 1,2,5.")
+
+        try:
+            run_hours = parse_hours(form["run_hours"].get())
+        except ValueError:
+            raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
 
         return {
             "processor_color": form["processor_color"].get(),
-            "walk_ticks": to_int("walk_ticks", "Walk to processor", 1),            "actions_per_trip": to_int("actions_per_trip", "Actions per trip", 1, 28),
-            "ticks_per_action": to_int("ticks_per_action", "Ticks per action", 1),            "use_inv_slot": use_inv_slot,
-            "inv_slot": to_int("inv_slot", "Inventory slot", 0, 27) if use_inv_slot else 0,
+            "walk_ticks": to_int("walk_ticks", "Walk to processor", 1),
+            "actions_per_trip": to_int("actions_per_trip", "Actions per trip", 1, 28),
+            "ticks_per_action": to_int("ticks_per_action", "Ticks per action", 1),
+            "use_inv_slot": use_inv_slot,
+            "inv_slots": inv_slots,
             "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
             "use_done_check": use_done_check,
             "done_image": done_image if use_done_check else "",
             "total_actions": to_int("total_actions", "Total actions", 1),
-            "run_hours": to_float("run_hours", "Run duration"),
+            "run_hours": run_hours,
             "break_every": to_int("break_every", "Break every", 1),
         }
 
@@ -229,16 +271,17 @@ def get_user_inputs():
         proc_frame, textvariable=form["processor_color"], values=COLOR_OPTIONS, state="readonly", width=8
     ).grid(row=0, column=1, columnspan=2, sticky="e", pady=4)
     add_row(proc_frame, 1, "Walk to processor (ticks):", form["walk_ticks"])
+
     # Each trip
     trip_frame = make_section("Each trip")
     add_row(trip_frame, 0, "Actions per trip:", form["actions_per_trip"])
     add_row(trip_frame, 1, "Ticks per action:", form["ticks_per_action"])
     add_row(trip_frame, 2, "Bank slot to withdraw (0-3):", form["bank_slot"])
     ttk.Checkbutton(
-        trip_frame, text="Click an inventory item first (e.g. raw food)",
+        trip_frame, text="Click an inventory item first. Safe slots:",
         variable=form["use_inv_slot"], command=update_enabled_fields,
     ).grid(row=3, column=0, sticky="w", pady=(6, 2))
-    inv_entry = ttk.Entry(trip_frame, textvariable=form["inv_slot"], width=10)
+    inv_entry = ttk.Entry(trip_frame, textvariable=form["inv_slots"], width=10)
     inv_entry.grid(row=3, column=1, columnspan=2, sticky="e", pady=(6, 2))
 
     # Done check
@@ -255,7 +298,7 @@ def get_user_inputs():
     # Run settings
     run_frame = make_section("Run settings")
     total_entry = add_row(run_frame, 0, "Total actions to do:", form["total_actions"])
-    add_row(run_frame, 1, "Run duration (hours):", form["run_hours"])
+    add_row(run_frame, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
     add_row(run_frame, 2, "Break chance (1 in N per roll):", form["break_every"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
