@@ -33,7 +33,7 @@ except BaseException:
 s = m.settings
 PROCESSOR_BGR = getattr(f2, f"{s['processor_color']}_BGR")
 TICK = 0.6                          # seconds per game tick
-BANK_CLOSE_X = (528, 541, 40, 52)   # bank window's X button (x1, x2, y1, y2)
+BANK_CLOSE_X = f2.special_spots["BANK_CLOSE_X"]  # bank window's X button (x1, x2, y1, y2)
 
 # Each session leans toward one way of closing the bank, like a real habit
 CLOSE_HABIT = 'escape' if random.random() < 0.7 else 'x'
