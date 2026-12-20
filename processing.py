@@ -32,92 +32,39 @@ except BaseException:
 
 s = m.settings
 PROCESSOR_BGR = getattr(f2, f"{s['processor_color']}_BGR")
-TICK = 0.6                          # seconds per game tick
-BANK_CLOSE_X = f2.special_spots["BANK_CLOSE_X"]  # bank window's X button (x1, x2, y1, y2)
-
-# Each session leans toward one way of closing the bank, like a real habit
-CLOSE_HABIT = 'escape' if random.random() < 0.7 else 'x'
-
-
-def pick_inv_slot(slots):
-    """First slot is the habit (~75%); otherwise a safe slot, preferring ones near the habit."""
-    habit = slots[0]
-    if len(slots) == 1 or random.random() < 0.75:
-        return habit
-    others = slots[1:]
-
-    def grid_dist(a, b):  # inventory is 4 columns wide
-        return abs(a % 4 - b % 4) + abs(a // 4 - b // 4)
-
-    weights = [1 / grid_dist(habit, o) for o in others]
-    return random.choices(others, weights=weights)[0]
-
-
-def drift_toward_bank():
-    """Loosely move the cursor toward the bank booth, like getting ready for the next click."""
-    ok, info = f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR, click=False, max_tries=1)
-    if not ok or 'click_x' not in info:
-        return
-    x0, y0 = f2.get_client_origin()
-    tx, ty = x0 + info['click_x'], y0 + info['click_y']
-    cx, cy = pyautogui.position()
-    frac = random.uniform(0.6, 0.95)  # stop short of the target, not on it
-    f2.human_move(cx + (tx - cx) * frac + random.gauss(0, 20),
-                  cy + (ty - cy) * frac + random.gauss(0, 15), .25, .6)
-
-
-def close_bank():
-    use_habit = random.random() < 0.2
-    method = CLOSE_HABIT if use_habit else ('x' if CLOSE_HABIT == 'escape' else 'escape')
-    if method == 'escape':
-        pyautogui.press('escape')
-    else:
-        f2.move_mouse(*BANK_CLOSE_X, click=True)
+CLOSE_HABIT_RATE = 0.2   # chance of using this session's habit to close the bank (AIO uses 0.8)
 
 
 def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
     print('Looking for object')
     f2.click_color_bgr_in_region(target_bgr=PROCESSOR_BGR)
 
-    f2.jitter_sleep(walk_ticks * TICK, rel=0.1)     # walk to the processor
+    f2.jitter_sleep(walk_ticks * f2.TICK, rel=0.1)  # walk to the processor
     f2.hwait(0.55, 0.4, lo=0.2, hi=2.5)             # notice the prompt
     pyautogui.press('space')
 
-    # Processing: wait in slices with idle fidgets; return early when done
-    expected = actions * ticks_per_action * TICK
-    total = expected * random.gauss(1.0, 0.04) + 2
-    if random.random() < 0.5:
-        # About half the time, drift toward the bank near the end of processing
-        early = expected * random.uniform(0.8, 0.9)
-        f2.idle_wait(early, done_check=done_check)
-        if done_check is None or not done_check():
-            drift_toward_bank()
-            f2.idle_wait(max(0.0, total - early), done_check=done_check)
-    else:
-        f2.idle_wait(total, done_check=done_check)
+    f2.wait_processing(actions * ticks_per_action * f2.TICK, done_check=done_check,
+                       drift_bgr=f2.PINK_BGR, slack=2, resume=resume_processing)
 
-    if random.random() < 0.04:                      # occasionally "distracted"
-        f2.hwait(6, 0.5, lo=3, hi=20)
-    else:
-        f2.hwait(0.9, 0.5, lo=0.3, hi=4)            # notice it's finished
+
+def resume_processing():
+    """After a level-up: use the last inventory item (if needed) on the processor and press space.
+    The game works through items in inventory order, so the last slot is still unprocessed."""
+    if s['use_inv_slot']:
+        f2.move_mouse(*f2.inventory_spots[-1], click=True)      # last inventory slot (27)
+        f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
+    f2.click_color_bgr_in_region(target_bgr=PROCESSOR_BGR)
+    f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # already next to it; wait for the prompt
+    pyautogui.press('space')
 
 
 def banking():
-    failsafe = 0
-    f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR)
-    while f2.icon_check() < 1 and failsafe < 20:
-        f2.hwait(1.0, 0.3, lo=0.6, hi=2.0)         # poll while walking to bank
-        failsafe += 1
-        if failsafe == 10:
-            f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR)
-    f2.hwait(0.6, 0.35, lo=0.3, hi=2.0)            # react to bank opening
-    if f2.icon_check():
-        f2.move_mouse(*f2.special_spots['empty'], click=True)          # empty all
-        f2.hwait(0.55, 0.35, lo=0.25, hi=1.8)
-        f2.move_mouse(*f2.bank_spots[s['bank_slot']], click=True)      # withdraw item
-        f2.hwait(0.5, 0.35, lo=0.2, hi=1.5)
-        close_bank()
-    return failsafe < 20
+    if not f2.open_bank(f2.PINK_BGR):
+        return False
+    f2.deposit_all()
+    f2.withdraw([s['bank_slot']])
+    f2.close_bank(habit_rate=CLOSE_HABIT_RATE)
+    return True
 
 
 if __name__ == "__main__":
@@ -127,27 +74,52 @@ if __name__ == "__main__":
     else:
         done_check = None
 
-    print(f"Running for {s['run_hours']} hours, closing bank mostly with {CLOSE_HABIT}")
+    log = f2.start_session_log('processing')
+    print(f"Running for {s['run_hours']} hours, closing bank mostly with {f2.CLOSE_HABIT}")
+    log.event('settings', detail=f"run_hours={s['run_hours']} close_habit={f2.CLOSE_HABIT}")
+
     t_end = time.time() + 60 * 60 * s['run_hours']
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
     stuck = 0
     count = 0
-    while time.time() < t_end and stuck <= 6 and count < s['total_actions']:
-        if not banking():
-            stuck += 1
-        else:
+    reason = 'finished'
+    try:
+        while True:
+            if time.time() >= t_end:
+                reason = 'run time reached'
+                break
+            if count >= s['total_actions']:
+                reason = 'all actions done'
+                break
+            if stuck > 6:
+                reason = 'bank did not open'
+                break
+
+            log.start_trip()
+            if not banking():
+                stuck += 1
+                continue
             stuck = 0
             f2.random_afk_roll(s['break_every'])
-        f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)          # between bank and next action
-        if stuck < 1:
+            f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)      # between bank and next action
+
             if s['use_inv_slot']:
-                slot = pick_inv_slot(s['inv_slots'])
+                slot = f2.pick_inv_slot(s['inv_slots'], 'inv')
                 f2.move_mouse(*f2.inventory_spots[slot], click=True)
                 f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
             interact_processor(s['walk_ticks'], s['actions_per_trip'],
                                s['ticks_per_action'], done_check)
             count += s['actions_per_trip']
+            log.end_trip()
             print(f"{count}/{s['total_actions']} actions done")
+
+            f2.random_afk_roll(s['break_every'])
             # Natural stopping point: a batch just finished
             t_end += long_breaks.maybe_break()   # run time counts active time only
-            f2.random_afk_roll(s['break_every'])
+    except KeyboardInterrupt:
+        reason = 'stopped by you (Ctrl+C)'
+    except Exception as error:
+        reason = f'error: {error!r}'
+        raise
+    finally:
+        log.close(reason)

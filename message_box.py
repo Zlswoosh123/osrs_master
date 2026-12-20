@@ -1,9 +1,9 @@
-import json
 import os
-import random
 import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
+
+from ui_common import load_presets, parse_hours, parse_minutes_range, parse_slots, save_presets
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
 SCREEN_MARGIN = 40
@@ -29,63 +29,6 @@ DEFAULTS = {
     "long_break_every": "25-70",
     "long_break_length": "5-13",
 }
-
-
-# ------------------------------------------------------------------- parsing
-def parse_slots(text, hi=27):
-    """'0-3' or '1,2,5' or '0-2,5' -> list of ints, in the order typed, no duplicates."""
-    slots = []
-    for part in text.replace(" ", "").split(","):
-        if not part:
-            continue
-        if "-" in part:
-            a, b = part.split("-", 1)
-            a, b = int(a), int(b)
-            step = 1 if b >= a else -1
-            slots.extend(range(a, b + step, step))
-        else:
-            slots.append(int(part))
-    if not slots:
-        raise ValueError
-    for slot in slots:
-        if slot < 0 or (hi is not None and slot > hi):
-            raise ValueError
-    return list(dict.fromkeys(slots))
-
-
-def parse_hours(text):
-    """'3' -> 3.0 (fixed), '1-5.5' -> random value in that range, rounded to 2 decimals."""
-    text = text.replace(" ", "")
-    if "-" in text:
-        a, b = (float(v) for v in text.split("-", 1))
-        lo, hi = min(a, b), max(a, b)
-        if lo <= 0:
-            raise ValueError
-        return round(random.uniform(lo, hi), 2)
-    value = float(text)
-    if value <= 0:
-        raise ValueError
-    return value
-
-
-def parse_minutes_range(text, label, max_value=None):
-    """'25-70' -> (25.0, 70.0), '8' -> (8.0, 8.0), blank -> None (turned off)."""
-    text = text.replace(" ", "")
-    if not text:
-        return None
-    try:
-        if "-" in text:
-            a, b = (float(v) for v in text.split("-", 1))
-            lo, hi = min(a, b), max(a, b)
-        else:
-            lo = hi = float(text)
-    except ValueError:
-        raise ValueError(f"{label} must be minutes like 8 or a range like 5-13, or blank for off.")
-    if lo <= 0:
-        raise ValueError(f"{label} must be greater than 0.")
-    if max_value is not None and hi > max_value:
-        raise ValueError(f"{label} can't go above {max_value} min (stays under the in-game logout timer).")
-    return lo, hi
 
 
 def upgrade_old_preset(values):
@@ -126,32 +69,10 @@ def upgrade_old_preset(values):
     }
 
 
-# ---------------------------------------------------------------- presets I/O
-def load_presets():
-    try:
-        with open(PRESETS_FILE, "r", encoding="utf-8") as file:
-            data = json.load(file)
-        presets = data.get("presets", {})
-        last_used = data.get("last_used", "")
-        if not isinstance(presets, dict):
-            return {}, ""
-        return presets, last_used
-    except (OSError, ValueError, AttributeError):
-        return {}, ""
-
-
-def save_presets(presets, last_used=""):
-    try:
-        with open(PRESETS_FILE, "w", encoding="utf-8") as file:
-            json.dump({"presets": presets, "last_used": last_used}, file, indent=4)
-    except OSError as error:
-        messagebox.showerror("Could not save presets", str(error))
-
-
 # ------------------------------------------------------------------------ UI
 def get_user_inputs():
     result = {}
-    presets, last_used = load_presets()
+    presets, last_used = load_presets(PRESETS_FILE)
 
     window = tk.Tk()
     window.title("AIO Crafting Settings")
@@ -314,7 +235,7 @@ def get_user_inputs():
         ):
             return
         presets[name] = snapshot()
-        save_presets(presets, name)
+        save_presets(PRESETS_FILE, presets, name)
         refresh_preset_list()
         preset_var.set(name)
 
@@ -325,7 +246,7 @@ def get_user_inputs():
         if not messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?', parent=window):
             return
         del presets[name]
-        save_presets(presets, "")
+        save_presets(PRESETS_FILE, presets, "")
         refresh_preset_list()
         preset_var.set("")
 
@@ -336,7 +257,7 @@ def get_user_inputs():
             messagebox.showerror("Invalid input", str(error), parent=window)
             return
         name = preset_var.get()
-        save_presets(presets, name if name in presets else "")
+        save_presets(PRESETS_FILE, presets, name if name in presets else "")
         window.destroy()
 
     # ---------------------------------------------------------------- layout

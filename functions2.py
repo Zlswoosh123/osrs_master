@@ -10,6 +10,9 @@ from PIL import Image, ImageGrab
 import functions
 import runtime_vars as v
 import math
+import os
+import csv
+import collections
 
 DEBUG = True  # flip False to quiet logs
 
@@ -319,6 +322,7 @@ def random_afk_roll(max=50, wait_min=30, wait_max=220):
         return
     wait = human_wait(median=wait_min * 1.6, sigma=0.6, lo=wait_min, hi=wait_max, mood=False)
     print(f'Afk roll success. Pausing for: {wait:.0f}s')
+    log_event('short_break', round(wait))
     if wait > 45 and random.random() < 0.6:
         _move_off_client()
     time.sleep(wait)
@@ -359,7 +363,8 @@ class BreakScheduler:
     def _schedule_next(self):
         mins = self._draw(*self.every, sigma=0.35)
         self.next_break = time.time() + mins * 60
-        print(f'Next long break in {mins:.0f} min')
+        at = time.strftime('%I:%M %p', time.localtime(self.next_break)).lstrip('0')
+        print(f'Next long break in {mins:.0f} min (around {at})')
 
     def maybe_break(self):
         """Call at a natural stopping point. Takes a break if one is due.
@@ -367,12 +372,16 @@ class BreakScheduler:
         if not self.enabled or time.time() < self.next_break:
             return 0
         mins = self._draw(*self.length, sigma=0.3)
-        print(f'Taking a long break for {mins:.1f} min')
+        back = time.strftime('%I:%M %p', time.localtime(time.time() + mins * 60)).lstrip('0')
+        print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
         _move_off_client()
         start = time.time()
         time.sleep(mins * 60)
+        secs = time.time() - start
+        print(f"--- Break over, resuming at {time.strftime('%I:%M %p').lstrip('0')} ---")
+        log_event('long_break', round(secs))
         self._schedule_next()
-        return time.time() - start
+        return secs
 
 
 # =====================================================================
@@ -1254,3 +1263,268 @@ def expanding_color_search(color=BLUE_BGR, min_clicks = 1, max_clicks = 3):
         else:
             print('Did not find color in Search:', i, ',', region)
     return False
+
+
+# =====================================================================
+#  SHARED SCRIPT HELPERS (banking, inventory slots, processing waits)
+#  Used by AIO_Crafting.py and processing.py
+# =====================================================================
+
+TICK = 0.6  # seconds per game tick
+
+# Each session leans toward one way of closing the bank, like a real habit
+CLOSE_HABIT = 'escape' if random.random() < 0.7 else 'x'
+
+
+def pick_inv_slot(slots, label=''):
+    """First slot is the habit (~75%); otherwise a safe slot, preferring ones near the habit."""
+    habit = slots[0]
+    if len(slots) == 1 or random.random() < 0.75:
+        slot = habit
+    else:
+        others = slots[1:]
+
+        def grid_dist(a, b):  # inventory is 4 columns wide
+            return abs(a % 4 - b % 4) + abs(a // 4 - b // 4)
+
+        weights = [1 / grid_dist(habit, o) for o in others]
+        slot = random.choices(others, weights=weights)[0]
+    log_event('slot_pick', slot, label)
+    return slot
+
+
+def drift_toward_color(target_bgr, region=SEARCH_REGION):
+    """Loosely move the cursor toward a highlighted object, like getting ready for the next click."""
+    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, max_tries=1)
+    if not ok or 'click_x' not in info:
+        return
+    x0, y0 = get_client_origin()
+    tx, ty = x0 + info['click_x'], y0 + info['click_y']
+    cx, cy = pyautogui.position()
+    frac = random.uniform(0.6, 0.95)  # stop short of the target, not on it
+    human_move(cx + (tx - cx) * frac + random.gauss(0, 20),
+               cy + (ty - cy) * frac + random.gauss(0, 15), .25, .6)
+    log_event('drift')
+
+
+def close_bank(habit_rate=0.8):
+    """Close the bank with this session's habit (Escape or the X) most of the time."""
+    if random.random() < habit_rate:
+        method = CLOSE_HABIT
+    else:
+        method = 'x' if CLOSE_HABIT == 'escape' else 'escape'
+    if method == 'escape':
+        pyautogui.press('escape')
+    else:
+        move_mouse(*special_spots["BANK_CLOSE_X"], click=True)
+    log_event('close_bank', detail=method)
+
+
+def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
+    """Click the banker and wait until the bank is open. Returns False if it never opens."""
+    if icon_check():
+        return True                                  # already open
+    failsafe = 0
+    click_color_bgr_in_region(target_bgr=bank_bgr, region=region, click=True)
+    while icon_check() < 1 and failsafe < 20:
+        hwait(1.0, 0.3, lo=0.6, hi=2.0)             # poll while walking to the bank
+        failsafe += 1
+        if failsafe == 10:
+            click_color_bgr_in_region(target_bgr=bank_bgr, region=region, click=True)
+    hwait(0.6, 0.35, lo=0.3, hi=2.0)                # react to the bank opening
+    opened = bool(icon_check())
+    if not opened:
+        log_event('bank_failed')
+    return opened
+
+
+def deposit_all():
+    """Bank must be open. Clicks deposit-all."""
+    move_mouse(*special_spots['empty'], click=True)
+    hwait(0.55, 0.35, lo=0.25, hi=1.8)
+
+
+def withdraw(bank_slot_list):
+    """Bank must be open. Clicks each bank slot in order (does not close the bank)."""
+    for slot in bank_slot_list:
+        move_mouse(*bank_spots[slot], click=True)
+        hwait(0.25, 0.4, lo=0.08, hi=1.2)
+    hwait(0.3, 0.4, lo=0.1, hi=1.2)
+
+
+CHATBOX_REGION = (12, 653, 525, 790)        # (left, top, right, bottom) of the chatbox
+CONTINUE_IMAGE = 'click_to_continue.png'    # "Click here to continue" crop, in images/
+
+
+def dialog_open():
+    """True if a 'Click here to continue' box (level-up, etc.) is showing in the chatbox."""
+    left, top, right, bottom = CHATBOX_REGION
+    return Image_count(CONTINUE_IMAGE, image='chatshot.png', threshold=0.85,
+                       left=left, top=top, right=right, bottom=bottom) > 0
+
+
+def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
+    """One processing wait. Returns True if a level-up (or other dialog) interrupted it."""
+    start = time.time()
+    hit = {'dialog': False}
+
+    def stop():
+        # Ignore the first ~1.2s, so a dialog our own click is closing isn't counted
+        if watch_dialog and time.time() - start > 1.2 and dialog_open():
+            hit['dialog'] = True
+            return True
+        return done_check is not None and done_check()
+
+    check = stop if (watch_dialog or done_check is not None) else None
+    total = seconds * random.gauss(1.0, 0.04) + slack
+    if drift_bgr is not None and random.random() < 0.5:
+        early = seconds * random.uniform(0.8, 0.9)
+        idle_wait(early, done_check=check)
+        if not hit['dialog'] and (done_check is None or not done_check()):
+            drift_toward_color(drift_bgr)
+            idle_wait(max(0.0, total - early), done_check=check)
+    else:
+        idle_wait(total, done_check=check)
+    return hit['dialog']
+
+
+def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
+                    resume=None, max_resumes=3):
+    """
+    Wait out a processing action like a person: jittered length, idle fidgets,
+    optional drift toward drift_bgr near the end, and an occasional distracted pause.
+    expected is in seconds. done_check (optional) ends the wait early.
+
+    resume (optional): a function that restarts the action. If given, a level-up
+    'Click here to continue' box is watched for; when it appears, we react like a
+    person, call resume(), and wait only for the time that was left.
+    """
+    remaining = expected
+    resumes = 0
+    while True:
+        start = time.time()
+        interrupted = _wait_once(remaining, done_check, drift_bgr, slack,
+                                 watch_dialog=resume is not None)
+        if not interrupted:
+            break
+        remaining = max(0.0, remaining - (time.time() - start))
+        if remaining < 1.5:
+            log_event('interrupted', round(remaining, 1), 'almost done, not resuming')
+            break                                    # it was the last item anyway
+        if resumes >= max_resumes:
+            log_event('interrupted', round(remaining, 1), 'too many resumes, moving on')
+            print('Interrupted too many times this batch, moving on')
+            break
+        resumes += 1
+        print(f'Level-up (or dialog) interrupted processing, about {remaining:.0f}s left. Resuming.')
+        log_event('interrupted', round(remaining, 1), f'resume {resumes}')
+        hwait(1.3, 0.5, lo=0.5, hi=6)                # notice it and read the message
+        resume()
+
+    if random.random() < 0.04:                       # occasionally "distracted"
+        t = hwait(6, 0.5, lo=3, hi=20)
+        log_event('distracted', round(t, 1))
+    else:
+        hwait(0.9, 0.5, lo=0.3, hi=4)                # notice it's finished
+
+
+# =====================================================================
+#  SESSION LOG
+#  One CSV per run in logs/, plus a summary printed when the run ends.
+# =====================================================================
+
+class SessionLog:
+    FIELDS = ['time', 'elapsed_min', 'script', 'trip', 'event', 'value', 'detail']
+
+    def __init__(self, script, folder='logs'):
+        os.makedirs(folder, exist_ok=True)
+        self.path = os.path.join(folder, f"{script}_{time.strftime('%Y-%m-%d_%H%M%S')}.csv")
+        self.script = script
+        self.start = time.time()
+        self.trip = 0
+        self.trip_start = None
+        self.trip_times = []
+        self.counts = collections.Counter()
+        self.totals = collections.Counter()
+        self._file = open(self.path, 'w', newline='', encoding='utf-8')
+        self._writer = csv.DictWriter(self._file, fieldnames=self.FIELDS)
+        self._writer.writeheader()
+        print(f'Session log: {self.path}')
+
+    def event(self, event, value='', detail=''):
+        if self._file.closed:
+            return
+        self._writer.writerow({
+            'time': time.strftime('%H:%M:%S'),
+            'elapsed_min': round((time.time() - self.start) / 60, 2),
+            'script': self.script,
+            'trip': self.trip,
+            'event': event,
+            'value': value,
+            'detail': detail,
+        })
+        self._file.flush()  # so the file is complete even if the script crashes
+        self.counts[(event, detail)] += 1
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            self.totals[event] += value
+
+    def start_trip(self):
+        self.trip += 1
+        self.trip_start = time.time()
+        self.event('trip_start')
+
+    def end_trip(self):
+        if self.trip_start is None:
+            return
+        secs = time.time() - self.trip_start
+        self.trip_times.append(secs)
+        self.event('trip_end', round(secs, 1))
+        self.trip_start = None
+
+    def close(self, reason='finished'):
+        if self._file.closed:
+            return
+        self.event('stop', detail=reason)
+        self._file.close()
+        self.print_summary(reason)
+
+    def print_summary(self, reason):
+        runtime = (time.time() - self.start) / 60
+        c = self.counts
+        lines = [
+            '=' * 44,
+            f'Session summary ({self.script}) - stopped: {reason}',
+            f'Runtime: {runtime:.1f} min, trips completed: {len(self.trip_times)}',
+        ]
+        if self.trip_times:
+            t = sorted(self.trip_times)
+            lines.append(f'Trip time: avg {sum(t) / len(t):.1f}s, min {t[0]:.1f}s, max {t[-1]:.1f}s')
+        lines.append(f"Short breaks: {c[('short_break', '')]} ({self.totals['short_break'] / 60:.1f} min total)")
+        lines.append(f"Long breaks: {c[('long_break', '')]} ({self.totals['long_break'] / 60:.1f} min total)")
+        lines.append(f"Distracted pauses: {c[('distracted', '')]}, drifts toward target: {c[('drift', '')]}")
+        resumed = sum(n for (event, detail), n in c.items()
+                      if event == 'interrupted' and detail.startswith('resume'))
+        if resumed:
+            lines.append(f"Level-up interruptions resumed: {resumed}")
+        lines.append(f"Bank closed with Escape: {c[('close_bank', 'escape')]}, X button: {c[('close_bank', 'x')]}")
+        if c[('bank_failed', '')]:
+            lines.append(f"Bank failed to open: {c[('bank_failed', '')]} times")
+        lines.append(f'Log file: {self.path}')
+        lines.append('=' * 44)
+        print('\n'.join(lines))
+
+
+LOG = None
+
+
+def start_session_log(script):
+    """Call once at the start of a script. Everything after this gets logged."""
+    global LOG
+    LOG = SessionLog(script)
+    return LOG
+
+
+def log_event(event, value='', detail=''):
+    """Safe to call anywhere; does nothing if no session log was started."""
+    if LOG is not None:
+        LOG.event(event, value, detail)

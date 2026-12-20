@@ -1,9 +1,9 @@
-import json
 import os
-import random
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from ui_common import load_presets, parse_hours, parse_minutes_range, parse_slots, save_presets
 
 # Presets live in their own JSON file so they don't mix with AIO_Crafting's presets.
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +25,7 @@ DEFAULTS = {
     "ticks_per_action": "5",
     "use_inv_slot": False,
     "inv_slots": "0",
+    "resume_slot": "27",
     "bank_slot": "0",
     "use_done_check": False,
     "done_image": "",
@@ -36,90 +37,10 @@ DEFAULTS = {
 }
 
 
-# ---------------------------------------------------------------- presets I/O
-def load_presets():
-    """Return (presets_dict, last_used_name). Never raises on a bad file."""
-    try:
-        with open(PRESETS_FILE, "r", encoding="utf-8") as file:
-            data = json.load(file)
-        presets = data.get("presets", {})
-        last_used = data.get("last_used", "")
-        if not isinstance(presets, dict):
-            return {}, ""
-        return presets, last_used
-    except (OSError, ValueError, AttributeError):
-        return {}, ""
-
-
-def save_presets(presets, last_used=""):
-    try:
-        with open(PRESETS_FILE, "w", encoding="utf-8") as file:
-            json.dump({"presets": presets, "last_used": last_used}, file, indent=4)
-    except OSError as error:
-        messagebox.showerror("Could not save presets", str(error))
-
-
-# ------------------------------------------------------------------- parsing
-def parse_slots(text):
-    """'0-3' or '1,2,5' or '0-2,5' -> [0, 1, 2, 3] etc. First slot listed is the habit slot."""
-    slots = []
-    for part in text.replace(" ", "").split(","):
-        if not part:
-            continue
-        if "-" in part:
-            a, b = part.split("-", 1)
-            a, b = int(a), int(b)
-            step = 1 if b >= a else -1
-            slots.extend(range(a, b + step, step))
-        else:
-            slots.append(int(part))
-    if not slots:
-        raise ValueError
-    for slot in slots:
-        if not 0 <= slot <= 27:
-            raise ValueError
-    return list(dict.fromkeys(slots))  # drop duplicates, keep order
-
-
-def parse_hours(text):
-    """'3' -> 3.0 (fixed), '1-5.5' -> random value in that range, rounded to 2 decimals."""
-    text = text.replace(" ", "")
-    if "-" in text:
-        a, b = (float(v) for v in text.split("-", 1))
-        lo, hi = min(a, b), max(a, b)
-        if lo <= 0:
-            raise ValueError
-        return round(random.uniform(lo, hi), 2)
-    value = float(text)
-    if value <= 0:
-        raise ValueError
-    return value
-
-
-def parse_minutes_range(text, label, max_value=None):
-    """'25-70' -> (25.0, 70.0), '8' -> (8.0, 8.0), blank -> None (turned off)."""
-    text = text.replace(" ", "")
-    if not text:
-        return None
-    try:
-        if "-" in text:
-            a, b = (float(v) for v in text.split("-", 1))
-            lo, hi = min(a, b), max(a, b)
-        else:
-            lo = hi = float(text)
-    except ValueError:
-        raise ValueError(f"{label} must be minutes like 8 or a range like 5-13, or blank for off.")
-    if lo <= 0:
-        raise ValueError(f"{label} must be greater than 0.")
-    if max_value is not None and hi > max_value:
-        raise ValueError(f"{label} can't go above {max_value} min (stays under the in-game logout timer).")
-    return lo, hi
-
-
 # ------------------------------------------------------------------------ UI
 def get_user_inputs():
     result = {}
-    presets, last_used = load_presets()
+    presets, last_used = load_presets(PRESETS_FILE)
 
     window = tk.Tk()
     window.title("Processing Settings")
@@ -190,6 +111,7 @@ def get_user_inputs():
             "ticks_per_action": to_int("ticks_per_action", "Ticks per action", 1),
             "use_inv_slot": use_inv_slot,
             "inv_slots": inv_slots,
+            "resume_slot": (to_int("resume_slot", "Resume slot", 0, 27) if use_inv_slot else 27),
             "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
             "use_done_check": use_done_check,
             "done_image": done_image if use_done_check else "",
@@ -202,7 +124,9 @@ def get_user_inputs():
 
     # --------------------------------------------------------------- actions
     def update_enabled_fields():
-        inv_entry.config(state="normal" if form["use_inv_slot"].get() else "disabled")
+        inv_state = "normal" if form["use_inv_slot"].get() else "disabled"
+        inv_entry.config(state=inv_state)
+        resume_entry.config(state=inv_state)
         state = "normal" if form["use_done_check"].get() else "disabled"
         image_entry.config(state=state)
         browse_button.config(state=state)
@@ -246,7 +170,7 @@ def get_user_inputs():
         ):
             return
         presets[name] = snapshot()
-        save_presets(presets, name)
+        save_presets(PRESETS_FILE, presets, name)
         refresh_preset_list()
         preset_var.set(name)
 
@@ -257,7 +181,7 @@ def get_user_inputs():
         if not messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?', parent=window):
             return
         del presets[name]
-        save_presets(presets, "")
+        save_presets(PRESETS_FILE, presets, "")
         refresh_preset_list()
         preset_var.set("")
 
@@ -268,7 +192,7 @@ def get_user_inputs():
             messagebox.showerror("Invalid input", str(error), parent=window)
             return
         name = preset_var.get()
-        save_presets(presets, name if name in presets else "")
+        save_presets(PRESETS_FILE, presets, name if name in presets else "")
         window.destroy()
 
     # ---------------------------------------------------------------- layout
@@ -315,6 +239,11 @@ def get_user_inputs():
     ).grid(row=3, column=0, sticky="w", pady=(6, 2))
     inv_entry = ttk.Entry(trip_frame, textvariable=form["inv_slots"], width=10)
     inv_entry.grid(row=3, column=1, columnspan=2, sticky="e", pady=(6, 2))
+    ttk.Label(trip_frame, text="Resume slot after a level-up (last raw item):").grid(
+        row=4, column=0, sticky="w", pady=2
+    )
+    resume_entry = ttk.Entry(trip_frame, textvariable=form["resume_slot"], width=10)
+    resume_entry.grid(row=4, column=1, columnspan=2, sticky="e", pady=2)
 
     # Done check
     done_frame = make_section("Done check")
