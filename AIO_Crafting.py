@@ -1,403 +1,186 @@
-import json
-import os
+import math
 import random
-import sys
-import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
-
-PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
-SCREEN_MARGIN = 40
-MIN_WINDOW_WIDTH = 460
-START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
-TICK = 0.6                # seconds per game tick
-CHISEL_TIP_TICKS = 5      # used when converting old "Chisel bolts" presets
-
-# Names must match the *_BGR constants in functions2.py
-COLOR_OPTIONS = ["PINK", "GREEN", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
-
-STEP_FIELDS = ("a", "b", "actions", "ticks")
-
-DEFAULTS = {
-    "steps": [{"a": "0", "b": "1-27", "actions": "27", "ticks": "3"}],
-    "bank_slots": "0",
-    "bank_color": "PINK",
-    "banking": True,
-    "object_count": "",
-    "break_every": "50",
-    "run_hours": "1-5.5",
-}
+import time
+import pyautogui
+import win32gui
+import core
+import yaml
+global hwnd
+import functions2 as f2
+import runtime_vars as v
+import message_box as m
 
 
-# ------------------------------------------------------------------- parsing
-def parse_slots(text, hi=27):
-    """'0-3' or '1,2,5' or '0-2,5' -> list of ints, in the order typed, no duplicates."""
-    slots = []
-    for part in text.replace(" ", "").split(","):
-        if not part:
-            continue
-        if "-" in part:
-            a, b = part.split("-", 1)
-            a, b = int(a), int(b)
-            step = 1 if b >= a else -1
-            slots.extend(range(a, b + step, step))
-        else:
-            slots.append(int(part))
-    if not slots:
-        raise ValueError
-    for slot in slots:
-        if slot < 0 or (hi is not None and slot > hi):
-            raise ValueError
-    return list(dict.fromkeys(slots))
+def gfindWindow(data):  # find window name returns PID of the window
+    global hwnd
+    hwnd = win32gui.FindWindow(None, data)
+    # hwnd = win32gui.GetForegroundWindow()860
+    # print('findWindow:', hwnd)
+    win32gui.SetActiveWindow(hwnd)
+    # win32gui.ShowWindow(hwnd)
+    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
 
 
-def parse_hours(text):
-    """'3' -> 3.0 (fixed), '1-5.5' -> random value in that range, rounded to 2 decimals."""
-    text = text.replace(" ", "")
-    if "-" in text:
-        a, b = (float(v) for v in text.split("-", 1))
-        lo, hi = min(a, b), max(a, b)
-        if lo <= 0:
-            raise ValueError
-        return round(random.uniform(lo, hi), 2)
-    value = float(text)
-    if value <= 0:
-        raise ValueError
-    return value
+with open("pybot-config.yaml", "r") as yamlfile:
+    data = yaml.load(yamlfile, Loader=yaml.FullLoader)
+
+try:
+    gfindWindow(data[0]['Config']['client_title'])
+except BaseException:
+    print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
+    core.printWindows()
+    pass
+
+try:
+    x_win, y_win, w_win, h_win = core.getWindow(data[0]['Config']['client_title'])
+except BaseException:
+    print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
+    core.printWindows()
+    pass
 
 
-def upgrade_old_preset(values):
-    """Convert a preset saved by the older 2-slot window into the steps layout."""
-    if "steps" in values:
-        return values
-    old_to_ticks = {"0.6": "1", "1.2": "2", "1.8": "3"}
-    choice = str(values.get("action_choice", "3"))
-    if choice in old_to_ticks:
-        ticks = old_to_ticks[choice]
-    elif choice == "Custom":
-        custom = str(values.get("custom_time", "")).strip()
-        if values.get("custom_unit") == "ticks":
-            ticks = custom
-        else:
-            try:
-                ticks = str(round(float(custom) / TICK))
-            except ValueError:
-                ticks = ""
+TICK = 0.6                                       # seconds per game tick
+BANK_BGR = getattr(f2, f"{m.bank_color}_BGR")
+BANK_CLOSE_X = f2.special_spots["BANK_CLOSE_X"]
+BANK_REGION = (0, 180, 600, 635)
+
+# Each session leans toward one way of closing the bank, like a real habit
+CLOSE_HABIT = 'escape' if random.random() < 0.7 else 'x'
+
+
+def pick_inv_slot(slots):
+    """First slot is the habit (~75%); otherwise a safe slot, preferring ones near the habit."""
+    habit = slots[0]
+    if len(slots) == 1 or random.random() < 0.75:
+        return habit
+    others = slots[1:]
+
+    def grid_dist(a, b):  # inventory is 4 columns wide
+        return abs(a % 4 - b % 4) + abs(a // 4 - b // 4)
+
+    weights = [1 / grid_dist(habit, o) for o in others]
+    return random.choices(others, weights=weights)[0]
+
+
+def drift_toward_bank():
+    """Loosely move the cursor toward the banker, like getting ready for the next click."""
+    ok, info = f2.click_color_bgr_in_region(target_bgr=BANK_BGR, click=False, max_tries=1)
+    if not ok or 'click_x' not in info:
+        return
+    x0, y0 = f2.get_client_origin()
+    tx, ty = x0 + info['click_x'], y0 + info['click_y']
+    cx, cy = pyautogui.position()
+    frac = random.uniform(0.6, 0.95)  # stop short of the target, not on it
+    f2.human_move(cx + (tx - cx) * frac + random.gauss(0, 20),
+                  cy + (ty - cy) * frac + random.gauss(0, 15), .25, .6)
+
+
+def close_bank():
+    use_habit = random.random() < 0.8
+    method = CLOSE_HABIT if use_habit else ('x' if CLOSE_HABIT == 'escape' else 'escape')
+    if method == 'escape':
+        pyautogui.press('escape')
     else:
-        ticks = choice
-
-    a = str(values.get("inventory_slot_1", "0"))
-    b = str(values.get("inventory_slot_2", "1"))
-    actions = str(values.get("batch_size", "27"))
-    steps = [{"a": a, "b": b, "actions": actions, "ticks": ticks}]
-    if values.get("chisel_bolts"):
-        steps.append({"a": a, "b": b, "actions": actions, "ticks": str(CHISEL_TIP_TICKS)})
-
-    return {
-        "steps": steps,
-        "bank_slots": "0,1" if values.get("combine_2_items") else "0",
-        "bank_color": values.get("bank_color", "PINK"),
-        "banking": values.get("banking", True),
-        "object_count": str(values.get("object_count", "")),
-        "break_every": str(values.get("break_every", "50")),
-        "run_hours": str(values.get("run_hours", "1-5.5")),
-    }
+        f2.move_mouse(*BANK_CLOSE_X, click=True)
 
 
-# ---------------------------------------------------------------- presets I/O
-def load_presets():
-    try:
-        with open(PRESETS_FILE, "r", encoding="utf-8") as file:
-            data = json.load(file)
-        presets = data.get("presets", {})
-        last_used = data.get("last_used", "")
-        if not isinstance(presets, dict):
-            return {}, ""
-        return presets, last_used
-    except (OSError, ValueError, AttributeError):
-        return {}, ""
+def open_bank():
+    """Click the banker and wait until the bank is open. Returns False if it never opens."""
+    if f2.icon_check():
+        return True                                  # already open
+    failsafe = 0
+    f2.click_color_bgr_in_region(target_bgr=BANK_BGR, region=BANK_REGION, click=True)
+    while f2.icon_check() < 1 and failsafe < 20:
+        f2.hwait(1.0, 0.3, lo=0.6, hi=2.0)          # poll while walking to bank
+        failsafe += 1
+        if failsafe == 10:
+            f2.click_color_bgr_in_region(target_bgr=BANK_BGR, region=BANK_REGION, click=True)
+    f2.hwait(0.6, 0.35, lo=0.3, hi=2.0)             # react to bank opening
+    return bool(f2.icon_check())
 
 
-def save_presets(presets, last_used=""):
-    try:
-        with open(PRESETS_FILE, "w", encoding="utf-8") as file:
-            json.dump({"presets": presets, "last_used": last_used}, file, indent=4)
-    except OSError as error:
-        messagebox.showerror("Could not save presets", str(error))
+def withdraw():
+    """Bank is open: withdraw each bank slot in order, then close the bank."""
+    for slot in m.bank_slots:
+        f2.move_mouse(*f2.bank_spots[slot], click=True)
+        f2.hwait(0.25, 0.4, lo=0.08, hi=1.2)
+    f2.hwait(0.3, 0.4, lo=0.1, hi=1.2)
+    close_bank()
+    f2.hwait(0.5, 0.35, lo=0.2, hi=1.5)
 
 
-# ------------------------------------------------------------------------ UI
-def get_user_inputs():
-    result = {}
-    presets, last_used = load_presets()
-
-    window = tk.Tk()
-    window.title("AIO Crafting Settings")
-    window.resizable(False, False)
-
-    form = {
-        "bank_slots": tk.StringVar(),
-        "bank_color": tk.StringVar(),
-        "banking": tk.BooleanVar(),
-        "object_count": tk.StringVar(),
-        "break_every": tk.StringVar(),
-        "run_hours": tk.StringVar(),
-    }
-    step_rows = []  # each row: {"a": StringVar, "b": ..., "actions": ..., "ticks": ...}
-    preset_var = tk.StringVar()
-
-    # ------------------------------------------------------------ step rows
-    def add_step_row():
-        row_index = len(step_rows)
-        grid_row = row_index + 1  # row 0 is the header
-        ttk.Label(steps_table, text=f"Step {row_index + 1}").grid(
-            row=grid_row, column=0, sticky="w", pady=2, padx=(0, 8)
-        )
-        row = {}
-        for col, (key, width) in enumerate(
-            [("a", 8), ("b", 8), ("actions", 7), ("ticks", 6)], start=1
-        ):
-            var = tk.StringVar()
-            ttk.Entry(steps_table, textvariable=var, width=width).grid(
-                row=grid_row, column=col, padx=3, pady=2
-            )
-            row[key] = var
-        step_rows.append(row)
-        return row
-
-    def set_steps(steps):
-        while len(step_rows) < max(START_ROWS, len(steps)):
-            add_step_row()
-        for i, row in enumerate(step_rows):
-            values = steps[i] if i < len(steps) else {}
-            for key in STEP_FIELDS:
-                row[key].set(str(values.get(key, "")))
-
-    def get_steps_raw():
-        """Non-blank rows as dicts of strings (what a preset stores)."""
-        steps = []
-        for row in step_rows:
-            values = {key: row[key].get().strip() for key in STEP_FIELDS}
-            if any(values.values()):
-                steps.append(values)
-        return steps
-
-    # --------------------------------------------------------- form <-> dict
-    def apply_values(values):
-        values = upgrade_old_preset(dict(values))
-        set_steps(values.get("steps", DEFAULTS["steps"]))
-        for key, var in form.items():
-            var.set(values.get(key, DEFAULTS[key]))
-
-    def snapshot():
-        values = {key: var.get() for key, var in form.items()}
-        values["steps"] = get_steps_raw()
-        return values
-
-    # ------------------------------------------------------------ validation
-    def parse_form():
-        def to_int(text, label, lo=None, hi=None):
-            try:
-                value = int(str(text).strip())
-            except ValueError:
-                raise ValueError(f"{label} must be a whole number.")
-            if lo is not None and value < lo:
-                raise ValueError(f"{label} must be at least {lo}.")
-            if hi is not None and value > hi:
-                raise ValueError(f"{label} must be at most {hi}.")
-            return value
-
-        # Steps: blank rows are skipped; a partly filled row is an error
-        steps = []
-        for i, row in enumerate(step_rows, start=1):
-            raw = {key: row[key].get().strip() for key in STEP_FIELDS}
-            if not any(raw.values()):
-                continue
-            if not all(raw.values()):
-                raise ValueError(f"Step {i} is only partly filled in. Fill all four boxes or clear them.")
-            try:
-                slots_a = parse_slots(raw["a"])
-                slots_b = parse_slots(raw["b"])
-            except ValueError:
-                raise ValueError(f"Step {i}: slots must be numbers 0-27, like 0, 0-6 or 1,3,5.")
-            overlap = set(slots_a) & set(slots_b)
-            if overlap:
-                raise ValueError(f"Step {i}: Slot A and Slot B can't share slots ({sorted(overlap)}).")
-            steps.append({
-                "a": slots_a,
-                "b": slots_b,
-                "actions": to_int(raw["actions"], f"Step {i} actions", 1, 28),
-                "ticks": to_int(raw["ticks"], f"Step {i} ticks", 1),
-            })
-        if not steps:
-            raise ValueError("Fill in at least one combine step.")
-
-        banking = form["banking"].get()
-        bank_slots = []
-        if banking:
-            try:
-                bank_slots = parse_slots(form["bank_slots"].get(), hi=None)
-            except ValueError:
-                raise ValueError("Bank slots must be numbers like 0, 0-3 or 1,3,4.")
-
-        try:
-            run_hours = parse_hours(form["run_hours"].get())
-        except ValueError:
-            raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
-
-        return {
-            "steps": steps,
-            "bank_slots": bank_slots,
-            "bank_color": form["bank_color"].get(),
-            "banking": banking,
-            "object_count": to_int(form["object_count"].get(), "How many objects", 1),
-            "break_every": to_int(form["break_every"].get(), "Break chance", 1),
-            "run_hours": run_hours,
-        }
-
-    # --------------------------------------------------------------- actions
-    def refresh_preset_list():
-        preset_box["values"] = sorted(presets, key=str.lower)
-
-    def on_preset_selected(_event=None):
-        name = preset_var.get()
-        if name in presets:
-            apply_values(presets[name])
-
-    def save_preset():
-        try:
-            parse_form()
-        except ValueError as error:
-            messagebox.showerror("Invalid input", str(error), parent=window)
-            return
-        name = simpledialog.askstring(
-            "Save preset", "Preset name:", initialvalue=preset_var.get(), parent=window
-        )
-        if name is None or not name.strip():
-            return
-        name = name.strip()
-        if name in presets and not messagebox.askyesno(
-            "Overwrite preset", f'A preset named "{name}" already exists. Overwrite it?', parent=window
-        ):
-            return
-        presets[name] = snapshot()
-        save_presets(presets, name)
-        refresh_preset_list()
-        preset_var.set(name)
-
-    def delete_preset():
-        name = preset_var.get()
-        if name not in presets:
-            return
-        if not messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?', parent=window):
-            return
-        del presets[name]
-        save_presets(presets, "")
-        refresh_preset_list()
-        preset_var.set("")
-
-    def submit(_event=None):
-        try:
-            result.update(parse_form())
-        except ValueError as error:
-            messagebox.showerror("Invalid input", str(error), parent=window)
-            return
-        name = preset_var.get()
-        save_presets(presets, name if name in presets else "")
-        window.destroy()
-
-    # ---------------------------------------------------------------- layout
-    outer = ttk.Frame(window, padding=16)
-    outer.pack(fill="both", expand=True)
-
-    def make_section(title):
-        frame = ttk.LabelFrame(outer, text=title, padding=12)
-        frame.pack(fill="x", pady=(0, 10))
-        frame.columnconfigure(0, weight=1)
-        return frame
-
-    def add_row(parent, row, label, var, width=10):
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 16), pady=3)
-        entry = ttk.Entry(parent, textvariable=var, width=width)
-        entry.grid(row=row, column=1, sticky="e", pady=3)
-        return entry
-
-    # Presets
-    preset_frame = make_section("Presets")
-    preset_box = ttk.Combobox(preset_frame, textvariable=preset_var, state="readonly")
-    preset_box.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-    preset_box.bind("<<ComboboxSelected>>", on_preset_selected)
-    ttk.Button(preset_frame, text="Save...", command=save_preset, width=8).grid(row=0, column=1, padx=(0, 6))
-    ttk.Button(preset_frame, text="Delete", command=delete_preset, width=8).grid(row=0, column=2)
-    refresh_preset_list()
-
-    # Combine steps
-    steps_frame = make_section("Combine steps (use Slot A on Slot B, then press space)")
-    steps_table = ttk.Frame(steps_frame)
-    steps_table.grid(row=0, column=0, sticky="w")
-    for col, header in enumerate(["", "Slot A", "Slot B", "Actions", "Ticks"]):
-        ttk.Label(steps_table, text=header, font=("TkDefaultFont", 9, "bold")).grid(
-            row=0, column=col, padx=3, pady=(0, 2)
-        )
-    ttk.Button(steps_frame, text="+ Add step", command=add_step_row).grid(
-        row=1, column=0, sticky="w", pady=(6, 0)
-    )
-    ttk.Label(
-        steps_frame,
-        text="Leave a row blank to skip it. Ticks: 1 = herbs, 2 = gems/arrows/potions/pies,\n"
-             "3 = bows, 5 = bolt tips. Slots: one slot like 0, or safe slots like 0-6.",
-        foreground="#555",
-    ).grid(row=2, column=0, sticky="w", pady=(6, 0))
-
-    # Bank
-    bank_frame = make_section("Bank (start each run with the bank open)")
-    ttk.Label(bank_frame, text="Banker highlight color:").grid(row=0, column=0, sticky="w", padx=(0, 16), pady=3)
-    ttk.Combobox(
-        bank_frame, textvariable=form["bank_color"], values=COLOR_OPTIONS, state="readonly", width=8
-    ).grid(row=0, column=1, sticky="e", pady=3)
-    add_row(bank_frame, 1, "Bank slots to withdraw (e.g. 0-3 or 0,2):", form["bank_slots"])
-    ttk.Checkbutton(bank_frame, text="Banking?", variable=form["banking"]).grid(
-        row=2, column=0, sticky="w", pady=2
-    )
-
-    # Run settings
-    run_frame = make_section("Run settings")
-    count_entry = add_row(run_frame, 0, "How many objects (finished items):", form["object_count"])
-    add_row(run_frame, 1, "Break chance (1 in N per roll):", form["break_every"])
-    add_row(run_frame, 2, "Run duration (hours, or range 1-5.5):", form["run_hours"])
-
-    ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
-
-    # ----------------------------------------------------------- initial state
-    apply_values(DEFAULTS)
-    if last_used in presets:
-        preset_var.set(last_used)
-        apply_values(presets[last_used])
-
-    window.bind("<Return>", submit)
-
-    window.update_idletasks()
-    width = max(window.winfo_reqwidth(), MIN_WINDOW_WIDTH)
-    x = window.winfo_screenwidth() - width - SCREEN_MARGIN
-    y = max((window.winfo_screenheight() - window.winfo_reqheight()) // 2, 0)
-    window.geometry(f"+{x}+{y}")   # position only, so "+ Add step" can grow the window
-
-    count_entry.focus_set()
-    window.mainloop()
-
-    if not result:
-        sys.exit(0)
-    return result
+def deposit():
+    """Open the bank and deposit everything. Returns False if the bank never opened."""
+    if not open_bank():
+        return False
+    f2.move_mouse(*f2.special_spots['empty'], click=True)   # deposit all
+    f2.hwait(0.55, 0.35, lo=0.25, hi=1.8)
+    return True
 
 
-settings = get_user_inputs()
+def run_step(step, drift):
+    """Use slot A on slot B, press space, then wait out the processing like a person."""
+    f2.move_mouse(*f2.inventory_spots[pick_inv_slot(step['a'])], click=True)
+    f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
+    f2.move_mouse(*f2.inventory_spots[pick_inv_slot(step['b'])], click=True)
+    f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # wait for the make prompt, then react
+    pyautogui.press('space')
 
-steps = settings["steps"]
-bank_slots = settings["bank_slots"]
-bank_color = settings["bank_color"]
-banking = settings["banking"]
-object_count = settings["object_count"]
-break_every = settings["break_every"]
-run_hours = settings["run_hours"]
+    expected = step['actions'] * step['ticks'] * TICK
+    total = expected * random.gauss(1.0, 0.04) + 1.5
+    if drift and random.random() < 0.5:
+        # About half the time, drift toward the bank near the end of the last step
+        early = expected * random.uniform(0.8, 0.9)
+        f2.idle_wait(early)
+        drift_toward_bank()
+        f2.idle_wait(max(0.0, total - early))
+    else:
+        f2.idle_wait(total)
 
-for key, value in settings.items():
-    print(f"{key}: {value}")
+    if random.random() < 0.04:                       # occasionally "distracted"
+        f2.hwait(6, 0.5, lo=3, hi=20)
+    else:
+        f2.hwait(0.9, 0.5, lo=0.3, hi=4)             # notice it's finished
+
+
+if __name__ == "__main__":
+    missing = [s for s in m.bank_slots if s >= len(f2.bank_spots)]
+    if missing:
+        print(f"Bank slot(s) {missing} have no coordinates yet. functions2.bank_spots "
+              f"defines {len(f2.bank_spots)} spots (0-{len(f2.bank_spots) - 1}). Add them and rerun.")
+        raise SystemExit(1)
+
+    if m.banking:
+        print('Startup: start with the bank OPEN, banker highlighted, items in the bank slots you set.')
+    else:
+        print('Startup: banking is off, so start with the bank closed and your inventory loaded.')
+    print(f"Running for {m.run_hours} hours, closing bank mostly with {CLOSE_HABIT}")
+    for i, step in enumerate(m.steps, start=1):
+        print(f"Step {i}: {step['a']} on {step['b']}, {step['actions']} x {step['ticks']} ticks")
+
+    t_end = time.time() + 60 * 60 * m.run_hours
+    trips = math.ceil(m.object_count / m.steps[0]['actions'])
+
+    while trips > 0 and time.time() < t_end:
+        if m.banking:
+            if not open_bank():                      # normally already open
+                print('Could not open the bank, stopping')
+                break
+            withdraw()
+
+        for i, step in enumerate(m.steps):
+            last = i == len(m.steps) - 1
+            run_step(step, drift=m.banking and last)
+
+        if v.breaks:
+            f2.random_afk_roll(m.break_every)
+
+        if m.banking and not deposit():
+            print('Could not open the bank, stopping')
+            break
+
+        trips -= 1
+        print(f'{trips} trips remaining')
+
+        if v.breaks:
+            f2.random_afk_roll(m.break_every)
