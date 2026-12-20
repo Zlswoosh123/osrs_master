@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(HERE, "processing_presets.json")
 IMAGES_DIR = os.path.join(HERE, "images")
+MAX_BREAK_MIN = 14  # in-game logout timer is 15 min; long breaks stay under it
 
 SCREEN_MARGIN = 40
 MIN_WINDOW_WIDTH = 420
@@ -30,6 +31,8 @@ DEFAULTS = {
     "total_actions": "",
     "run_hours": "1-5.5",
     "break_every": "100",
+    "long_break_every": "25-70",
+    "long_break_length": "5-13",
 }
 
 
@@ -93,6 +96,26 @@ def parse_hours(text):
     return value
 
 
+def parse_minutes_range(text, label, max_value=None):
+    """'25-70' -> (25.0, 70.0), '8' -> (8.0, 8.0), blank -> None (turned off)."""
+    text = text.replace(" ", "")
+    if not text:
+        return None
+    try:
+        if "-" in text:
+            a, b = (float(v) for v in text.split("-", 1))
+            lo, hi = min(a, b), max(a, b)
+        else:
+            lo = hi = float(text)
+    except ValueError:
+        raise ValueError(f"{label} must be minutes like 8 or a range like 5-13, or blank for off.")
+    if lo <= 0:
+        raise ValueError(f"{label} must be greater than 0.")
+    if max_value is not None and hi > max_value:
+        raise ValueError(f"{label} can't go above {max_value} min (stays under the in-game logout timer).")
+    return lo, hi
+
+
 # ------------------------------------------------------------------------ UI
 def get_user_inputs():
     result = {}
@@ -153,6 +176,13 @@ def get_user_inputs():
         except ValueError:
             raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
 
+        break_every_min = parse_minutes_range(form["long_break_every"].get(), "Long break every")
+        break_length_min = parse_minutes_range(
+            form["long_break_length"].get(), "Long break length", MAX_BREAK_MIN
+        )
+        if (break_every_min is None) != (break_length_min is None):
+            raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+
         return {
             "processor_color": form["processor_color"].get(),
             "walk_ticks": to_int("walk_ticks", "Walk to processor", 1),
@@ -166,6 +196,8 @@ def get_user_inputs():
             "total_actions": to_int("total_actions", "Total actions", 1),
             "run_hours": run_hours,
             "break_every": to_int("break_every", "Break every", 1),
+            "long_break_every": break_every_min,
+            "long_break_length": break_length_min,
         }
 
     # --------------------------------------------------------------- actions
@@ -300,6 +332,8 @@ def get_user_inputs():
     total_entry = add_row(run_frame, 0, "Total actions to do:", form["total_actions"])
     add_row(run_frame, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
     add_row(run_frame, 2, "Break chance (1 in N per roll):", form["break_every"])
+    add_row(run_frame, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
+    add_row(run_frame, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 

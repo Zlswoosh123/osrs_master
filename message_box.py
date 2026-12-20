@@ -11,6 +11,7 @@ MIN_WINDOW_WIDTH = 460
 START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
 TICK = 0.6                # seconds per game tick
 CHISEL_TIP_TICKS = 5      # used when converting old "Chisel bolts" presets
+MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay under it
 
 # Names must match the *_BGR constants in functions2.py
 COLOR_OPTIONS = ["PINK", "GREEN", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
@@ -25,6 +26,8 @@ DEFAULTS = {
     "object_count": "",
     "break_every": "50",
     "run_hours": "1-5.5",
+    "long_break_every": "25-70",
+    "long_break_length": "5-13",
 }
 
 
@@ -63,6 +66,26 @@ def parse_hours(text):
     if value <= 0:
         raise ValueError
     return value
+
+
+def parse_minutes_range(text, label, max_value=None):
+    """'25-70' -> (25.0, 70.0), '8' -> (8.0, 8.0), blank -> None (turned off)."""
+    text = text.replace(" ", "")
+    if not text:
+        return None
+    try:
+        if "-" in text:
+            a, b = (float(v) for v in text.split("-", 1))
+            lo, hi = min(a, b), max(a, b)
+        else:
+            lo = hi = float(text)
+    except ValueError:
+        raise ValueError(f"{label} must be minutes like 8 or a range like 5-13, or blank for off.")
+    if lo <= 0:
+        raise ValueError(f"{label} must be greater than 0.")
+    if max_value is not None and hi > max_value:
+        raise ValueError(f"{label} can't go above {max_value} min (stays under the in-game logout timer).")
+    return lo, hi
 
 
 def upgrade_old_preset(values):
@@ -141,6 +164,8 @@ def get_user_inputs():
         "object_count": tk.StringVar(),
         "break_every": tk.StringVar(),
         "run_hours": tk.StringVar(),
+        "long_break_every": tk.StringVar(),
+        "long_break_length": tk.StringVar(),
     }
     step_rows = []  # each row: {"a": StringVar, "b": ..., "actions": ..., "ticks": ...}
     preset_var = tk.StringVar()
@@ -244,6 +269,13 @@ def get_user_inputs():
         except ValueError:
             raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
 
+        break_every_min = parse_minutes_range(form["long_break_every"].get(), "Long break every")
+        break_length_min = parse_minutes_range(
+            form["long_break_length"].get(), "Long break length", MAX_BREAK_MIN
+        )
+        if (break_every_min is None) != (break_length_min is None):
+            raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+
         return {
             "steps": steps,
             "bank_slots": bank_slots,
@@ -252,6 +284,8 @@ def get_user_inputs():
             "object_count": to_int(form["object_count"].get(), "How many objects", 1),
             "break_every": to_int(form["break_every"].get(), "Break chance", 1),
             "run_hours": run_hours,
+            "long_break_every": break_every_min,
+            "long_break_length": break_length_min,
         }
 
     # --------------------------------------------------------------- actions
@@ -364,6 +398,8 @@ def get_user_inputs():
     count_entry = add_row(run_frame, 0, "How many objects (finished items):", form["object_count"])
     add_row(run_frame, 1, "Break chance (1 in N per roll):", form["break_every"])
     add_row(run_frame, 2, "Run duration (hours, or range 1-5.5):", form["run_hours"])
+    add_row(run_frame, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
+    add_row(run_frame, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 
@@ -398,6 +434,8 @@ banking = settings["banking"]
 object_count = settings["object_count"]
 break_every = settings["break_every"]
 run_hours = settings["run_hours"]
+long_break_every = settings["long_break_every"]
+long_break_length = settings["long_break_length"]
 
 for key, value in settings.items():
     print(f"{key}: {value}")

@@ -129,6 +129,7 @@ if __name__ == "__main__":
 
     print(f"Running for {s['run_hours']} hours, closing bank mostly with {CLOSE_HABIT}")
     t_end = time.time() + 60 * 60 * s['run_hours']
+    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
     stuck = 0
     count = 0
     while time.time() < t_end and stuck <= 6 and count < s['total_actions']:
@@ -147,4 +148,6 @@ if __name__ == "__main__":
                                s['ticks_per_action'], done_check)
             count += s['actions_per_trip']
             print(f"{count}/{s['total_actions']} actions done")
+            # Natural stopping point: a batch just finished
+            t_end += long_breaks.maybe_break()   # run time counts active time only
             f2.random_afk_roll(s['break_every'])

@@ -336,6 +336,45 @@ def _move_off_client():
     _bezier_move(tx, ty)
 
 
+class BreakScheduler:
+    """
+    Long breaks based on time played, not per-action rolls.
+    every_min / length_min are (low, high) ranges in minutes, or None to turn breaks off.
+    Keep length_min's high end under your in-game logout timer.
+    """
+    def __init__(self, every_min=(25, 70), length_min=(5, 13)):
+        self.every = every_min
+        self.length = length_min
+        self.enabled = every_min is not None and length_min is not None
+        if self.enabled:
+            self._schedule_next()
+
+    @staticmethod
+    def _draw(lo, hi, sigma):
+        """Value in [lo, hi], weighted toward the middle with occasional outliers."""
+        if hi <= lo:
+            return lo
+        return human_wait(median=(lo * hi) ** 0.5, sigma=sigma, lo=lo, hi=hi, mood=False)
+
+    def _schedule_next(self):
+        mins = self._draw(*self.every, sigma=0.35)
+        self.next_break = time.time() + mins * 60
+        print(f'Next long break in {mins:.0f} min')
+
+    def maybe_break(self):
+        """Call at a natural stopping point. Takes a break if one is due.
+        Returns the seconds spent on break (0 if none), so callers can extend their end time."""
+        if not self.enabled or time.time() < self.next_break:
+            return 0
+        mins = self._draw(*self.length, sigma=0.3)
+        print(f'Taking a long break for {mins:.1f} min')
+        _move_off_client()
+        start = time.time()
+        time.sleep(mins * 60)
+        self._schedule_next()
+        return time.time() - start
+
+
 # =====================================================================
 #  HUMAN-LIKE MOUSE
 # =====================================================================

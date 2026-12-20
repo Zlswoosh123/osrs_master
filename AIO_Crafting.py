@@ -159,6 +159,7 @@ if __name__ == "__main__":
         print(f"Step {i}: {step['a']} on {step['b']}, {step['actions']} x {step['ticks']} ticks")
 
     t_end = time.time() + 60 * 60 * m.run_hours
+    long_breaks = f2.BreakScheduler(m.long_break_every, m.long_break_length)
     trips = math.ceil(m.object_count / m.steps[0]['actions'])
 
     while trips > 0 and time.time() < t_end:
@@ -181,6 +182,9 @@ if __name__ == "__main__":
 
         trips -= 1
         print(f'{trips} trips remaining')
+
+        # Natural stopping point: end of a trip (at the bank, if banking)
+        t_end += long_breaks.maybe_break()       # run time counts active time only
 
         if v.breaks:
             f2.random_afk_roll(m.break_every)
