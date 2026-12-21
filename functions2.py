@@ -35,35 +35,35 @@ SEARCH_REGION_3 = [105, 240, 550, 585]
 SEARCH_REGION_ZOOMED = [390,390,440,450]
 SEARCH_REGION_WEST = [0, 180, 400, 635]
 
-inventory_spots = [
-    (644, 669, 490, 510),  # Spot 1
-    (685, 710, 490, 510),  # Spot 2
-    (728, 753, 490, 510),  # Spot 3
-    (771, 796, 490, 510),  # Spot 4
-    (644, 669, 525, 545),  # Spot 5
-    (685, 710, 525, 545),  # Spot 6
-    (728, 753, 525, 545),  # Spot 7
-    (771, 796, 525, 545),  # Spot 8
-    (644, 669, 565, 585),  # Spot 9
-    (685, 710, 565, 585),  # Spot 10
-    (728, 753, 565, 585),  # Spot 11
-    (771, 796, 565, 585),  # Spot 12
-    (644, 669, 600, 620),  # Spot 13
-    (685, 710, 600, 620),  # Spot 14
-    (728, 753, 600, 620),  # Spot 15
-    (771, 796, 600, 620),  # Spot 16
-    (644, 669, 635, 655),  # Spot 17
-    (685, 710, 635, 655),  # Spot 18
-    (728, 753, 635, 655),  # Spot 19
-    (771, 796, 635, 655),  # Spot 20
-    (644, 669, 670, 690),  # Spot 21
-    (685, 710, 670, 690),  # Spot 22
-    (728, 753, 670, 690),  # Spot 23
-    (771, 796, 670, 690),  # Spot 24
-    (644, 669, 710, 730),  # Spot 25
-    (685, 710, 710, 730),  # Spot 26
-    (728, 753, 710, 730),  # Spot 27
-    (771, 796, 710, 730),  # Spot 28
+inventory_spots = [  # measured in-game by calibrate_gaps.py, 5px inside each slot
+    (646, 671, 483, 504),  # Spot 1
+    (688, 713, 483, 504),  # Spot 2
+    (730, 755, 483, 504),  # Spot 3
+    (772, 797, 483, 504),  # Spot 4
+    (646, 671, 519, 540),  # Spot 5
+    (688, 713, 519, 540),  # Spot 6
+    (730, 755, 519, 540),  # Spot 7
+    (772, 797, 519, 540),  # Spot 8
+    (646, 671, 555, 576),  # Spot 9
+    (688, 713, 555, 576),  # Spot 10
+    (730, 755, 555, 576),  # Spot 11
+    (772, 797, 555, 576),  # Spot 12
+    (646, 671, 591, 612),  # Spot 13
+    (688, 713, 591, 612),  # Spot 14
+    (730, 755, 591, 612),  # Spot 15
+    (772, 797, 591, 612),  # Spot 16
+    (646, 671, 627, 648),  # Spot 17
+    (688, 713, 627, 648),  # Spot 18
+    (730, 755, 627, 648),  # Spot 19
+    (772, 797, 627, 648),  # Spot 20
+    (646, 671, 663, 684),  # Spot 21
+    (688, 713, 663, 684),  # Spot 22
+    (730, 755, 663, 684),  # Spot 23
+    (772, 797, 663, 684),  # Spot 24
+    (646, 671, 699, 720),  # Spot 25
+    (688, 713, 699, 720),  # Spot 26
+    (730, 755, 699, 720),  # Spot 27
+    (772, 797, 699, 720),  # Spot 28
 ]
 
 bank_spots = [
@@ -78,7 +78,7 @@ shop_spots = {
 }
 
 special_spots = {
-    'empty':(480, 490, 625, 635),
+    'empty':(478, 503, 606, 631),  # deposit inventory, measured in-game
     'spec_orb':(675, 687, 175, 188),
     'empty_deposit_box':(180, 195, 457, 472),
     'degrime':(763, 773, 606, 618),  # (763, 773, 606, 618),
@@ -1431,7 +1431,8 @@ BANK_GAP_X = [163.5, 211.5, 259.5, 307.5]   # measured in-game by calibrate_gaps
 INV_GAP_X = [679.5, 721.5, 763.5]          # measured in-game by calibrate_gaps.py
 # Safe spots next to deposit-inventory, (x1, x2, y1, y2). A miss that clips the button just
 # deposits anyway. Never beside it: the worn-items button is on the right.
-DEPOSIT_MISS_ZONES = [(476, 504, 638, 642)]  # below; calibrate_gaps.py also suggests one above
+DEPOSIT_MISS_ZONES = [(475, 506, 638, 641),   # just below the button
+                      (497, 506, 596, 599)]   # just above, right of the 8th bank column only
 
 
 def _gap_point(spots, index, gap_xs):

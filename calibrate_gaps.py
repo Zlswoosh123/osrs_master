@@ -11,8 +11,10 @@ How to run:
   1. Stand at the bank with a FULL inventory (28 items, any items).
   2. Open the bank, on a tab with at least 5 items in its first row.
   3. Run:  python calibrate_gaps.py   and don't touch the mouse (about 2-3 minutes).
+     Or:   python calibrate_gaps.py bank   to measure only the bank row (about 1 minute).
 It saves calibration.png showing everything it measured.
 """
+import sys
 import time
 
 import cv2
@@ -64,6 +66,24 @@ def runs(values, flags, want):
     return out
 
 
+def slot_runs(found, lo=28, hi=40):
+    """Keep only runs the size of a real slot; drops other hoverable bits (tabs, edges)."""
+    return [(a, b) for a, b in found if lo <= b - a + 1 <= hi]
+
+
+def bank_row_runs(found):
+    """Slot-sized runs that follow the bank's 48px column spacing, starting from the first."""
+    found = slot_runs(found)
+    for i, first in enumerate(found):
+        row = [first]
+        for nxt in found[i + 1:]:
+            if abs(nxt[0] - row[-1][0] - BANK_PITCH) <= 2:
+                row.append(nxt)
+        if len(row) >= 5:
+            return row
+    return []
+
+
 def sweep_x(x_from, x_to, y, baseline, log):
     xs = list(range(x_from, x_to + 1))
     flags = [hover_has_text(x, y, baseline) for x in xs]
@@ -80,7 +100,8 @@ def sweep_y(y_from, y_to, x, baseline, log):
 
 def main():
     pyautogui.FAILSAFE = True
-    print('Calibrating... do not touch the mouse.')
+    bank_only = len(sys.argv) > 1 and sys.argv[1].lower() == 'bank'
+    print('Calibrating' + (' the bank row' if bank_only else '') + '... do not touch the mouse.')
     log = []
 
     # Baseline: hover the empty stone at the top-left corner of the inventory panel
@@ -88,44 +109,45 @@ def main():
     time.sleep(0.3)
     baseline = text_pixels(grab_text_area())
 
-    inv0 = f2.inventory_spots[0]
-    if not hover_has_text(sum(inv0[:2]) / 2, sum(inv0[2:]) / 2, baseline):
+    probe = f2.bank_spots[0] if bank_only else f2.inventory_spots[0]
+    if not f2.icon_check():
+        print('Open the bank first, then run this again.')
+        return
+    if not hover_has_text(sum(probe[:2]) / 2, sum(probe[2:]) / 2, baseline):
         cv2.imwrite('calibration_textarea.png', grab_text_area())
-        print('Could not see hover text when pointing at inventory slot 1.')
+        print('Could not see hover text when pointing at ' + ('bank slot 1.' if bank_only else 'inventory slot 1.'))
         print('Check TEXT_REGION at the top of this file; calibration_textarea.png shows what was captured.')
         return
-    if not f2.icon_check():
-        print('Open the bank first (with a full inventory), then run this again.')
-        return
-
-    out = []
-
-    # ---------------- inventory: columns (two rows must agree) and rows
-    col_sets = []
-    for row in (0, 3):
-        y = sum(f2.inventory_spots[row * 4][2:]) / 2
-        xs, flags = sweep_x(630, 811, y, baseline, log)
-        col_sets.append(runs(xs, flags, True))
-    if len(col_sets[0]) != 4 or col_sets[0] != col_sets[1]:
-        print(f'Inventory columns unclear: {col_sets}. Is the inventory full?')
-        return
-    inv_cols = col_sets[0]
-    ys, flags = sweep_y(470, 745, (inv_cols[0][0] + inv_cols[0][1]) / 2, baseline, log)
-    inv_rows = runs(ys, flags, True)
-    if len(inv_rows) != 7:
-        print(f'Inventory rows unclear: {inv_rows}. Is the inventory full?')
-        return
+    if bank_only:
+        inv_cols = inv_rows = None
+    else:
+        # ---------------- inventory: columns (two rows must agree) and rows
+        col_sets = []
+        for row in (0, 3):
+            y = sum(f2.inventory_spots[row * 4][2:]) / 2
+            xs, flags = sweep_x(630, 811, y, baseline, log)
+            col_sets.append(slot_runs(runs(xs, flags, True)))
+        if len(col_sets[0]) != 4 or col_sets[0] != col_sets[1]:
+            print(f'Inventory columns unclear: {col_sets}. Is the inventory full?')
+            return
+        inv_cols = col_sets[0]
+        ys, flags = sweep_y(470, 745, (inv_cols[0][0] + inv_cols[0][1]) / 2, baseline, log)
+        inv_rows = slot_runs(runs(ys, flags, True), 26, 36)
+        if len(inv_rows) != 7:
+            print(f'Inventory rows unclear: {inv_rows}. Is the inventory full?')
+            return
 
     # ---------------- bank: first row columns and height
     bank0 = f2.bank_spots[0]
     by = sum(bank0[2:]) / 2
     xs, flags = sweep_x(100, 400, by, baseline, log)
-    bank_cols = runs(xs, flags, True)
+    found = runs(xs, flags, True)
+    bank_cols = bank_row_runs(found)
     if len(bank_cols) < 5:
-        print(f'Bank row unclear: {bank_cols}. Use a tab with at least 5 items in the first row.')
+        print(f'Bank row unclear: {found}. Use a tab with at least 5 items in the first row.')
         return
     ys, flags = sweep_y(85, 160, (bank_cols[0][0] + bank_cols[0][1]) / 2, baseline, log)
-    bank_rows = [r for r in runs(ys, flags, True) if r[0] <= by <= r[1]]
+    bank_rows = [r for r in slot_runs(runs(ys, flags, True), 26, 36) if r[0] <= by <= r[1]]
     if not bank_rows:
         print('Bank slot height unclear.')
         return
@@ -149,9 +171,9 @@ def main():
     def inset(x1, x2, y1, y2):
         return (x1 + INSET, x2 - INSET, y1 + INSET, y2 - INSET)
 
-    inv_spots = [inset(c[0], c[1], r[0], r[1]) for r in inv_rows for c in inv_cols]
+    inv_spots = [inset(c[0], c[1], r[0], r[1]) for r in inv_rows for c in inv_cols] if inv_cols else []
     bank_spots = [inset(c[0], c[1], bank_top, bank_bottom) for c in bank_cols[:len(f2.bank_spots)]]
-    inv_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(inv_cols, inv_cols[1:])]
+    inv_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(inv_cols, inv_cols[1:])] if inv_cols else []
     bank_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(bank_cols, bank_cols[1:])][:len(f2.bank_spots)]
 
     # Miss zones for deposit-all: just below the button, and just above it but only in
@@ -162,22 +184,25 @@ def main():
     above = (above_left, d_right - 2, d_top - 5, d_top - 2)
 
     print('\nMeasured:')
-    print(f'  inventory columns {inv_cols}')
-    print(f'  inventory rows    {inv_rows}')
+    if inv_cols:
+        print(f'  inventory columns {inv_cols}')
+        print(f'  inventory rows    {inv_rows}')
     print(f'  bank columns      {bank_cols}, slot height y={bank_top}-{bank_bottom}')
     print(f'  deposit button    x={d_left}-{d_right}, y={d_top}-{d_bottom}')
 
     print('\n# ---- paste into functions2.py (replace the existing lines) ----')
-    print('inventory_spots = [')
-    for i, s in enumerate(inv_spots, start=1):
-        print(f'    {s},  # Spot {i}')
-    print(']')
+    if inv_spots:
+        print('inventory_spots = [')
+        for i, s in enumerate(inv_spots, start=1):
+            print(f'    {s},  # Spot {i}')
+        print(']')
     print('bank_spots = [')
     for i, s in enumerate(bank_spots, start=1):
         print(f'    {s},  # Spot {i}')
     print(']')
     print(f"# in special_spots:   'empty': {inset(d_left, d_right, d_top, d_bottom)},")
-    print(f'INV_GAP_X = {inv_gaps}')
+    if inv_gaps:
+        print(f'INV_GAP_X = {inv_gaps}')
     print(f'BANK_GAP_X = {bank_gaps}')
     print(f'DEPOSIT_MISS_ZONES = [{below}, {above}]   # below, above')
     if above_left > d_right - 4:
