@@ -43,7 +43,7 @@ def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
 
     f2.jitter_sleep(walk_ticks * f2.TICK, rel=0.1)  # walk to the processor
     f2.hwait(0.55, 0.4, lo=0.2, hi=2.5)             # notice the prompt
-    pyautogui.press('space')
+    f2.press_space()
 
     f2.wait_processing(actions * ticks_per_action * f2.TICK, done_check=done_check,
                        drift_bgr=f2.PINK_BGR, slack=2, resume=resume_processing)
@@ -57,7 +57,7 @@ def resume_processing():
         f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
     f2.click_object(PROCESSOR_BGR, label='processor (resume)')
     f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # already next to it; wait for the prompt
-    pyautogui.press('space')
+    f2.press_space()
 
 
 def banking():

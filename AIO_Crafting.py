@@ -47,7 +47,7 @@ def run_step(step, number, drift):
     """Use slot A on slot B, press space, then wait out the processing like a person."""
     f2.use_item_on_item(step['a'], step['b'], f'step{number}')
     f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # wait for the make prompt, then react
-    pyautogui.press('space')
+    f2.press_space()
 
     def resume():
         """After a level-up: the game works through items in inventory order, so the
@@ -56,7 +56,7 @@ def run_step(step, number, drift):
         f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
         f2.move_mouse(*f2.inventory_spots[max(step['b'])], click=True)
         f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
-        pyautogui.press('space')
+        f2.press_space()
 
     f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
                        drift_bgr=BANK_BGR if drift else None, resume=resume)

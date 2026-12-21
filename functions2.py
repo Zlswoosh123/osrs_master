@@ -450,13 +450,16 @@ def gauss_point(cx, cy, w, h):
             _gauss_in_range(cy - h / 2, cy + h / 2))
 
 
+MOVE_SPEED_SCALE = 1.0   # >1 = slower mouse moves overall; tune from analyze_recording.py
+
+
 def _move_duration(dist, min_wait=.15, max_wait=.45):
     """
     Fitts-style: short hops are quick, long sweeps slower. The caller's
     min_wait/max_wait range is what a ~300px move takes.
     """
     scale = math.log2(1 + dist / 40) / math.log2(1 + 300 / 40)
-    d = random.uniform(min_wait, max_wait) * scale * MOOD.step()
+    d = random.uniform(min_wait, max_wait) * scale * MOOD.step() * MOVE_SPEED_SCALE
     return min(max(d, 0.06), 1.6)
 
 
@@ -1375,6 +1378,10 @@ def close_bank(habit_rate=0.8):
 _SPAM_BASE = {1: 15, 2: 50, 3: 30, 4: 5}
 SPAM_WEIGHTS = {n: w * random.uniform(0.6, 1.4) for n, w in _SPAM_BASE.items()}
 
+# Space-bar habit: sometimes pressed 2-3 times (extra presses are harmless).
+_SPACE_BASE = {1: 50, 2: 35, 3: 15}
+SPACE_WEIGHTS = {n: w * random.uniform(0.6, 1.4) for n, w in _SPACE_BASE.items()}
+
 # Chance that an eligible click misses first (harmless spots only), varied per session
 MISCLICK_RATE = 0.03 * random.uniform(0.6, 1.4)
 
@@ -1382,7 +1389,9 @@ MISCLICK_RATE = 0.03 * random.uniform(0.6, 1.4)
 def describe_habits():
     total = sum(SPAM_WEIGHTS.values())
     spam = ', '.join(f'{n}x {w / total:.0%}' for n, w in SPAM_WEIGHTS.items())
-    return (f'close bank mostly with {CLOSE_HABIT}; multi-click {spam}; '
+    total = sum(SPACE_WEIGHTS.values())
+    space = ', '.join(f'{n}x {w / total:.0%}' for n, w in SPACE_WEIGHTS.items())
+    return (f'close bank mostly with {CLOSE_HABIT}; multi-click {spam}; space {space}; '
             f'misclick rate {MISCLICK_RATE:.1%}; {describe_screens()}')
 
 
@@ -1415,6 +1424,28 @@ def spam_click(label=''):
                 pyautogui.moveTo(round(x + random.gauss(0, 1.2)), round(y + random.gauss(0, 1.2)), _pause=False)
             time.sleep(interval - hold)
     log_event('multi_click', n, label)
+    return n
+
+
+def press_space(label='make'):
+    """Press space 1-3 times by habit. Repeats are quick (about 50-130ms apart);
+    extra presses are harmless (at most a space typed in the chat box, never sent)."""
+    n = random.choices(list(SPACE_WEIGHTS), weights=list(SPACE_WEIGHTS.values()))[0]
+    for i in range(n):
+        if n == 1:
+            hold = human_wait(0.085, 0.25, lo=0.04, hi=0.18, mood=False)
+            interval = 0
+        else:
+            interval = human_wait(0.08, 0.25, lo=0.05, hi=0.13, mood=False)  # press-to-press
+            hold = interval * random.uniform(0.4, 0.6)
+        pyautogui.keyDown('space', _pause=False)
+        time.sleep(hold)
+        pyautogui.keyUp('space', _pause=False)
+        if i < n - 1:
+            time.sleep(interval - hold)
+    if n > 1:
+        log_event('multi_space', n, label)
+    say(f'Pressed space' + (f' x{n}' if n > 1 else ''))
     return n
 
 
@@ -1804,7 +1835,9 @@ class SessionLog:
                      f"trips to other screen: {c[('away', '')]}")
         multi = sum(n for (event, _), n in c.items() if event == 'multi_click')
         misses = sum(n for (event, _), n in c.items() if event in ('misclick', 'near_miss'))
-        lines.append(f"Multi-clicks: {multi}, misclicks/near-misses corrected: {misses}")
+        spaces = sum(n for (event, _), n in c.items() if event == 'multi_space')
+        lines.append(f"Multi-clicks: {multi}, multi-space presses: {spaces}, "
+                     f"misclicks/near-misses corrected: {misses}")
         resumed = sum(n for (event, detail), n in c.items()
                       if event == 'interrupted' and detail.startswith('resume'))
         if resumed:
