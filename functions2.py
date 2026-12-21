@@ -1347,18 +1347,25 @@ def pick_inv_slot(slots, label=''):
     return slot
 
 
-def drift_toward_color(target_bgr, region=SEARCH_REGION):
-    """Loosely move the cursor toward a highlighted object, like getting ready for the next click."""
+def drift_toward_color(target_bgr, region=SEARCH_REGION, onto=False):
+    """Pre-move toward a highlighted object, getting ready for the next click.
+    onto=True: hover right on it (a point inside the highlight), like waiting on the
+    banker when you're paying attention. Otherwise stop loosely short of it."""
     ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, max_tries=1)
     if not ok or 'click_x' not in info:
-        return
+        return False
     x0, y0 = get_client_origin()
     tx, ty = x0 + info['click_x'], y0 + info['click_y']
+    if onto:
+        human_move(tx, ty)
+        log_event('drift', detail='onto')
+        return True
     cx, cy = pyautogui.position()
     frac = random.uniform(0.6, 0.95)  # stop short of the target, not on it
     human_move(cx + (tx - cx) * frac + random.gauss(0, 20),
                cy + (ty - cy) * frac + random.gauss(0, 15), .25, .6)
     log_event('drift')
+    return False
 
 
 def close_bank(habit_rate=0.8):
@@ -1781,6 +1788,7 @@ IDLE_MOODS = {
 # Chance of pre-moving toward the next target, and when (early / mid / late in the wait).
 PREMOVE_CHANCE = {'focused': 0.6, 'distracted': 0.15}
 PREMOVE_TIMING = [25, 58, 17]                    # recording: early 25%, mid 58%, late 17%
+HOVER_ONTO_CHANCE = {'focused': 0.7, 'distracted': 0.2}   # pre-move right onto the target vs near it
 REFOCUS_CLICK_CHANCE = 0.4                       # after the other screen, click a blank inventory gap
 
 
@@ -1869,8 +1877,9 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
         pre_t = max(0.0, total * when - (time.time() - start))
         idle_wait(pre_t, done_check=check, mode=mood)
         if not finished():
-            drift_toward_color(drift_bgr)
-            near_mode = 'still' if mood == 'still' else 'fidget'   # hand rests near the target
+            onto = drift_toward_color(drift_bgr, onto=random.random() < HOVER_ONTO_CHANCE[att])
+            # hovering right on it: keep the hand still so it stays there; otherwise rest nearby
+            near_mode = 'still' if (onto or mood == 'still') else 'fidget'
             idle_wait(left(), done_check=check, mode=near_mode)
     else:
         idle_wait(left(), done_check=check, mode=mood)
@@ -2054,7 +2063,8 @@ def say(msg):
 _EVENT_TEXT = {
     'misclick':            lambda v, d: f'  misclick: {d} - correcting',
     'near_miss':           lambda v, d: f'  overshot {d.split(" (")[0]} - correcting',
-    'drift':               lambda v, d: '  pre-moving toward the next target',
+    'drift':               lambda v, d: ('  hovering the next target' if d == 'onto'
+                                         else '  pre-moving toward the next target'),
     'away':                lambda v, d: '  mouse to the other screen',
     'distracted':          lambda v, d: f'  distracted pause {v}s',
     'bank_failed':         lambda v, d: 'Bank did not open',
