@@ -1427,9 +1427,10 @@ def _notice_miss():
 # bank_spots / inventory_spots boxes cover the bulk of each item, not its full
 # clickable area. Until these are measured from a screenshot they stay None, and
 # those misclicks are switched off (nothing is clicked that could grab an item).
-BANK_GAP_X = None          # x of each gap between bank columns, e.g. [158, 206, 254]
-INV_GAP_X = None           # x of each gap between inventory columns, e.g. [677, 719, 762]
-DEPOSIT_MISS_ZONE = None   # (x1, x2, y1, y2): safe empty area next to deposit-all
+BANK_GAP_X = [164, 212, 260, 308]   # measured from your screenshot (12px gaps); confirm with calibrate_gaps.py
+INV_GAP_X = None           # inventory gaps are only ~6px: fill in from calibrate_gaps.py
+DEPOSIT_MISS_ZONE = (478, 506, 645, 649)   # frame just below deposit-inventory (a slight
+                                           # overlap onto the button itself just deposits)
 
 
 def _gap_point(spots, index, gap_xs):
@@ -1439,7 +1440,7 @@ def _gap_point(spots, index, gap_xs):
         return None
     x1, x2, y1, y2 = spots[index]
     cx = (x1 + x2) / 2
-    near = [g for g in gap_xs if abs(g - cx) < 30]     # the gap on each side of this item
+    near = [g for g in gap_xs if abs(g - cx) < 40]     # the gap on each side of this item
     if not near:
         return None
     gx = random.choice(near) + random.uniform(-1.0, 1.0)
