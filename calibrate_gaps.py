@@ -1,14 +1,17 @@
 """
-Measure the safe gaps between items, so misclicks can land between items without
-ever grabbing one. It never clicks: it only moves the mouse and watches the hover
-text in the top-left of the game view ("Use Jug", "Withdraw-1 ...", "Deposit inventory").
-Where that text disappears, the mouse is over a gap.
+Measure the game's real click areas: inventory slots, the first bank row, and the
+deposit-inventory button, plus the gaps between them. Prints ready-to-paste lines
+for functions2.py (spot tables and misclick zones).
+
+It never clicks. It moves the mouse a pixel at a time and watches the hover text in
+the top-left of the game view ("Use Jug", "Withdraw-1 ...", "Deposit inventory").
+Text = over something clickable; no text = gap.
 
 How to run:
   1. Stand at the bank with a FULL inventory (28 items, any items).
-  2. Open the bank, with at least 5 items in the first row of the current tab.
-  3. Run:  python calibrate_gaps.py   and don't touch the mouse for ~30 seconds.
-It prints the values to paste into functions2.py and saves calibration.png.
+  2. Open the bank, on a tab with at least 5 items in its first row.
+  3. Run:  python calibrate_gaps.py   and don't touch the mouse (about 2-3 minutes).
+It saves calibration.png showing everything it measured.
 """
 import time
 
@@ -22,6 +25,9 @@ import functions2 as f2
 # remote-desktop bar at the top of the screen isn't included.
 TEXT_REGION = (14, 28, 185, 54)        # left, top, right, bottom
 SETTLE = 0.09                          # seconds for the game to redraw after each move
+INSET = 5                              # keep normal clicks this many px inside each edge
+BANK_COLUMNS = 8                       # the bank shows 8 items per row
+BANK_PITCH = 48                        # px from one bank column to the next
 
 
 def grab_text_area():
@@ -43,119 +49,153 @@ def hover_has_text(x, y, baseline):
     return text_pixels(grab_text_area()) > baseline + 12
 
 
-def sweep(xs, y, baseline):
-    return [(x, hover_has_text(x, y, baseline)) for x in xs]
-
-
-def empty_runs(results):
-    """Runs of x with no hover text, as (start, end)."""
-    runs, start = [], None
-    for x, has_text in results:
-        if not has_text and start is None:
-            start = x
-        if has_text and start is not None:
-            runs.append((start, x - 1))
+def runs(values, flags, want):
+    """Runs of consecutive values where flag == want, as (start, end)."""
+    out, start, prev = [], None, None
+    for v, f in zip(values, flags):
+        if f == want and start is None:
+            start = v
+        if f != want and start is not None:
+            out.append((start, prev))
             start = None
+        prev = v
     if start is not None:
-        runs.append((start, results[-1][0]))
-    return runs
+        out.append((start, prev))
+    return out
 
 
-def inner_gaps(runs, lo, hi):
-    """Gaps that sit between two items (not the empty margin at either end)."""
-    return [(a, b) for a, b in runs if a > lo and b < hi]
+def sweep_x(x_from, x_to, y, baseline, log):
+    xs = list(range(x_from, x_to + 1))
+    flags = [hover_has_text(x, y, baseline) for x in xs]
+    log.append(('h', y, xs, flags))
+    return xs, flags
+
+
+def sweep_y(y_from, y_to, x, baseline, log):
+    ys = list(range(y_from, y_to + 1))
+    flags = [hover_has_text(x, y, baseline) for y in ys]
+    log.append(('v', x, ys, flags))
+    return ys, flags
 
 
 def main():
     pyautogui.FAILSAFE = True
     print('Calibrating... do not touch the mouse.')
+    log = []
 
     # Baseline: hover the empty stone at the top-left corner of the inventory panel
     pyautogui.moveTo(630, 478, _pause=False)
     time.sleep(0.3)
     baseline = text_pixels(grab_text_area())
 
-    # Sanity check: hovering an inventory item must show hover text
-    cx = sum(f2.inventory_spots[0][:2]) / 2
-    cy = sum(f2.inventory_spots[0][2:]) / 2
-    if not hover_has_text(cx, cy, baseline):
+    inv0 = f2.inventory_spots[0]
+    if not hover_has_text(sum(inv0[:2]) / 2, sum(inv0[2:]) / 2, baseline):
         cv2.imwrite('calibration_textarea.png', grab_text_area())
         print('Could not see hover text when pointing at inventory slot 1.')
         print('Check TEXT_REGION at the top of this file; calibration_textarea.png shows what was captured.')
         return
+    if not f2.icon_check():
+        print('Open the bank first (with a full inventory), then run this again.')
+        return
 
-    results = {}
-    report = []
+    out = []
 
-    # Inventory: sweep across rows 1 and 4 (both should agree)
-    inv_gaps = []
+    # ---------------- inventory: columns (two rows must agree) and rows
+    col_sets = []
     for row in (0, 3):
         y = sum(f2.inventory_spots[row * 4][2:]) / 2
-        r = sweep(range(630, 812), y, baseline)
-        gaps = inner_gaps(empty_runs(r), 630, 811)
-        inv_gaps.append(gaps)
-        results[f'inv row {row + 1}'] = (y, r)
-        report.append(f'Inventory row {row + 1}: gaps {gaps}')
+        xs, flags = sweep_x(630, 811, y, baseline, log)
+        col_sets.append(runs(xs, flags, True))
+    if len(col_sets[0]) != 4 or col_sets[0] != col_sets[1]:
+        print(f'Inventory columns unclear: {col_sets}. Is the inventory full?')
+        return
+    inv_cols = col_sets[0]
+    ys, flags = sweep_y(470, 745, (inv_cols[0][0] + inv_cols[0][1]) / 2, baseline, log)
+    inv_rows = runs(ys, flags, True)
+    if len(inv_rows) != 7:
+        print(f'Inventory rows unclear: {inv_rows}. Is the inventory full?')
+        return
 
-    bank_open = bool(f2.icon_check())
-    bank_gaps = []
-    dep = None
-    if bank_open:
-        y = sum(f2.bank_spots[0][2:]) / 2
-        r = sweep(range(112, 400), y, baseline)
-        bank_gaps = inner_gaps(empty_runs(r), 112, 399)
-        results['bank row 1'] = (y, r)
-        report.append(f'Bank row 1: gaps {bank_gaps}')
+    # ---------------- bank: first row columns and height
+    bank0 = f2.bank_spots[0]
+    by = sum(bank0[2:]) / 2
+    xs, flags = sweep_x(100, 400, by, baseline, log)
+    bank_cols = runs(xs, flags, True)
+    if len(bank_cols) < 5:
+        print(f'Bank row unclear: {bank_cols}. Use a tab with at least 5 items in the first row.')
+        return
+    ys, flags = sweep_y(85, 160, (bank_cols[0][0] + bank_cols[0][1]) / 2, baseline, log)
+    bank_rows = [r for r in runs(ys, flags, True) if r[0] <= by <= r[1]]
+    if not bank_rows:
+        print('Bank slot height unclear.')
+        return
+    bank_top, bank_bottom = bank_rows[0]
 
-        # Deposit-inventory button: find its bottom edge at its centre column
-        x1, x2, y1, y2 = f2.special_spots['empty']
-        dx = (x1 + x2) / 2
-        col = [(yy, hover_has_text(dx, yy, baseline)) for yy in range(600, 662)]
-        on = [yy for yy, t in col if t]
-        if on:
-            bottom = max(yy for yy in on if yy >= y1)
-            below = [yy for yy, t in col if yy > bottom and not t]
-            if len(below) >= 4:
-                dep = (bottom + 2, min(bottom + 6, below[-1]))
-        report.append(f'Deposit button: hover text from y={min(on) if on else "?"} '
-                      f'to {max(on) if on else "?"}')
-    else:
-        report.append('Bank was not open, so bank gaps and the deposit zone were skipped.')
+    # ---------------- deposit-inventory button
+    dep = f2.special_spots['empty']
+    dx, dy = sum(dep[:2]) / 2, sum(dep[2:]) / 2
+    ys, flags = sweep_y(585, 665, dx, baseline, log)
+    dep_rows = [r for r in runs(ys, flags, True) if r[0] <= dy <= r[1]]
+    xs, flags = sweep_x(420, 560, dy, baseline, log)
+    dep_cols = [r for r in runs(xs, flags, True) if r[0] <= dx <= r[1]]
+    if not dep_rows or not dep_cols:
+        print('Deposit button unclear: is the bank open?')
+        return
+    (d_top, d_bottom), (d_left, d_right) = dep_rows[0], dep_cols[0]
 
     pyautogui.moveTo(630, 478, _pause=False)
-    print('\n'.join(report))
 
-    # Turn the measurements into settings (gap centres, only gaps at least 4px wide)
-    def centres(gaps):
-        return [round((a + b) / 2, 1) for a, b in gaps if b - a + 1 >= 4]
+    # ---------------- turn measurements into settings
+    def inset(x1, x2, y1, y2):
+        return (x1 + INSET, x2 - INSET, y1 + INSET, y2 - INSET)
 
-    inv_a, inv_b = (centres(g) for g in inv_gaps)
-    print()
-    if len(inv_a) == 3 and len(inv_b) == 3 and all(abs(p - q) <= 1.5 for p, q in zip(inv_a, inv_b)):
-        inv = [round((p + q) / 2, 1) for p, q in zip(inv_a, inv_b)]
-        print(f'INV_GAP_X = {inv}')
-    else:
-        print('# Inventory gaps were not consistent between rows; INV_GAP_X not suggested.')
-        print(f'#   row 1: {inv_a}   row 4: {inv_b}')
-    if bank_open:
-        bank = centres(bank_gaps)
-        if len(bank) >= 3:
-            print(f'BANK_GAP_X = {bank}')
-        else:
-            print(f'# Bank gaps unclear ({bank}); BANK_GAP_X not suggested.')
-        if dep:
-            x1, x2, _, _ = f2.special_spots['empty']
-            print(f'DEPOSIT_MISS_ZONE = ({x1 - 4}, {x2 + 14}, {dep[0]}, {dep[1]})')
-        else:
-            print('# Deposit miss zone unclear; DEPOSIT_MISS_ZONE not suggested.')
+    inv_spots = [inset(c[0], c[1], r[0], r[1]) for r in inv_rows for c in inv_cols]
+    bank_spots = [inset(c[0], c[1], bank_top, bank_bottom) for c in bank_cols[:len(f2.bank_spots)]]
+    inv_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(inv_cols, inv_cols[1:])]
+    bank_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(bank_cols, bank_cols[1:])][:len(f2.bank_spots)]
 
-    # Picture of what was measured
+    # Miss zones for deposit-all: just below the button, and just above it but only in
+    # the empty strip right of the last bank column (no item can ever be there).
+    below = (d_left + 2, d_right - 2, d_bottom + 2, d_bottom + 5)
+    last_col_right = bank_cols[0][0] + BANK_PITCH * (BANK_COLUMNS - 1) + (bank_cols[0][1] - bank_cols[0][0])
+    above_left = max(d_left + 2, last_col_right + 4)
+    above = (above_left, d_right - 2, d_top - 5, d_top - 2)
+
+    print('\nMeasured:')
+    print(f'  inventory columns {inv_cols}')
+    print(f'  inventory rows    {inv_rows}')
+    print(f'  bank columns      {bank_cols}, slot height y={bank_top}-{bank_bottom}')
+    print(f'  deposit button    x={d_left}-{d_right}, y={d_top}-{d_bottom}')
+
+    print('\n# ---- paste into functions2.py (replace the existing lines) ----')
+    print('inventory_spots = [')
+    for i, s in enumerate(inv_spots, start=1):
+        print(f'    {s},  # Spot {i}')
+    print(']')
+    print('bank_spots = [')
+    for i, s in enumerate(bank_spots, start=1):
+        print(f'    {s},  # Spot {i}')
+    print(']')
+    print(f"# in special_spots:   'empty': {inset(d_left, d_right, d_top, d_bottom)},")
+    print(f'INV_GAP_X = {inv_gaps}')
+    print(f'BANK_GAP_X = {bank_gaps}')
+    print(f'DEPOSIT_MISS_ZONES = [{below}, {above}]   # below, above')
+    if above_left > d_right - 4:
+        print('# (no room for the above zone: the bank grid reaches over the button; use only the first zone)')
+
+    # ---------------- picture
     shot = cv2.cvtColor(np.array(pyautogui.screenshot(region=(0, 0, 865, 830))), cv2.COLOR_RGB2BGR)
-    for name, (y, r) in results.items():
-        for x, has_text in r:
-            shot[int(y), x] = (0, 255, 0) if has_text else (0, 0, 255)
+    for kind, fixed, values, flags in log:
+        for v, f in zip(values, flags):
+            px, py = (v, int(fixed)) if kind == 'h' else (int(fixed), v)
+            shot[py, px] = (0, 255, 0) if f else (0, 0, 255)
+    for x1, x2, y1, y2 in inv_spots + bank_spots + [inset(d_left, d_right, d_top, d_bottom)]:
+        cv2.rectangle(shot, (int(x1), int(y1)), (int(x2), int(y2)), (255, 255, 0), 1)
+    for x1, x2, y1, y2 in (below, above):
+        cv2.rectangle(shot, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), -1)
     cv2.imwrite('calibration.png', shot)
-    print('\nSaved calibration.png (green = over an item, red = gap). Paste the lines above into functions2.py.')
+    print('\nSaved calibration.png: cyan = new click boxes, red = misclick zones, '
+          'green/red dots = where the sweep found items/gaps.')
 
 
 if __name__ == '__main__':

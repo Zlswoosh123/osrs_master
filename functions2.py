@@ -1427,10 +1427,11 @@ def _notice_miss():
 # bank_spots / inventory_spots boxes cover the bulk of each item, not its full
 # clickable area. Until these are measured from a screenshot they stay None, and
 # those misclicks are switched off (nothing is clicked that could grab an item).
-BANK_GAP_X = [164, 212, 260, 308]   # measured from your screenshot (12px gaps); confirm with calibrate_gaps.py
-INV_GAP_X = None           # inventory gaps are only ~6px: fill in from calibrate_gaps.py
-DEPOSIT_MISS_ZONE = (478, 506, 645, 649)   # frame just below deposit-inventory (a slight
-                                           # overlap onto the button itself just deposits)
+BANK_GAP_X = [163.5, 211.5, 259.5, 307.5]   # measured in-game by calibrate_gaps.py
+INV_GAP_X = [679.5, 721.5, 763.5]          # measured in-game by calibrate_gaps.py
+# Safe spots next to deposit-inventory, (x1, x2, y1, y2). A miss that clips the button just
+# deposits anyway. Never beside it: the worn-items button is on the right.
+DEPOSIT_MISS_ZONES = [(476, 504, 638, 642)]  # below; calibrate_gaps.py also suggests one above
 
 
 def _gap_point(spots, index, gap_xs):
@@ -1570,13 +1571,13 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
 
 def deposit_all():
     """Bank must be open. Clicks deposit-all (by habit 1-4 times). Sometimes misclicks
-    first, but only inside DEPOSIT_MISS_ZONE (a measured safe spot, never the
+    first, but only inside DEPOSIT_MISS_ZONES (measured safe spots, never the
     deposit-worn-items button). Until that zone is set, it overshoots and corrects
     without clicking instead."""
     x1, x2, y1, y2 = special_spots['empty']
     if random.random() < MISCLICK_RATE:
-        if DEPOSIT_MISS_ZONE:
-            zx1, zx2, zy1, zy2 = DEPOSIT_MISS_ZONE
+        if DEPOSIT_MISS_ZONES:
+            zx1, zx2, zy1, zy2 = random.choice(DEPOSIT_MISS_ZONES)
             human_move(random.uniform(zx1, zx2), random.uniform(zy1, zy2))
             human_click()
             log_event('misclick', detail='deposit-all (safe zone)')
