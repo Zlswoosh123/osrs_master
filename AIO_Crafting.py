@@ -40,15 +40,12 @@ except BaseException:
 
 
 BANK_BGR = getattr(f2, f"{m.bank_color}_BGR")
+SAFETY_BGR = getattr(f2, f"{m.safety_color}_BGR") if m.safety_color else None
 
 
 def run_step(step, number, drift):
     """Use slot A on slot B, press space, then wait out the processing like a person."""
-    a = f2.pick_inv_slot(step['a'], f'step{number} A')
-    f2.move_mouse(*f2.inventory_spots[a], click=True)
-    f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
-    b = f2.pick_inv_slot(step['b'], f'step{number} B')
-    f2.move_mouse(*f2.inventory_spots[b], click=True)
+    f2.use_item_on_item(step['a'], step['b'], f'step{number}')
     f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # wait for the make prompt, then react
     pyautogui.press('space')
 
@@ -76,13 +73,16 @@ if __name__ == "__main__":
         print('Startup: start with the bank OPEN, banker highlighted, items in the bank slots you set.')
     else:
         print('Startup: banking is off, so start with the bank closed and your inventory loaded.')
-    print(f"Running for {m.run_hours} hours, closing bank mostly with {f2.CLOSE_HABIT}")
+    print(f"Running for {m.run_hours} hours")
+    print(f"This session's habits: {f2.describe_habits()}")
+    if SAFETY_BGR is None:
+        print('No safety tile set: the script cannot tell if your character wanders off.')
     for i, step in enumerate(m.steps, start=1):
         print(f"Step {i}: {step['a']} on {step['b']}, {step['actions']} x {step['ticks']} ticks")
 
     log = f2.start_session_log('AIO_Crafting')
-    log.event('settings', detail=f"run_hours={m.run_hours} close_habit={f2.CLOSE_HABIT} "
-                                 f"steps={len(m.steps)} bank_slots={m.bank_slots}")
+    log.event('settings', detail=f"run_hours={m.run_hours} steps={len(m.steps)} "
+                                 f"bank_slots={m.bank_slots} habits: {f2.describe_habits()}")
 
     t_end = time.time() + 60 * 60 * m.run_hours
     long_breaks = f2.BreakScheduler(m.long_break_every, m.long_break_length)
@@ -96,6 +96,10 @@ if __name__ == "__main__":
                 break
             if time.time() >= t_end:
                 reason = 'run time reached'
+                break
+
+            if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
+                reason = 'safety tile missing (moved away or logged out?)'
                 break
 
             log.start_trip()

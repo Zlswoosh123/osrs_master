@@ -20,12 +20,12 @@ COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PU
 # Raw form values (strings for text fields, bools for checkboxes).
 DEFAULTS = {
     "processor_color": "GREEN",
+    "safety_color": "(none)",
     "walk_ticks": "6",
     "actions_per_trip": "27",
     "ticks_per_action": "5",
     "use_inv_slot": False,
     "inv_slots": "0",
-    "resume_slot": "27",
     "bank_slot": "0",
     "use_done_check": False,
     "done_image": "",
@@ -106,12 +106,12 @@ def get_user_inputs():
 
         return {
             "processor_color": form["processor_color"].get(),
+            "safety_color": None if form["safety_color"].get() == "(none)" else form["safety_color"].get(),
             "walk_ticks": to_int("walk_ticks", "Walk to processor", 1),
             "actions_per_trip": to_int("actions_per_trip", "Actions per trip", 1, 28),
             "ticks_per_action": to_int("ticks_per_action", "Ticks per action", 1),
             "use_inv_slot": use_inv_slot,
             "inv_slots": inv_slots,
-            "resume_slot": (to_int("resume_slot", "Resume slot", 0, 27) if use_inv_slot else 27),
             "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
             "use_done_check": use_done_check,
             "done_image": done_image if use_done_check else "",
@@ -124,9 +124,7 @@ def get_user_inputs():
 
     # --------------------------------------------------------------- actions
     def update_enabled_fields():
-        inv_state = "normal" if form["use_inv_slot"].get() else "disabled"
-        inv_entry.config(state=inv_state)
-        resume_entry.config(state=inv_state)
+        inv_entry.config(state="normal" if form["use_inv_slot"].get() else "disabled")
         state = "normal" if form["use_done_check"].get() else "disabled"
         image_entry.config(state=state)
         browse_button.config(state=state)
@@ -227,6 +225,13 @@ def get_user_inputs():
         proc_frame, textvariable=form["processor_color"], values=COLOR_OPTIONS, state="readonly", width=8
     ).grid(row=0, column=1, columnspan=2, sticky="e", pady=4)
     add_row(proc_frame, 1, "Walk to processor (ticks):", form["walk_ticks"])
+    ttk.Label(proc_frame, text="Safety tile color (stop if it's gone):").grid(
+        row=2, column=0, sticky="w", padx=(0, 16), pady=4
+    )
+    ttk.Combobox(
+        proc_frame, textvariable=form["safety_color"], values=["(none)"] + COLOR_OPTIONS,
+        state="readonly", width=8,
+    ).grid(row=2, column=1, columnspan=2, sticky="e", pady=4)
 
     # Each trip
     trip_frame = make_section("Each trip")
@@ -239,11 +244,6 @@ def get_user_inputs():
     ).grid(row=3, column=0, sticky="w", pady=(6, 2))
     inv_entry = ttk.Entry(trip_frame, textvariable=form["inv_slots"], width=10)
     inv_entry.grid(row=3, column=1, columnspan=2, sticky="e", pady=(6, 2))
-    ttk.Label(trip_frame, text="Resume slot after a level-up (last raw item):").grid(
-        row=4, column=0, sticky="w", pady=2
-    )
-    resume_entry = ttk.Entry(trip_frame, textvariable=form["resume_slot"], width=10)
-    resume_entry.grid(row=4, column=1, columnspan=2, sticky="e", pady=2)
 
     # Done check
     done_frame = make_section("Done check")

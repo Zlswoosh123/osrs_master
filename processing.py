@@ -32,12 +32,15 @@ except BaseException:
 
 s = m.settings
 PROCESSOR_BGR = getattr(f2, f"{s['processor_color']}_BGR")
+SAFETY_BGR = getattr(f2, f"{s['safety_color']}_BGR") if s['safety_color'] else None
 CLOSE_HABIT_RATE = 0.2   # chance of using this session's habit to close the bank (AIO uses 0.8)
 
 
 def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
     print('Looking for object')
-    f2.click_color_bgr_in_region(target_bgr=PROCESSOR_BGR)
+    # Extra habit clicks only when we didn't select an item first: with an item selected,
+    # a 2nd click would trigger the processor's own left-click option instead.
+    f2.click_object(PROCESSOR_BGR, spam=not s['use_inv_slot'], label='processor')
 
     f2.jitter_sleep(walk_ticks * f2.TICK, rel=0.1)  # walk to the processor
     f2.hwait(0.55, 0.4, lo=0.2, hi=2.5)             # notice the prompt
@@ -53,7 +56,7 @@ def resume_processing():
     if s['use_inv_slot']:
         f2.move_mouse(*f2.inventory_spots[-1], click=True)      # last inventory slot (27)
         f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
-    f2.click_color_bgr_in_region(target_bgr=PROCESSOR_BGR)
+    f2.click_object(PROCESSOR_BGR, label='processor (resume)')
     f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # already next to it; wait for the prompt
     pyautogui.press('space')
 
@@ -75,8 +78,11 @@ if __name__ == "__main__":
         done_check = None
 
     log = f2.start_session_log('processing')
-    print(f"Running for {s['run_hours']} hours, closing bank mostly with {f2.CLOSE_HABIT}")
-    log.event('settings', detail=f"run_hours={s['run_hours']} close_habit={f2.CLOSE_HABIT}")
+    print(f"Running for {s['run_hours']} hours")
+    print(f"This session's habits: {f2.describe_habits()}")
+    if SAFETY_BGR is None:
+        print('No safety tile set: the script cannot tell if your character wanders off.')
+    log.event('settings', detail=f"run_hours={s['run_hours']} habits: {f2.describe_habits()}")
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
@@ -94,6 +100,9 @@ if __name__ == "__main__":
             if stuck > 6:
                 reason = 'bank did not open'
                 break
+            if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
+                reason = 'safety tile missing (moved away or logged out?)'
+                break
 
             log.start_trip()
             if not banking():
@@ -104,8 +113,7 @@ if __name__ == "__main__":
             f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)      # between bank and next action
 
             if s['use_inv_slot']:
-                slot = f2.pick_inv_slot(s['inv_slots'], 'inv')
-                f2.move_mouse(*f2.inventory_spots[slot], click=True)
+                f2.click_inv_item(s['inv_slots'], 'inv')
                 f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
             interact_processor(s['walk_ticks'], s['actions_per_trip'],
                                s['ticks_per_action'], done_check)

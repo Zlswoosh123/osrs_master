@@ -291,19 +291,35 @@ def wait_for(check_fn, timeout=30, poll=(0.15, 0.35)):
     return False
 
 
-def idle_wait(total, done_check=None, poll=(0.4, 1.2)):
+def idle_wait(total, done_check=None, poll=(0.4, 1.2), mode='fidget'):
     """
-    Wait up to `total` seconds in small slices, doing occasional idle mouse
-    fidgets. If done_check is given, returns early as soon as it's true.
+    Wait up to `total` seconds in small slices. If done_check is given, returns
+    early as soon as it's true. mode sets what the idle hand does:
+      'still'  - no movement
+      'fidget' - occasional small drifts (about every 15s)
+      'wander' - moves around the game screen every few seconds, hovering things
+      'away'   - mouse is on the other screen; rare small drifts there
     """
+    move_chance = {'still': 0.0, 'fidget': 0.06, 'wander': 0.15, 'away': 0.03}.get(mode, 0.06)
     end = time.time() + total
     while time.time() < end:
         if done_check is not None and done_check():
             return True
-        if random.random() < 0.04:
-            _fidget()
+        if random.random() < move_chance:
+            if mode == 'wander':
+                _wander()
+            else:
+                _fidget()
         time.sleep(min(random.uniform(*poll), max(0.0, end - time.time())))
     return done_check() if done_check is not None else True
+
+
+def _wander():
+    """Idle move somewhere over the game window, like glancing around or hovering things."""
+    x0, y0 = get_client_origin()
+    tx = x0 + random.uniform(30, 600)      # game view, left of the inventory panel
+    ty = y0 + random.uniform(60, 620)      # above the chatbox
+    human_move(tx, ty, .25, .7)
 
 
 def _fidget():
@@ -330,14 +346,46 @@ def random_afk_roll(max=50, wait_min=30, wait_max=220):
 def make_enabled(make='make_craft.png'):
     return Image_count(make, threshold=0.95, top=473)
 
+def _screen_layout():
+    """(left, top, width, height) of the whole desktop across all monitors, plus the
+    main (primary) screen size. The game window sits on the primary screen at 0,0."""
+    pw, ph = pyautogui.size()
+    try:
+        import win32api
+        vx, vy = win32api.GetSystemMetrics(76), win32api.GetSystemMetrics(77)
+        vw, vh = win32api.GetSystemMetrics(78), win32api.GetSystemMetrics(79)
+    except Exception:
+        vx, vy, vw, vh = 0, 0, pw, ph
+    return (vx, vy, vw, vh), (pw, ph)
+
+
+def describe_screens():
+    (vx, vy, vw, vh), (pw, ph) = _screen_layout()
+    if vx < 0:
+        return f'other screen is to the LEFT ({-vx}px wide); idle trips go there'
+    if vw > pw:
+        return f'other screen is to the RIGHT; idle trips go there'
+    return 'only one screen found; idle trips go to the empty area right of the game'
+
+
+def _other_screen_point():
+    """A point on the other monitor (or beside the game window if there's only one).
+    Stays well away from screen corners so pyautogui's corner failsafe never fires."""
+    (vx, vy, vw, vh), (pw, ph) = _screen_layout()
+    ty = random.uniform(max(vy, 0) + 120, min(vy + vh, ph) - 120)
+    if vx < 0:                                   # a monitor to the left of the game screen
+        tx = random.uniform(vx + 150, -150)
+    elif vw > pw:                                # a monitor to the right
+        tx = random.uniform(pw + 150, vx + vw - 150)
+    else:                                        # single screen: beside the game window
+        tx = random.uniform(900, pw - 80) if pw > 1000 else random.uniform(40, pw - 40)
+    return tx, ty
+
+
 def _move_off_client():
-    """Park the mouse somewhere outside the game window (if the screen has room)."""
-    sw, sh = pyautogui.size()
-    if sw > 1000:
-        tx, ty = random.uniform(900, sw - 40), random.uniform(80, sh - 80)
-    else:
-        tx, ty = random.uniform(20, sw - 20), random.uniform(sh * 0.85, sh - 20)
-    _bezier_move(tx, ty)
+    """Move the mouse to the other screen, like switching to something else."""
+    tx, ty = _other_screen_point()
+    _bezier_move(tx, ty, min_wait=.35, max_wait=.8)
 
 
 class BreakScheduler:
@@ -945,7 +993,7 @@ def click_color_bgr_in_region(
         x, y, w, h = cv2.boundingRect(c)
         last_info["bbox"] = (x, y, w, h)
         area = float(cv2.contourArea(c))
-        last_info = {"attempt": attempt+1, "area": area, "found": len(cnts)}
+        last_info = {"attempt": attempt+1, "area": area, "found": len(cnts), "bbox": (x, y, w, h)}
 
         # Compute click point (moments with robust fallback)
         if area < float(min_area):
@@ -1320,17 +1368,195 @@ def close_bank(habit_rate=0.8):
     log_event('close_bank', detail=method)
 
 
+# ---------------------------------------------------------------- session habits
+# Multi-click habit: how many times you click things where extra clicks are harmless.
+# Base: usually 2-3, sometimes 1, rarely 4. Each session leans a little differently.
+_SPAM_BASE = {1: 15, 2: 50, 3: 30, 4: 5}
+SPAM_WEIGHTS = {n: w * random.uniform(0.6, 1.4) for n, w in _SPAM_BASE.items()}
+
+# Chance that an eligible click misses first (harmless spots only), varied per session
+MISCLICK_RATE = 0.03 * random.uniform(0.6, 1.4)
+
+
+def describe_habits():
+    total = sum(SPAM_WEIGHTS.values())
+    spam = ', '.join(f'{n}x {w / total:.0%}' for n, w in SPAM_WEIGHTS.items())
+    return (f'close bank mostly with {CLOSE_HABIT}; multi-click {spam}; '
+            f'misclick rate {MISCLICK_RATE:.1%}; {describe_screens()}')
+
+
+def _press(button='left'):
+    """One quick press/release with a varied hold time (no settle pause)."""
+    pyautogui.mouseDown(button=button, _pause=False)
+    time.sleep(human_wait(0.075, 0.25, lo=0.035, hi=0.18, mood=False))
+    pyautogui.mouseUp(button=button, _pause=False)
+
+
+def spam_click(label=''):
+    """Click where the mouse is, 1-4 times by habit, with a little hand wobble.
+    Repeat clicks are fast: about 40-110ms from one press to the next (usually 60-70ms),
+    matching your measured habit. Only use where extra clicks are harmless
+    (banker, deposit-all, processor when no item is selected)."""
+    n = random.choices(list(SPAM_WEIGHTS), weights=list(SPAM_WEIGHTS.values()))[0]
+    if n == 1:
+        human_click()
+        return 1
+    time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.3, mood=False))   # settle on the target
+    for i in range(n):
+        interval = human_wait(0.065, 0.22, lo=0.04, hi=0.11, mood=False)  # press-to-press
+        hold = interval * random.uniform(0.35, 0.55)
+        pyautogui.mouseDown(_pause=False)
+        time.sleep(hold)
+        pyautogui.mouseUp(_pause=False)
+        if i < n - 1:
+            if random.random() < 0.6:
+                x, y = pyautogui.position()
+                pyautogui.moveTo(round(x + random.gauss(0, 1.2)), round(y + random.gauss(0, 1.2)), _pause=False)
+            time.sleep(interval - hold)
+    log_event('multi_click', n, label)
+    return n
+
+
+def _notice_miss():
+    """The short pause before a person corrects a misclick."""
+    time.sleep(human_wait(0.25, 0.35, lo=0.12, hi=0.8, mood=False))
+
+
+# ---------------------------------------------------------------- misclick safe spots
+# Gap misclicks land between two items, so they must be measured precisely: your
+# bank_spots / inventory_spots boxes cover the bulk of each item, not its full
+# clickable area. Until these are measured from a screenshot they stay None, and
+# those misclicks are switched off (nothing is clicked that could grab an item).
+BANK_GAP_X = None          # x of each gap between bank columns, e.g. [158, 206, 254]
+INV_GAP_X = None           # x of each gap between inventory columns, e.g. [677, 719, 762]
+DEPOSIT_MISS_ZONE = None   # (x1, x2, y1, y2): safe empty area next to deposit-all
+
+
+def _gap_point(spots, index, gap_xs):
+    """A point in a measured gap just left or right of spot `index` (same row).
+    Returns None if gaps aren't measured or there's no gap beside this spot."""
+    if not gap_xs:
+        return None
+    x1, x2, y1, y2 = spots[index]
+    cx = (x1 + x2) / 2
+    near = [g for g in gap_xs if abs(g - cx) < 30]     # the gap on each side of this item
+    if not near:
+        return None
+    gx = random.choice(near) + random.uniform(-1.0, 1.0)
+    gy = random.uniform(y1, y2)
+    return gx, gy
+
+
+def _point_outside_bbox(bbox, region, x0, y0):
+    """A floor point just outside a highlighted object's outline (absolute screen coords)."""
+    bx, by, bw, bh = bbox
+    rx, ry = (region[0], region[1]) if region is not None else (0, 0)
+    side = random.choice(['left', 'right', 'top', 'bottom'])
+    gap = random.uniform(6, 18)
+    if side == 'left':
+        px, py = bx - gap, by + random.uniform(0, bh)
+    elif side == 'right':
+        px, py = bx + bw + gap, by + random.uniform(0, bh)
+    elif side == 'top':
+        px, py = bx + random.uniform(0, bw), by - gap
+    else:
+        px, py = bx + random.uniform(0, bw), by + bh + gap
+    return x0 + rx + px, y0 + ry + py
+
+
+def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label=''):
+    """
+    Find a highlighted object, move to it and click it.
+    spam: click 1-4 times by habit.  miss: sometimes click the floor just beside it
+    first (you may take a step), then re-find it and click it properly.
+    Returns False if the object wasn't found.
+    """
+    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False)
+    if not ok or 'click_x' not in info:
+        return False
+    x0, y0 = get_client_origin()
+
+    if miss and 'bbox' in info and random.random() < MISCLICK_RATE:
+        mx, my = _point_outside_bbox(info['bbox'], region, x0, y0)
+        human_move(mx, my)
+        human_click()
+        log_event('misclick', detail=f'{label} (floor beside it)')
+        _notice_miss()
+        ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False)
+        if not ok or 'click_x' not in info:
+            return False
+
+    human_move(x0 + info['click_x'], y0 + info['click_y'])
+    if spam:
+        spam_click(label)
+    else:
+        human_click()
+    return True
+
+
+def click_inv_item(slots, label=''):
+    """Click an inventory item when nothing is selected. Sometimes misses into the gap
+    beside it first (harmless with nothing selected), then corrects."""
+    slot = pick_inv_slot(slots, label)
+    if random.random() < MISCLICK_RATE:
+        gap = _gap_point(inventory_spots, slot, INV_GAP_X)
+        if gap:
+            human_move(*gap)
+            human_click()
+            log_event('misclick', detail=f'{label} (gap)')
+            _notice_miss()
+    move_mouse(*inventory_spots[slot], click=True)
+    return slot
+
+
+def use_item_on_item(slots_a, slots_b, label=''):
+    """
+    Use an item from slots_a (a tool or first item) on an item from slots_b.
+    Either click can miss into a gap. A miss on the second click cancels the selected
+    item, so we notice, re-click the first item, then click the second one.
+    """
+    a = click_inv_item(slots_a, f'{label} A')
+    hwait(0.12, 0.4, lo=0.05, hi=0.6)
+    b = pick_inv_slot(slots_b, f'{label} B')
+    if random.random() < MISCLICK_RATE:
+        gap = _gap_point(inventory_spots, b, INV_GAP_X)
+        if gap:
+            human_move(*gap)
+            human_click()
+            log_event('misclick', detail=f'{label} B (gap, deselects A)')
+            _notice_miss()
+            move_mouse(*inventory_spots[a], click=True)     # re-select the tool/first item
+            hwait(0.12, 0.4, lo=0.05, hi=0.6)
+    move_mouse(*inventory_spots[b], click=True)
+    return a, b
+
+
+def safety_tile_ok(tile_bgr, retries=2):
+    """True if the safety tile color is on screen. Checks a couple of times so a
+    brief camera move or tooltip doesn't stop the run."""
+    for i in range(retries + 1):
+        ok, _ = click_color_bgr_in_region(target_bgr=tile_bgr, region=SEARCH_REGION,
+                                          click=False, max_tries=1)
+        if ok:
+            return True
+        if i < retries:
+            time.sleep(random.uniform(1.0, 2.0))
+    log_event('safety_tile_missing')
+    return False
+
+
 def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
-    """Click the banker and wait until the bank is open. Returns False if it never opens."""
+    """Click the banker (by habit 1-4 times, rarely missing first) and wait until the
+    bank is open. Returns False if it never opens."""
     if icon_check():
         return True                                  # already open
     failsafe = 0
-    click_color_bgr_in_region(target_bgr=bank_bgr, region=region, click=True)
+    click_object(bank_bgr, region, spam=True, miss=True, label='banker')
     while icon_check() < 1 and failsafe < 20:
         hwait(1.0, 0.3, lo=0.6, hi=2.0)             # poll while walking to the bank
         failsafe += 1
         if failsafe == 10:
-            click_color_bgr_in_region(target_bgr=bank_bgr, region=region, click=True)
+            click_object(bank_bgr, region, spam=True, label='banker retry')
     hwait(0.6, 0.35, lo=0.3, hi=2.0)                # react to the bank opening
     opened = bool(icon_check())
     if not opened:
@@ -1339,14 +1565,38 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
 
 
 def deposit_all():
-    """Bank must be open. Clicks deposit-all."""
-    move_mouse(*special_spots['empty'], click=True)
+    """Bank must be open. Clicks deposit-all (by habit 1-4 times). Sometimes misclicks
+    first, but only inside DEPOSIT_MISS_ZONE (a measured safe spot, never the
+    deposit-worn-items button). Until that zone is set, it overshoots and corrects
+    without clicking instead."""
+    x1, x2, y1, y2 = special_spots['empty']
+    if random.random() < MISCLICK_RATE:
+        if DEPOSIT_MISS_ZONE:
+            zx1, zx2, zy1, zy2 = DEPOSIT_MISS_ZONE
+            human_move(random.uniform(zx1, zx2), random.uniform(zy1, zy2))
+            human_click()
+            log_event('misclick', detail='deposit-all (safe zone)')
+        else:
+            human_move((x1 + x2) / 2 + random.choice([-1, 1]) * random.uniform(12, 20),
+                       (y1 + y2) / 2 + random.uniform(-6, 6))
+            log_event('near_miss', detail='deposit-all (no click)')
+        _notice_miss()
+    move_mouse(x1, x2, y1, y2)
+    spam_click('deposit-all')
     hwait(0.55, 0.35, lo=0.25, hi=1.8)
 
 
 def withdraw(bank_slot_list):
-    """Bank must be open. Clicks each bank slot in order (does not close the bank)."""
+    """Bank must be open. Clicks each bank slot once, in order (does not close the bank).
+    Sometimes misses into the gap between two items first, then corrects."""
     for slot in bank_slot_list:
+        if random.random() < MISCLICK_RATE:
+            gap = _gap_point(bank_spots, slot, BANK_GAP_X)
+            if gap:
+                human_move(*gap)
+                human_click()
+                log_event('misclick', detail=f'bank slot {slot} (gap)')
+                _notice_miss()
         move_mouse(*bank_spots[slot], click=True)
         hwait(0.25, 0.4, lo=0.08, hi=1.2)
     hwait(0.3, 0.4, lo=0.1, hi=1.2)
@@ -1363,8 +1613,17 @@ def dialog_open():
                        left=left, top=top, right=right, bottom=bottom) > 0
 
 
+IDLE_MOODS = {'still': 10, 'fidget': 15, 'wander': 20, 'away': 55}
+PREMOVE_CHANCE = 0.75
+
+
 def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
-    """One processing wait. Returns True if a level-up (or other dialog) interrupted it."""
+    """One processing wait. Returns True if a level-up (or other dialog) interrupted it.
+
+    Each wait gets an idle mood (still / fidget / wander / away on the other screen),
+    and, when drift_bgr is given, usually a pre-move toward that target: sometimes
+    early in the wait, sometimes mid-way, sometimes near the end. After a pre-move the
+    hand stays near the target. 'away' always comes back with a late pre-move."""
     start = time.time()
     hit = {'dialog': False}
 
@@ -1375,16 +1634,35 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
             return True
         return done_check is not None and done_check()
 
+    def finished():
+        return hit['dialog'] or (done_check is not None and done_check())
+
     check = stop if (watch_dialog or done_check is not None) else None
     total = seconds * random.gauss(1.0, 0.04) + slack
-    if drift_bgr is not None and random.random() < 0.5:
-        early = seconds * random.uniform(0.8, 0.9)
-        idle_wait(early, done_check=check)
-        if not hit['dialog'] and (done_check is None or not done_check()):
+    mood = random.choices(list(IDLE_MOODS), weights=list(IDLE_MOODS.values()))[0]
+    premove = drift_bgr is not None and random.random() < PREMOVE_CHANCE
+
+    if mood == 'away':
+        time.sleep(human_wait(1.2, 0.5, lo=0.4, hi=4))  # a moment after starting the action
+        _move_off_client()
+        log_event('away')
+
+    if premove:
+        if mood == 'away':
+            when = random.uniform(0.75, 0.9)             # come back near the end
+        else:
+            when = random.choices([random.uniform(0.1, 0.35),     # early: start, then wait
+                                   random.uniform(0.4, 0.65),     # mid-way
+                                   random.uniform(0.8, 0.9)],     # near the end
+                                  weights=[30, 30, 40])[0]
+        pre_t = max(0.0, seconds * when - (time.time() - start))
+        idle_wait(pre_t, done_check=check, mode=mood)
+        if not finished():
             drift_toward_color(drift_bgr)
-            idle_wait(max(0.0, total - early), done_check=check)
+            near_mode = 'still' if mood == 'still' else 'fidget'   # hand rests near the target
+            idle_wait(max(0.0, total - (time.time() - start)), done_check=check, mode=near_mode)
     else:
-        idle_wait(total, done_check=check)
+        idle_wait(max(0.0, total - (time.time() - start)), done_check=check, mode=mood)
     return hit['dialog']
 
 
@@ -1501,12 +1779,18 @@ class SessionLog:
             lines.append(f'Trip time: avg {sum(t) / len(t):.1f}s, min {t[0]:.1f}s, max {t[-1]:.1f}s')
         lines.append(f"Short breaks: {c[('short_break', '')]} ({self.totals['short_break'] / 60:.1f} min total)")
         lines.append(f"Long breaks: {c[('long_break', '')]} ({self.totals['long_break'] / 60:.1f} min total)")
-        lines.append(f"Distracted pauses: {c[('distracted', '')]}, drifts toward target: {c[('drift', '')]}")
+        lines.append(f"Distracted pauses: {c[('distracted', '')]}, drifts toward target: {c[('drift', '')]}, "
+                     f"trips to other screen: {c[('away', '')]}")
+        multi = sum(n for (event, _), n in c.items() if event == 'multi_click')
+        misses = sum(n for (event, _), n in c.items() if event in ('misclick', 'near_miss'))
+        lines.append(f"Multi-clicks: {multi}, misclicks/near-misses corrected: {misses}")
         resumed = sum(n for (event, detail), n in c.items()
                       if event == 'interrupted' and detail.startswith('resume'))
         if resumed:
             lines.append(f"Level-up interruptions resumed: {resumed}")
         lines.append(f"Bank closed with Escape: {c[('close_bank', 'escape')]}, X button: {c[('close_bank', 'x')]}")
+        if c[('safety_tile_missing', '')]:
+            lines.append("Safety tile went missing - check where your character is!")
         if c[('bank_failed', '')]:
             lines.append(f"Bank failed to open: {c[('bank_failed', '')]} times")
         lines.append(f'Log file: {self.path}')

@@ -26,6 +26,7 @@ DEFAULTS = {
     "object_count": "",
     "break_every": "50",
     "run_hours": "1-5.5",
+    "safety_color": "(none)",
     "long_break_every": "25-70",
     "long_break_length": "5-13",
 }
@@ -85,6 +86,7 @@ def get_user_inputs():
         "object_count": tk.StringVar(),
         "break_every": tk.StringVar(),
         "run_hours": tk.StringVar(),
+        "safety_color": tk.StringVar(),
         "long_break_every": tk.StringVar(),
         "long_break_length": tk.StringVar(),
     }
@@ -205,6 +207,7 @@ def get_user_inputs():
             "object_count": to_int(form["object_count"].get(), "How many objects", 1),
             "break_every": to_int(form["break_every"].get(), "Break chance", 1),
             "run_hours": run_hours,
+            "safety_color": None if form["safety_color"].get() == "(none)" else form["safety_color"].get(),
             "long_break_every": break_every_min,
             "long_break_length": break_length_min,
         }
@@ -310,6 +313,13 @@ def get_user_inputs():
         bank_frame, textvariable=form["bank_color"], values=COLOR_OPTIONS, state="readonly", width=8
     ).grid(row=0, column=1, sticky="e", pady=3)
     add_row(bank_frame, 1, "Bank slots to withdraw (e.g. 0-3 or 0,2):", form["bank_slots"])
+    ttk.Label(bank_frame, text="Safety tile color (stop if it's gone):").grid(
+        row=3, column=0, sticky="w", padx=(0, 16), pady=3
+    )
+    ttk.Combobox(
+        bank_frame, textvariable=form["safety_color"], values=["(none)"] + COLOR_OPTIONS,
+        state="readonly", width=8,
+    ).grid(row=3, column=1, sticky="e", pady=3)
     ttk.Checkbutton(bank_frame, text="Banking?", variable=form["banking"]).grid(
         row=2, column=0, sticky="w", pady=2
     )
@@ -355,6 +365,7 @@ banking = settings["banking"]
 object_count = settings["object_count"]
 break_every = settings["break_every"]
 run_hours = settings["run_hours"]
+safety_color = settings["safety_color"]
 long_break_every = settings["long_break_every"]
 long_break_length = settings["long_break_length"]
 
