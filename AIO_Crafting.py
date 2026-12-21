@@ -98,10 +98,6 @@ if __name__ == "__main__":
                 reason = 'run time reached'
                 break
 
-            if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
-                reason = 'safety tile missing (moved away or logged out?)'
-                break
-
             log.start_trip()
             if m.banking:
                 if not f2.open_bank(BANK_BGR):       # normally already open
@@ -110,6 +106,11 @@ if __name__ == "__main__":
                 f2.withdraw(m.bank_slots)
                 f2.close_bank()
                 f2.hwait(0.5, 0.35, lo=0.2, hi=1.5)
+
+            # Once per trip, with the bank closed (the bank window covers the tile)
+            if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
+                reason = 'safety tile missing (moved away or logged out?)'
+                break
 
             for i, step in enumerate(m.steps, start=1):
                 run_step(step, i, drift=m.banking and i == len(m.steps))

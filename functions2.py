@@ -1533,7 +1533,10 @@ def use_item_on_item(slots_a, slots_b, label=''):
 
 def safety_tile_ok(tile_bgr, retries=2):
     """True if the safety tile color is on screen. Checks a couple of times so a
-    brief camera move or tooltip doesn't stop the run."""
+    brief camera move or tooltip doesn't stop the run. Skips the check (returns True)
+    if the bank is open, because the bank window covers the tile."""
+    if icon_check():
+        return True
     for i in range(retries + 1):
         ok, _ = click_color_bgr_in_region(target_bgr=tile_bgr, region=SEARCH_REGION,
                                           click=False, max_tries=1)

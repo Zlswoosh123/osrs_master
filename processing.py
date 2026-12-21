@@ -100,6 +100,7 @@ if __name__ == "__main__":
             if stuck > 6:
                 reason = 'bank did not open'
                 break
+            # Once per trip, before banking: the bank is closed here, so the tile is visible
             if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
                 reason = 'safety tile missing (moved away or logged out?)'
                 break
