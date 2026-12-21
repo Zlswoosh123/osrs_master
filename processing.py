@@ -37,7 +37,6 @@ CLOSE_HABIT_RATE = 0.2   # chance of using this session's habit to close the ban
 
 
 def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
-    print('Looking for object')
     # Extra habit clicks only when we didn't select an item first: with an item selected,
     # a 2nd click would trigger the processor's own left-click option instead.
     f2.click_object(PROCESSOR_BGR, spam=not s['use_inv_slot'], label='processor')
@@ -114,13 +113,14 @@ if __name__ == "__main__":
             f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)      # between bank and next action
 
             if s['use_inv_slot']:
-                f2.click_inv_item(s['inv_slots'], 'inv')
+                slot = f2.click_inv_item(s['inv_slots'], 'inv')
+                f2.say(f'Clicked inventory slot {slot}')
                 f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
             interact_processor(s['walk_ticks'], s['actions_per_trip'],
                                s['ticks_per_action'], done_check)
             count += s['actions_per_trip']
             log.end_trip()
-            print(f"{count}/{s['total_actions']} actions done")
+            f2.say(f"{count}/{s['total_actions']} actions done")
 
             f2.random_afk_roll(s['break_every'])
             # Natural stopping point: a batch just finished

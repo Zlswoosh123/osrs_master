@@ -1366,6 +1366,7 @@ def close_bank(habit_rate=0.8):
     else:
         move_mouse(*special_spots["BANK_CLOSE_X"], click=True)
     log_event('close_bank', detail=method)
+    say(f'Closed bank ({"Escape" if method == "escape" else "X button"})')
 
 
 # ---------------------------------------------------------------- session habits
@@ -1491,9 +1492,11 @@ def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label
 
     human_move(x0 + info['click_x'], y0 + info['click_y'])
     if spam:
-        spam_click(label)
+        n = spam_click(label)
     else:
         human_click()
+        n = 1
+    say(f'Clicked {label}' + (f' x{n}' if n > 1 else ''))
     return True
 
 
@@ -1531,6 +1534,7 @@ def use_item_on_item(slots_a, slots_b, label=''):
             move_mouse(*inventory_spots[a], click=True)     # re-select the tool/first item
             hwait(0.12, 0.4, lo=0.05, hi=0.6)
     move_mouse(*inventory_spots[b], click=True)
+    say(f'{label}: used slot {a} on slot {b}')
     return a, b
 
 
@@ -1544,8 +1548,10 @@ def safety_tile_ok(tile_bgr, retries=2):
         ok, _ = click_color_bgr_in_region(target_bgr=tile_bgr, region=SEARCH_REGION,
                                           click=False, max_tries=1)
         if ok:
+            say('Safety tile OK' if i == 0 else 'Safety tile found on recheck')
             return True
         if i < retries:
+            say('Safety tile not seen, rechecking...')
             time.sleep(random.uniform(1.0, 2.0))
     log_event('safety_tile_missing')
     return False
@@ -1556,16 +1562,20 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
     bank is open. Returns False if it never opens."""
     if icon_check():
         return True                                  # already open
+    say('Opening bank')
     failsafe = 0
     click_object(bank_bgr, region, spam=True, miss=True, label='banker')
     while icon_check() < 1 and failsafe < 20:
         hwait(1.0, 0.3, lo=0.6, hi=2.0)             # poll while walking to the bank
         failsafe += 1
         if failsafe == 10:
+            say('Bank still closed after ~10s, clicking banker again')
             click_object(bank_bgr, region, spam=True, label='banker retry')
     hwait(0.6, 0.35, lo=0.3, hi=2.0)                # react to the bank opening
     opened = bool(icon_check())
-    if not opened:
+    if opened:
+        say('Bank open')
+    else:
         log_event('bank_failed')
     return opened
 
@@ -1588,13 +1598,15 @@ def deposit_all():
             log_event('near_miss', detail='deposit-all (no click)')
         _notice_miss()
     move_mouse(x1, x2, y1, y2)
-    spam_click('deposit-all')
+    n = spam_click('deposit-all')
+    say('Deposited all' + (f' (x{n})' if n > 1 else ''))
     hwait(0.55, 0.35, lo=0.25, hi=1.8)
 
 
 def withdraw(bank_slot_list):
     """Bank must be open. Clicks each bank slot once, in order (does not close the bank).
     Sometimes misses into the gap between two items first, then corrects."""
+    say(f'Withdrawing bank slot(s) {bank_slot_list}')
     for slot in bank_slot_list:
         if random.random() < MISCLICK_RATE:
             gap = _gap_point(bank_spots, slot, BANK_GAP_X)
@@ -1647,6 +1659,7 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
     total = seconds * random.gauss(1.0, 0.04) + slack
     mood = random.choices(list(IDLE_MOODS), weights=list(IDLE_MOODS.values()))[0]
     premove = drift_bgr is not None and random.random() < PREMOVE_CHANCE
+    say(f'Processing ~{total:.0f}s (idle: {mood}' + (', will pre-move' if premove else '') + ')')
 
     if mood == 'away':
         time.sleep(human_wait(1.2, 0.5, lo=0.4, hi=4))  # a moment after starting the action
@@ -1756,6 +1769,7 @@ class SessionLog:
         self.trip += 1
         self.trip_start = time.time()
         self.event('trip_start')
+        say(f'--- Trip {self.trip} ---')
 
     def end_trip(self):
         if self.trip_start is None:
@@ -1764,6 +1778,7 @@ class SessionLog:
         self.trip_times.append(secs)
         self.event('trip_end', round(secs, 1))
         self.trip_start = None
+        say(f'Trip {self.trip} done in {secs:.0f}s')
 
     def close(self, reason='finished'):
         if self._file.closed:
@@ -1814,7 +1829,31 @@ def start_session_log(script):
     return LOG
 
 
+VERBOSE = True   # status lines while the script runs; set False for a quiet console
+
+
+def say(msg):
+    """One timestamped status line, e.g. [13:27:05] Bank open."""
+    if VERBOSE:
+        print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+
+
+# How some logged events show up in the console (others are printed where they happen)
+_EVENT_TEXT = {
+    'misclick':            lambda v, d: f'  misclick: {d} - correcting',
+    'near_miss':           lambda v, d: f'  overshot {d.split(" (")[0]} - correcting',
+    'drift':               lambda v, d: '  pre-moving toward the next target',
+    'away':                lambda v, d: '  mouse to the other screen',
+    'distracted':          lambda v, d: f'  distracted pause {v}s',
+    'bank_failed':         lambda v, d: 'Bank did not open',
+    'safety_tile_missing': lambda v, d: 'Safety tile NOT found',
+}
+
+
 def log_event(event, value='', detail=''):
-    """Safe to call anywhere; does nothing if no session log was started."""
+    """Safe to call anywhere; records to the session log (if started) and prints a
+    status line for the events in _EVENT_TEXT."""
     if LOG is not None:
         LOG.event(event, value, detail)
+    if event in _EVENT_TEXT:
+        say(_EVENT_TEXT[event](value, detail))

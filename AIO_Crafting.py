@@ -126,7 +126,7 @@ if __name__ == "__main__":
 
             trips -= 1
             log.end_trip()
-            print(f'{trips} trips remaining')
+            f2.say(f'{trips} trips remaining')
 
             # Natural stopping point: end of a trip (at the bank, if banking)
             t_end += long_breaks.maybe_break()   # run time counts active time only
