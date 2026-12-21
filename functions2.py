@@ -1595,7 +1595,7 @@ def safety_tile_ok(tile_bgr, retries=2):
     """True if the safety tile color is on screen. Checks a couple of times so a
     brief camera move or tooltip doesn't stop the run. Skips the check (returns True)
     if the bank is open, because the bank window covers the tile."""
-    if icon_check():
+    if bank_is_open():
         return True
     for i in range(retries + 1):
         ok, _ = click_color_bgr_in_region(target_bgr=tile_bgr, region=SEARCH_REGION,
@@ -1610,22 +1610,44 @@ def safety_tile_ok(tile_bgr, retries=2):
     return False
 
 
+BANK_ICON_AREA = (462, 595, 522, 655)   # where icon_check looks (left, top, right, bottom)
+
+
+def _move_clear_of_bank_icon():
+    """Hover tooltips (e.g. 'Deposit inventory') can cover the icon that tells us the
+    bank is open. If the mouse is anywhere near it, move it to the middle of the screen
+    first (no click), so an open bank isn't mistaken for a closed one."""
+    left, top, right, bottom = BANK_ICON_AREA
+    x, y = pyautogui.position()
+    if left - 70 <= x <= right + 70 and top - 70 <= y <= bottom + 70:
+        x0, y0 = get_client_origin()
+        human_move(x0 + random.uniform(160, 420), y0 + random.uniform(200, 460), .25, .6)
+        time.sleep(random.uniform(0.12, 0.25))      # let the tooltip disappear
+
+
+def bank_is_open():
+    """True if the bank window is open (checks the deposit-inventory icon), after making
+    sure the mouse isn't parked on top of it."""
+    _move_clear_of_bank_icon()
+    return bool(icon_check())
+
+
 def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
     """Click the banker (by habit 1-4 times, rarely missing first) and wait until the
     bank is open. Returns False if it never opens."""
-    if icon_check():
+    if bank_is_open():
         return True                                  # already open
     say('Opening bank')
     failsafe = 0
     click_object(bank_bgr, region, spam=True, miss=True, label='banker')
-    while icon_check() < 1 and failsafe < 20:
+    while not bank_is_open() and failsafe < 20:
         hwait(1.0, 0.3, lo=0.6, hi=2.0)             # poll while walking to the bank
         failsafe += 1
         if failsafe == 10:
             say('Bank still closed after ~10s, clicking banker again')
             click_object(bank_bgr, region, spam=True, label='banker retry')
     hwait(0.6, 0.35, lo=0.3, hi=2.0)                # react to the bank opening
-    opened = bool(icon_check())
+    opened = bank_is_open()
     if opened:
         say('Bank open')
     else:
