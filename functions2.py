@@ -450,7 +450,7 @@ def gauss_point(cx, cy, w, h):
             _gauss_in_range(cy - h / 2, cy + h / 2))
 
 
-MOVE_SPEED_SCALE = 1.0   # >1 = slower mouse moves overall; tune from analyze_recording.py
+MOVE_SPEED_SCALE = 1.9   # from your recording: your aimed moves took ~1.6-2.2x as long (1.0 = old speed)
 
 
 def _move_duration(dist, min_wait=.15, max_wait=.45):
@@ -474,7 +474,7 @@ def _bezier_move(tx, ty, duration=None, min_wait=.15, max_wait=.45):
 
     # Two control points pushed sideways off the straight line -> natural arc
     nx, ny = -(ty - sy) / dist, (tx - sx) / dist
-    bow = random.gauss(0, 0.12) * dist
+    bow = random.gauss(0, 0.30) * dist   # how much the path bends (recording: path 1.07x a straight line)
     c1x = sx + (tx - sx) * random.uniform(.2, .4) + nx * bow * random.uniform(.6, 1.2)
     c1y = sy + (ty - sy) * random.uniform(.2, .4) + ny * bow * random.uniform(.6, 1.2)
     c2x = sx + (tx - sx) * random.uniform(.6, .8) + nx * bow * random.uniform(.3, .9)
@@ -496,17 +496,20 @@ def _bezier_move(tx, ty, duration=None, min_wait=.15, max_wait=.45):
     pyautogui.moveTo(round(tx), round(ty), _pause=False)
 
 
+OVERSHOOT_CHANCE = 0.30   # from your recording: 29% of longer moves overshoot and correct
+
+
 def human_move(tx, ty, min_wait=.15, max_wait=.45):
     """Curved path; on longer moves, sometimes overshoot slightly then correct."""
     sx, sy = pyautogui.position()
     dist = math.hypot(tx - sx, ty - sy)
-    if dist > 120 and random.random() < 0.12:
+    if dist > 120 and random.random() < OVERSHOOT_CHANCE:
         over = random.uniform(0.03, 0.08)
         ox = tx + (tx - sx) * over + random.gauss(0, 3)
         oy = ty + (ty - sy) * over + random.gauss(0, 3)
         _bezier_move(ox, oy, min_wait=min_wait, max_wait=max_wait)
-        time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.3, mood=False))
-        _bezier_move(tx, ty, duration=random.uniform(0.08, 0.18))
+        time.sleep(human_wait(0.04, 0.5, lo=0.0, hi=0.2, mood=False))
+        _bezier_move(tx, ty, duration=random.uniform(0.1, 0.22) * MOVE_SPEED_SCALE / 1.5)
     else:
         _bezier_move(tx, ty, min_wait=min_wait, max_wait=max_wait)
 
@@ -515,7 +518,7 @@ def human_click(button='left'):
     """Short settle, then press/release with a varied hold time."""
     time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.3, mood=False))
     pyautogui.mouseDown(button=button, _pause=False)
-    time.sleep(human_wait(0.085, 0.25, lo=0.035, hi=0.2, mood=False))
+    time.sleep(human_wait(0.091, 0.13, lo=0.06, hi=0.15, mood=False))   # recording: 74-108ms
     pyautogui.mouseUp(button=button, _pause=False)
 
 
@@ -1379,7 +1382,7 @@ _SPAM_BASE = {1: 15, 2: 50, 3: 30, 4: 5}
 SPAM_WEIGHTS = {n: w * random.uniform(0.6, 1.4) for n, w in _SPAM_BASE.items()}
 
 # Space-bar habit: sometimes pressed 2-3 times (extra presses are harmless).
-_SPACE_BASE = {1: 50, 2: 35, 3: 15}
+_SPACE_BASE = {1: 42, 2: 32, 3: 26}   # from your recording
 SPACE_WEIGHTS = {n: w * random.uniform(0.6, 1.4) for n, w in _SPACE_BASE.items()}
 
 # Chance that an eligible click misses first (harmless spots only), varied per session
@@ -1398,14 +1401,14 @@ def describe_habits():
 def _press(button='left'):
     """One quick press/release with a varied hold time (no settle pause)."""
     pyautogui.mouseDown(button=button, _pause=False)
-    time.sleep(human_wait(0.075, 0.25, lo=0.035, hi=0.18, mood=False))
+    time.sleep(human_wait(0.091, 0.13, lo=0.06, hi=0.15, mood=False))
     pyautogui.mouseUp(button=button, _pause=False)
 
 
 def spam_click(label=''):
     """Click where the mouse is, 1-4 times by habit, with a little hand wobble.
-    Repeat clicks are fast: about 40-110ms from one press to the next (usually 60-70ms),
-    matching your measured habit. Only use where extra clicks are harmless
+    Repeat clicks come about 110-175ms apart, press to press (recording: median 143ms).
+    Only use where extra clicks are harmless
     (banker, deposit-all, processor when no item is selected)."""
     n = random.choices(list(SPAM_WEIGHTS), weights=list(SPAM_WEIGHTS.values()))[0]
     if n == 1:
@@ -1413,8 +1416,8 @@ def spam_click(label=''):
         return 1
     time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.3, mood=False))   # settle on the target
     for i in range(n):
-        interval = human_wait(0.065, 0.22, lo=0.04, hi=0.11, mood=False)  # press-to-press
-        hold = interval * random.uniform(0.35, 0.55)
+        interval = human_wait(0.143, 0.15, lo=0.10, hi=0.20, mood=False)  # press-to-press
+        hold = min(human_wait(0.085, 0.15, lo=0.05, hi=0.13, mood=False), interval - 0.035)
         pyautogui.mouseDown(_pause=False)
         time.sleep(hold)
         pyautogui.mouseUp(_pause=False)
@@ -1428,16 +1431,13 @@ def spam_click(label=''):
 
 
 def press_space(label='make'):
-    """Press space 1-3 times by habit. Repeats are quick (about 50-130ms apart);
-    extra presses are harmless (at most a space typed in the chat box, never sent)."""
+    """Press space 1-3 times by habit. Repeats are about 210-280ms apart and each press
+    is held ~130ms (from your recording). Extra presses are harmless (at most a space
+    typed in the chat box, never sent)."""
     n = random.choices(list(SPACE_WEIGHTS), weights=list(SPACE_WEIGHTS.values()))[0]
     for i in range(n):
-        if n == 1:
-            hold = human_wait(0.085, 0.25, lo=0.04, hi=0.18, mood=False)
-            interval = 0
-        else:
-            interval = human_wait(0.08, 0.25, lo=0.05, hi=0.13, mood=False)  # press-to-press
-            hold = interval * random.uniform(0.4, 0.6)
+        interval = human_wait(0.24, 0.12, lo=0.19, hi=0.31, mood=False)    # press-to-press
+        hold = min(human_wait(0.128, 0.2, lo=0.08, hi=0.2, mood=False), interval - 0.05)
         pyautogui.keyDown('space', _pause=False)
         time.sleep(hold)
         pyautogui.keyUp('space', _pause=False)
@@ -1549,12 +1549,34 @@ def click_inv_item(slots, label=''):
 def use_item_on_item(slots_a, slots_b, label=''):
     """
     Use an item from slots_a (a tool or first item) on an item from slots_b.
-    Either click can miss into a gap. A miss on the second click cancels the selected
-    item, so we notice, re-click the first item, then click the second one.
+    Misses (into the gaps between items), as you described:
+      - first click misses: either correct right away, or not notice, click the second
+        item (which selects it) and then click the first one (uses it on the first; same result)
+      - second click misses: that cancels the selection, so re-click the first, then the second
     """
-    a = click_inv_item(slots_a, f'{label} A')
-    hwait(0.12, 0.4, lo=0.05, hi=0.6)
+    a = pick_inv_slot(slots_a, f'{label} A')
     b = pick_inv_slot(slots_b, f'{label} B')
+    late_notice = False
+    if random.random() < MISCLICK_RATE:
+        gap = _gap_point(inventory_spots, a, INV_GAP_X)
+        if gap:
+            human_move(*gap)
+            human_click()
+            if random.random() < 0.5:
+                log_event('misclick', detail=f'{label} A (gap)')
+                _notice_miss()
+            else:
+                late_notice = True
+                log_event('misclick', detail=f'{label} A (gap, noticed after clicking B)')
+    if late_notice:
+        move_mouse(*inventory_spots[b], click=True)          # selects B instead
+        time.sleep(human_wait(0.4, 0.35, lo=0.2, hi=1.2, mood=False))
+        move_mouse(*inventory_spots[a], click=True)          # uses B on A: same result
+        say(f'{label}: used slot {b} on slot {a}')
+        return a, b
+
+    move_mouse(*inventory_spots[a], click=True)
+    hwait(0.12, 0.4, lo=0.05, hi=0.6)
     if random.random() < MISCLICK_RATE:
         gap = _gap_point(inventory_spots, b, INV_GAP_X)
         if gap:
@@ -1634,21 +1656,49 @@ def deposit_all():
     hwait(0.55, 0.35, lo=0.25, hi=1.8)
 
 
-def withdraw(bank_slot_list):
+def withdraw(bank_slot_list, allow_misses=True):
     """Bank must be open. Clicks each bank slot once, in order (does not close the bank).
-    Sometimes misses into the gap between two items first, then corrects."""
+    Sometimes misses into the gap between two items first. Usually that's corrected right
+    away; sometimes it isn't noticed until after closing the bank (see withdraw_and_close).
+    Returns the slots that were missed and NOT corrected."""
     say(f'Withdrawing bank slot(s) {bank_slot_list}')
+    missed = []
     for slot in bank_slot_list:
-        if random.random() < MISCLICK_RATE:
+        if allow_misses and random.random() < MISCLICK_RATE:
             gap = _gap_point(bank_spots, slot, BANK_GAP_X)
             if gap:
                 human_move(*gap)
                 human_click()
+                if random.random() < 0.35:
+                    log_event('misclick', detail=f'bank slot {slot} (gap, not noticed yet)')
+                    missed.append(slot)
+                    hwait(0.25, 0.4, lo=0.08, hi=1.2)
+                    continue
                 log_event('misclick', detail=f'bank slot {slot} (gap)')
                 _notice_miss()
         move_mouse(*bank_spots[slot], click=True)
         hwait(0.25, 0.4, lo=0.08, hi=1.2)
     hwait(0.3, 0.4, lo=0.1, hi=1.2)
+    return missed
+
+
+def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
+    """Withdraw, close the bank, and if a missed item went unnoticed, realise it a moment
+    later, reopen the bank, take it, and close again."""
+    missed = withdraw(bank_slot_list)
+    close_bank(habit_rate)
+    hwait(0.5, 0.35, lo=0.2, hi=1.5)
+    if missed:
+        hwait(0.9, 0.5, lo=0.3, hi=3.0)                # "wait, that's missing"
+        say(f'Noticed bank slot(s) {missed} were missed - reopening the bank')
+        log_event('reopen_bank', detail=str(missed))
+        if open_bank(bank_bgr):
+            withdraw(missed, allow_misses=False)
+            close_bank(habit_rate)
+            hwait(0.5, 0.35, lo=0.2, hi=1.5)
+        else:
+            return False
+    return True
 
 
 CHATBOX_REGION = (12, 653, 525, 790)        # (left, top, right, bottom) of the chatbox
@@ -1662,17 +1712,93 @@ def dialog_open():
                        left=left, top=top, right=right, bottom=bottom) > 0
 
 
-IDLE_MOODS = {'still': 10, 'fidget': 15, 'wander': 20, 'away': 55}
-PREMOVE_CHANCE = 0.75
+class _Attention:
+    """
+    Switches between 'focused' (watching the game: quick reactions, often hovering the
+    next target while waiting) and 'distracted' (watching something else: a few seconds
+    late, mouse mostly left alone). Each phase lasts a few minutes, varied.
+    """
+    PHASE_MIN = {'focused': (2, 20, 6), 'distracted': (3, 25, 8)}   # (shortest, longest, typical) minutes
+
+    def __init__(self):
+        self.mode = random.choice(['focused', 'distracted'])
+        self._new_phase(announce=False)
+
+    def _new_phase(self, announce=True):
+        lo, hi, typical = self.PHASE_MIN[self.mode]
+        mins = human_wait(typical, 0.5, lo=lo, hi=hi, mood=False)
+        self.until = time.time() + mins * 60
+        if announce:
+            say(f'Attention: {self.mode} for ~{mins:.0f} min')
+        log_event('attention', round(mins, 1), self.mode)
+
+    def state(self):
+        if time.time() >= self.until:
+            self.mode = 'distracted' if self.mode == 'focused' else 'focused'
+            self._new_phase()
+        return self.mode
+
+
+ATTENTION = None
+
+
+def attention():
+    """Current attention: 'focused' or 'distracted' (created on first use)."""
+    global ATTENTION
+    if ATTENTION is None:
+        ATTENTION = _Attention()
+    return ATTENTION.state()
+
+
+# What the idle hand does while waiting, by attention. Overall this matches your
+# recording: still in about half the waits, off the game window in about 1 in 10.
+IDLE_MOODS = {
+    'focused':    {'still': 30, 'fidget': 35, 'wander': 25, 'away': 10},
+    'distracted': {'still': 50, 'fidget': 25, 'wander': 10, 'away': 15},
+}
+# Chance of pre-moving toward the next target, and when (early / mid / late in the wait).
+PREMOVE_CHANCE = {'focused': 0.6, 'distracted': 0.15}
+PREMOVE_TIMING = [25, 58, 17]                    # recording: early 25%, mid 58%, late 17%
+REFOCUS_CLICK_CHANCE = 0.4                       # after the other screen, click a blank inventory gap
+
+
+def slot_watch(slot):
+    """
+    Returns a check that becomes True once inventory `slot` looks different from now.
+    The game works through items in inventory order, so when the LAST slot of a batch
+    changes (item used up or turned into the product), the batch is finished.
+    """
+    x1, x2, y1, y2 = inventory_spots[slot]
+    box = (int(x1), int(y1), int(x2 - x1), int(y2 - y1))
+
+    def grab():
+        return np.array(pyautogui.screenshot(region=box).convert('L'), dtype=np.int16)
+
+    before = grab()
+
+    def changed():
+        return float(np.abs(grab() - before).mean()) > 18
+
+    return changed
+
+
+def _refocus_click():
+    """Click a blank gap in the inventory, like clicking back into the game window."""
+    slot = random.randrange(len(inventory_spots))
+    gap = _gap_point(inventory_spots, slot, INV_GAP_X)
+    if gap:
+        human_move(*gap)
+        human_click()
+        log_event('refocus_click')
 
 
 def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
     """One processing wait. Returns True if a level-up (or other dialog) interrupted it.
 
-    Each wait gets an idle mood (still / fidget / wander / away on the other screen),
-    and, when drift_bgr is given, usually a pre-move toward that target: sometimes
-    early in the wait, sometimes mid-way, sometimes near the end. After a pre-move the
-    hand stays near the target. 'away' always comes back with a late pre-move."""
+    What the idle hand does depends on attention (focused / distracted): stay still,
+    fidget, wander over the game, or a short trip to the other screen; and, when
+    drift_bgr is given, sometimes a pre-move toward the next target (early, mid-way or
+    late in the wait). After a pre-move the hand rests near the target."""
     start = time.time()
     hit = {'dialog': False}
 
@@ -1688,36 +1814,49 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
 
     check = stop if (watch_dialog or done_check is not None) else None
     total = seconds * random.gauss(1.0, 0.04) + slack
-    mood = random.choices(list(IDLE_MOODS), weights=list(IDLE_MOODS.values()))[0]
-    premove = drift_bgr is not None and random.random() < PREMOVE_CHANCE
-    say(f'Processing ~{total:.0f}s (idle: {mood}' + (', will pre-move' if premove else '') + ')')
+    att = attention()
+    moods = IDLE_MOODS[att]
+    mood = random.choices(list(moods), weights=list(moods.values()))[0]
+    premove = drift_bgr is not None and random.random() < PREMOVE_CHANCE[att]
+    say(f'Processing ~{total:.0f}s ({att}, idle: {mood}' + (', will pre-move' if premove else '') + ')')
+
+    def left():
+        return max(0.0, total - (time.time() - start))
 
     if mood == 'away':
-        time.sleep(human_wait(1.2, 0.5, lo=0.4, hi=4))  # a moment after starting the action
+        # A short trip to the other screen somewhere in the wait (recording: ~20% of it)
+        leave_at = total * random.uniform(0.05, 0.6)
+        if idle_wait(leave_at, done_check=check, mode='still') and check is not None and finished():
+            return hit['dialog']
         _move_off_client()
         log_event('away')
+        stay = min(left(), max(2.0, total * human_wait(0.2, 0.4, lo=0.08, hi=0.5, mood=False)))
+        if idle_wait(stay, done_check=check, mode='away') and check is not None and finished():
+            return hit['dialog']
+        if random.random() < REFOCUS_CLICK_CHANCE:
+            _refocus_click()
+        else:
+            _wander()
+        mood = 'fidget'
 
     if premove:
-        if mood == 'away':
-            when = random.uniform(0.75, 0.9)             # come back near the end
-        else:
-            when = random.choices([random.uniform(0.1, 0.35),     # early: start, then wait
-                                   random.uniform(0.4, 0.65),     # mid-way
-                                   random.uniform(0.8, 0.9)],     # near the end
-                                  weights=[30, 30, 40])[0]
-        pre_t = max(0.0, seconds * when - (time.time() - start))
+        when = random.choices([random.uniform(0.1, 0.35),     # early: start, then wait
+                               random.uniform(0.4, 0.7),      # mid-way
+                               random.uniform(0.75, 0.9)],    # near the end
+                              weights=PREMOVE_TIMING)[0]
+        pre_t = max(0.0, total * when - (time.time() - start))
         idle_wait(pre_t, done_check=check, mode=mood)
         if not finished():
             drift_toward_color(drift_bgr)
             near_mode = 'still' if mood == 'still' else 'fidget'   # hand rests near the target
-            idle_wait(max(0.0, total - (time.time() - start)), done_check=check, mode=near_mode)
+            idle_wait(left(), done_check=check, mode=near_mode)
     else:
-        idle_wait(max(0.0, total - (time.time() - start)), done_check=check, mode=mood)
+        idle_wait(left(), done_check=check, mode=mood)
     return hit['dialog']
 
 
 def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
-                    resume=None, max_resumes=3):
+                    resume=None, max_resumes=3, finish_slot=None):
     """
     Wait out a processing action like a person: jittered length, idle fidgets,
     optional drift toward drift_bgr near the end, and an occasional distracted pause.
@@ -1726,7 +1865,17 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
     resume (optional): a function that restarts the action. If given, a level-up
     'Click here to continue' box is watched for; when it appears, we react like a
     person, call resume(), and wait only for the time that was left.
+
+    finish_slot (optional): the inventory slot that is processed LAST. Once it changes,
+    the batch is done and we move on (the timer becomes just a backstop).
     """
+    if finish_slot is not None:
+        slot_done = slot_watch(finish_slot)
+        if done_check is None:
+            done_check = slot_done
+        else:
+            other = done_check
+            done_check = lambda: other() or slot_done()
     remaining = expected
     resumes = 0
     while True:
@@ -1749,11 +1898,16 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
         hwait(1.3, 0.5, lo=0.5, hi=6)                # notice it and read the message
         resume()
 
+    if done_check is not None and done_check():
+        log_event('finished_early')
+        say('Batch finished (last slot changed)')
     if random.random() < 0.04:                       # occasionally "distracted"
         t = hwait(6, 0.5, lo=3, hi=20)
         log_event('distracted', round(t, 1))
+    elif attention() == 'focused':
+        hwait(0.45, 0.4, lo=0.2, hi=1.5)             # watching: react quickly
     else:
-        hwait(0.9, 0.5, lo=0.3, hi=4)                # notice it's finished
+        hwait(2.5, 0.5, lo=1.0, hi=8.0)              # watching something else: a few seconds late
 
 
 # =====================================================================
@@ -1836,6 +1990,9 @@ class SessionLog:
         multi = sum(n for (event, _), n in c.items() if event == 'multi_click')
         misses = sum(n for (event, _), n in c.items() if event in ('misclick', 'near_miss'))
         spaces = sum(n for (event, _), n in c.items() if event == 'multi_space')
+        lines.append(f"Batches finished early (last slot changed): {c[('finished_early', '')]}, "
+                     f"bank reopened after an unnoticed miss: "
+                     f"{sum(n for (event, _), n in c.items() if event == 'reopen_bank')}")
         lines.append(f"Multi-clicks: {multi}, multi-space presses: {spaces}, "
                      f"misclicks/near-misses corrected: {misses}")
         resumed = sum(n for (event, detail), n in c.items()

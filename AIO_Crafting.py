@@ -59,7 +59,8 @@ def run_step(step, number, drift):
         f2.press_space()
 
     f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
-                       drift_bgr=BANK_BGR if drift else None, resume=resume)
+                       drift_bgr=BANK_BGR if drift else None, resume=resume,
+                       finish_slot=max(step['b']) if m.finish_early else None)
 
 
 if __name__ == "__main__":
@@ -103,9 +104,9 @@ if __name__ == "__main__":
                 if not f2.open_bank(BANK_BGR):       # normally already open
                     reason = 'bank did not open'
                     break
-                f2.withdraw(m.bank_slots)
-                f2.close_bank()
-                f2.hwait(0.5, 0.35, lo=0.2, hi=1.5)
+                if not f2.withdraw_and_close(m.bank_slots, BANK_BGR):
+                    reason = 'bank did not open'
+                    break
 
             # Once per trip, with the bank closed (the bank window covers the tile)
             if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):

@@ -147,7 +147,8 @@ def main():
     aimed = [s for s in segs if len(click_times) and
              np.any((click_times >= s['t1']) & (click_times <= s['t1'] + AIM_CLICK_WINDOW))]
     print('MOUSE MOVES THAT END IN A CLICK (aimed)')
-    print(f'  {"distance":>12} {"count":>6} {"you (median)":>13} {"script":>8} {"ratio":>6}')
+    print(f'  {"distance":>12} {"count":>6} {"you (median)":>13} {"base":>8} {"ratio":>6}'
+          '   (base = script speed at MOVE_SPEED_SCALE 1.0)')
     ratios = []
     for lo, hi in ((15, 100), (100, 200), (200, 400), (400, 700), (700, 4000)):
         b = [s for s in aimed if lo <= s['dist'] < hi]
@@ -160,14 +161,14 @@ def main():
         print(f'  {f"{lo}-{hi}px":>12} {len(b):>6} {you:>12.2f}s {bot:>7.2f}s {you / bot:>6.2f}')
     if ratios:
         r = float(np.median(ratios))
-        print(f'  -> your aimed moves take {r:.2f}x as long as the script\'s')
+        print(f'  -> your aimed moves take {r:.2f}x the base speed (set MOVE_SPEED_SCALE to this)')
         suggest.append(f'MOVE_SPEED_SCALE = {r:.2f}')
     curv = [s['path'] / s['dist'] for s in aimed if s['dist'] > 80]
     if curv:
         print(f'  path length / straight line: median {np.median(curv):.2f} (1.00 = perfectly straight)')
     if aimed:
         print(f'  overshoot then correct: {100 * np.mean([s["overshoot"] for s in aimed if s["dist"] > 120] or [0]):.0f}% '
-              f'of moves over 120px (script: ~12%)')
+              f'of moves over 120px (script: ~30%)')
 
     # ---- clicks
     print('\nCLICKS')
@@ -175,7 +176,7 @@ def main():
     p10, p50, p90 = pct(holds, 10, 50, 90)
     if holds:
         print(f'  button held down: median {p50 * 1000:.0f}ms (10%-90%: {p10 * 1000:.0f}-{p90 * 1000:.0f}ms); '
-              f'script: ~85ms')
+              f'script: ~91ms')
     groups = bursts(downs, BURST_GAP_CLICK, BURST_PX)
     multi = [g for g in groups if len(g) > 1]
     print(f'  multi-clicks: {len(multi)} of {len(groups)} click spots ({100 * len(multi) / max(len(groups), 1):.0f}%), '
@@ -184,9 +185,28 @@ def main():
     if gaps:
         g10, g50, g90 = pct(gaps, 10, 50, 90)
         print(f'  gap between repeat clicks: median {g50 * 1000:.0f}ms (10%-90%: {g10 * 1000:.0f}-{g90 * 1000:.0f}ms); '
-              f'script: ~65ms')
-    print('  (multi-click share covers ALL your clicks; the script only multi-clicks banker,')
-    print('   deposit-all and processor, so compare sizes for those spots by eye)')
+              f'script: ~143ms')
+    # by area: the script only multi-clicks banker / processor (game view) and deposit-all.
+    # Game-view targets move on screen while you walk, so allow repeat clicks up to 40px apart there.
+    def area(x, y):
+        if 620 <= x <= 815 and 470 <= y <= 740:
+            return 'inventory'
+        if 470 <= x <= 512 and 596 <= y <= 642:
+            return 'deposit-all'
+        if in_game(x, y):
+            return 'game view / bank'
+        return 'outside the game'
+    print('  by area (multi-click = repeat clicks within 0.3s on the same target):')
+    for name in ('game view / bank', 'deposit-all', 'inventory', 'outside the game'):
+        pts = [d for d in downs if area(d[1], d[2]) == name]
+        if not pts:
+            continue
+        g = bursts(pts, BURST_GAP_CLICK, 40 if name == 'game view / bank' else BURST_PX)
+        m = [x for x in g if len(x) > 1]
+        gp = [q[0] - p_[0] for x in m for p_, q in zip(x, x[1:])]
+        extra = f', repeat gap median {np.median(gp) * 1000:.0f}ms' if gp else ''
+        print(f'    {name:>17}: {len(g):>4} targets, {100 * len(m) / len(g):>3.0f}% multi, '
+              f'sizes {weights_text(g, 4)}{extra}')
 
     # ---- space bar
     spaces = [(t, 0, 0) for t, k in kdowns if k == 'space']
@@ -198,12 +218,12 @@ def main():
         if sgaps:
             a, m, b = pct(sgaps, 10, 50, 90)
             print(f'  gap between repeat presses: median {m * 1000:.0f}ms (10%-90%: {a * 1000:.0f}-{b * 1000:.0f}ms); '
-                  f'script: ~80ms')
+                  f'script: ~240ms')
         if len(sg) >= 10:
             suggest.append(f'_SPACE_BASE = {w}')
         sh = hold_times([(t,) for t, k in kdowns if k == 'space'], [(t,) for t, k in kups if k == 'space'])
         if sh:
-            print(f'  key held down: median {np.median(sh) * 1000:.0f}ms; script: ~85ms (single press)')
+            print(f'  key held down: median {np.median(sh) * 1000:.0f}ms; script: ~128ms')
 
     # ---- idle behaviour
     acts = sorted([d[0] for d in downs] + [t for t, _ in kdowns])
@@ -236,15 +256,15 @@ def main():
                         if arrive < b - 1.5:
                             premove_when.append((arrive - a) / (b - a))
         n = len(idles)
-        print(f'  mouse stayed still while waiting: {100 * still / n:.0f}%   (script idle mood "still": 10%)')
-        print(f'  went off the game window:         {100 * away / n:.0f}%   (script "other screen": 55%)')
+        print(f'  mouse stayed still while waiting: {100 * still / n:.0f}%   (script: roughly 40%)')
+        print(f'  went off the game window:         {100 * away / n:.0f}%   (script: roughly 12%)')
         if away_share:
             print(f'    when it did, {100 * np.median(away_share):.0f}% of the wait was spent off the window')
         print(f'  moved near the next click spot well before clicking (pre-move): {100 * len(premove_when) / n:.0f}% of waits')
         if premove_when:
             w = np.array(premove_when)
             print(f'    timing: early {100 * np.mean(w < 0.4):.0f}%, mid {100 * np.mean((w >= 0.4) & (w < 0.75)):.0f}%, '
-                  f'late {100 * np.mean(w >= 0.75):.0f}%   (script: 30/30/40)')
+                  f'late {100 * np.mean(w >= 0.75):.0f}%   (script: 25/58/17)')
 
     print('\nSUGGESTED SETTINGS for functions2.py:')
     for line in suggest or ['(not enough data yet: record longer)']:

@@ -46,7 +46,8 @@ def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
     f2.press_space()
 
     f2.wait_processing(actions * ticks_per_action * f2.TICK, done_check=done_check,
-                       drift_bgr=f2.PINK_BGR, slack=2, resume=resume_processing)
+                       drift_bgr=f2.PINK_BGR, slack=2, resume=resume_processing,
+                       finish_slot=len(f2.inventory_spots) - 1 if s['finish_early'] else None)
 
 
 def resume_processing():
@@ -64,9 +65,7 @@ def banking():
     if not f2.open_bank(f2.PINK_BGR):
         return False
     f2.deposit_all()
-    f2.withdraw([s['bank_slot']])
-    f2.close_bank(habit_rate=CLOSE_HABIT_RATE)
-    return True
+    return f2.withdraw_and_close([s['bank_slot']], f2.PINK_BGR, habit_rate=CLOSE_HABIT_RATE)
 
 
 if __name__ == "__main__":

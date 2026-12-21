@@ -28,6 +28,7 @@ DEFAULTS = {
     "inv_slots": "0",
     "bank_slot": "0",
     "use_done_check": False,
+    "finish_early": True,
     "done_image": "",
     "total_actions": "",
     "run_hours": "1-5.5",
@@ -114,6 +115,7 @@ def get_user_inputs():
             "inv_slots": inv_slots,
             "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
             "use_done_check": use_done_check,
+            "finish_early": form["finish_early"].get(),
             "done_image": done_image if use_done_check else "",
             "total_actions": to_int("total_actions", "Total actions", 1),
             "run_hours": run_hours,
@@ -255,6 +257,10 @@ def get_user_inputs():
     image_entry.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(0, 8))
     browse_button = ttk.Button(done_frame, text="Browse...", command=browse_image, width=9)
     browse_button.grid(row=1, column=2)
+    ttk.Checkbutton(
+        done_frame, text="Finish early when the last inventory slot changes",
+        variable=form["finish_early"],
+    ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     # Run settings
     run_frame = make_section("Run settings")

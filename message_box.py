@@ -23,6 +23,7 @@ DEFAULTS = {
     "bank_slots": "0",
     "bank_color": "PINK",
     "banking": True,
+    "finish_early": True,
     "object_count": "",
     "break_every": "50",
     "run_hours": "1-5.5",
@@ -83,6 +84,7 @@ def get_user_inputs():
         "bank_slots": tk.StringVar(),
         "bank_color": tk.StringVar(),
         "banking": tk.BooleanVar(),
+        "finish_early": tk.BooleanVar(),
         "object_count": tk.StringVar(),
         "break_every": tk.StringVar(),
         "run_hours": tk.StringVar(),
@@ -204,6 +206,7 @@ def get_user_inputs():
             "bank_slots": bank_slots,
             "bank_color": form["bank_color"].get(),
             "banking": banking,
+            "finish_early": form["finish_early"].get(),
             "object_count": to_int(form["object_count"].get(), "How many objects", 1),
             "break_every": to_int(form["break_every"].get(), "Break chance", 1),
             "run_hours": run_hours,
@@ -305,6 +308,10 @@ def get_user_inputs():
              "3 = bows, 5 = bolt tips. Slots: one slot like 0, or safe slots like 0-6.",
         foreground="#555",
     ).grid(row=2, column=0, sticky="w", pady=(6, 0))
+    ttk.Checkbutton(
+        steps_frame, text="Finish each step early when its last Slot B item changes",
+        variable=form["finish_early"],
+    ).grid(row=3, column=0, sticky="w", pady=(6, 0))
 
     # Bank
     bank_frame = make_section("Bank (start each run with the bank open)")
@@ -362,6 +369,7 @@ steps = settings["steps"]
 bank_slots = settings["bank_slots"]
 bank_color = settings["bank_color"]
 banking = settings["banking"]
+finish_early = settings["finish_early"]
 object_count = settings["object_count"]
 break_every = settings["break_every"]
 run_hours = settings["run_hours"]
