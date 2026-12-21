@@ -66,11 +66,11 @@ inventory_spots = [  # measured in-game by calibrate_gaps.py, 5px inside each sl
     (772, 797, 699, 720),  # Spot 28
 ]
 
-bank_spots = [
-    (128, 140, 120,128), # Spot 1
-    (175, 190, 120, 128), # Spot 2
-    (226, 235, 120, 128), # Spot 3
-    (273, 283, 120, 128), # Spot 4
+bank_spots = [  # measured in-game by calibrate_gaps.py, 5px inside each slot
+    (127, 152, 112, 133),  # Spot 1
+    (175, 200, 112, 133),  # Spot 2
+    (223, 248, 112, 133),  # Spot 3
+    (271, 296, 112, 133),  # Spot 4
 ]
 
 shop_spots = {
