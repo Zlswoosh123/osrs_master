@@ -63,8 +63,11 @@ def click_station(label='sorting station'):
     return f2.click_object(STATION_BGR, region=REGION, label=label, dark_ok=DARK)
 
 
+STUCK = set()   # slots holding something that wouldn't drop (treated like keep slots)
+
+
 def salvage_slots():
-    return [slot for slot in f2.occupied_slots() if slot not in KEEP]
+    return [slot for slot in f2.occupied_slots() if slot not in KEEP and slot not in STUCK]
 
 
 def react():
@@ -143,12 +146,21 @@ def salvage_until_full():
     return st['result'], st['count'] - count0
 
 
+SORT = {'nothing_left': False}   # set once the game says there's no salvage to sort
+
+
 def resume_sort():
-    """After a level-up (or a message left open): continue, then click the station again."""
+    """After a level-up (or a message left open): continue, then click the station again.
+    Once the game has said there's nothing to sort, just close the message."""
     if f2.dialog_open():
         f2.press_space('continue')
         f2.hwait(0.4, 0.4, lo=0.15, hi=1.2)
+    if SORT['nothing_left']:
+        return
     click_station('sorting station (again)')
+    if f2.wait_for(no_salvage_message, timeout=random.uniform(1.8, 2.6), poll=(0.25, 0.4)):
+        SORT['nothing_left'] = True
+        f2.say('Game says there is no salvage left to sort')
 
 
 NO_SALVAGE_IMAGE = 'msg_no_salvage.png'   # "...not have any salvage..." crop, in images/
@@ -198,12 +210,22 @@ def sort_inventory():
     per = s['ticks_per_sort'] * f2.TICK
 
     def sorting_stopped():
-        """All slots changed, or some did and then nothing new for a while."""
-        if done():
+        """All slots changed, or some did and then nothing new for a while, or the game
+        said there's nothing left to sort."""
+        if done() or SORT['nothing_left']:
             return True
         return done.last_change is not None and time.time() - done.last_change > per * 2.5 + 2
+    SORT['nothing_left'] = False
     if not click_station():
         return 'no_station', slots, 0
+    # Nothing to sort (e.g. it's all loot already): the game says so within a tick or two
+    if f2.wait_for(no_salvage_message, timeout=random.uniform(1.8, 2.6), poll=(0.25, 0.4)):
+        f2.say('No salvage to sort - going straight to dropping')
+        f2.log_event('sort_nothing_to_sort', len(slots))
+        f2.hwait(0.5, 0.4, lo=0.2, hi=1.5)
+        if random.random() < 0.5:
+            f2.press_space('continue')
+        return 'nothing', slots, 0
     f2.log_event('sort', len(slots))
     f2.say(f'Sorting {len(slots)} salvage')
     t0 = time.time()
@@ -213,8 +235,8 @@ def sort_inventory():
                                 resume=resume_sort, start_slots=slots, restart=resume_sort,
                                 action_secs=per + 2 * f2.TICK,   # + a couple of ticks to walk over
                                 start_watch=lambda sl: f2.inv_change_watch(sl, 'any'))
-    nothing_left = False
-    if result == 'done' and not done():
+    nothing_left = SORT['nothing_left']
+    if result == 'done' and not done() and not nothing_left:
         # Sorting stopped (or the timer ran out) but some slots never looked different.
         # Click the station once more: "You do not have any salvage..." means it's done.
         left = [x for x in done.slots if x not in done.changed]
@@ -286,14 +308,19 @@ if __name__ == "__main__":
         elif result == 'done':
             not_started = 0
             run['sorted'] += sorted_n
-        left = f2.shift_drop(KEEP)
+        STUCK.intersection_update(f2.occupied_slots())       # forget slots that emptied
+        left = f2.shift_drop(set(KEEP) | STUCK)
         if left:
+            # Something shift-click won't drop (e.g. an item whose shift-click isn't Drop):
+            # leave it where it is instead of clicking it every inventory
+            STUCK.update(left)
+            f2.say(f'Slots {left} would not drop - leaving them alone from now on')
+            f2.log_event('undroppable', len(left), f'slots {sorted(left)}')
+            if drop_failed == 0:
+                f2._save_unknown_screen('undroppable')
             drop_failed += 1
-            f2.say(f'Could not drop slots {left}')
-            if drop_failed >= 3:
-                return f'could not drop items 3 times in a row (slots {left})'
-        else:
-            drop_failed = 0
+            if len(STUCK) > 6:
+                return f'too many items that will not drop (slots {sorted(STUCK)})'
         lost = [k for k in keep_start if k not in f2.occupied_slots()]
         if lost:
             return f'a keep slot is empty now (slots {lost}) - stopping to be safe'
@@ -341,8 +368,8 @@ if __name__ == "__main__":
             # No wreck here: maybe sort first, then hop
             if force_hop or not wreck_visible():
                 force_hop = False
-                n = len([x for x in occupied if x not in KEEP])
-                room = max(1, FULL - len(KEEP))
+                n = len([x for x in occupied if x not in KEEP and x not in STUCK])
+                room = max(1, FULL - len(KEEP) - len(STUCK))
                 if n and 100 * n / room >= s['sort_before_hop']:
                     f2.say(f'Wreck gone with {n} salvage - sorting before hopping')
                     problem = finish_inventory()
@@ -359,6 +386,7 @@ if __name__ == "__main__":
                 world = f2.hop_worlds(world)
                 hops_in_row += 1
                 f2.hwait(6, 0.25, lo=4, hi=11)            # loading
+                f2.open_inventory()                       # hopping leaves the world list showing
                 if f2.wait_for(wreck_visible, timeout=random.uniform(3, 6), poll=(0.4, 0.9)):
                     hops_in_row = 0
                     reclicks = 0
