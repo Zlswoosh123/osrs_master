@@ -1,17 +1,23 @@
+import math
+import random
+import time
 import pyautogui
 import win32gui
-import time
-import yaml
 import core
+import yaml
+global hwnd
 import functions2 as f2
-import random
-import processing_box as m   # shows the settings window when imported
+import runtime_vars as v
+import message_box as m
 
 
 def gfindWindow(data):  # find window name returns PID of the window
     global hwnd
     hwnd = win32gui.FindWindow(None, data)
+    # hwnd = win32gui.GetForegroundWindow()860
+    # print('findWindow:', hwnd)
     win32gui.SetActiveWindow(hwnd)
+    # win32gui.ShowWindow(hwnd)
     win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
 
 
@@ -23,122 +29,148 @@ try:
 except BaseException:
     print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
     core.printWindows()
+    pass
 
 try:
     x_win, y_win, w_win, h_win = core.getWindow(data[0]['Config']['client_title'])
 except BaseException:
     print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
     core.printWindows()
-
-s = m.settings
-PROCESSOR_BGR = getattr(f2, f"{s['processor_color']}_BGR")
-SAFETY_BGR = getattr(f2, f"{s['safety_color']}_BGR") if s['safety_color'] else None
-f2.set_ge_color(s['ge_color'])           # GE checks during breaks (None = off)
-CLOSE_HABIT_RATE = 0.2   # chance of using this session's habit to close the bank (AIO uses 0.8)
+    pass
 
 
-def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
-    # Extra habit clicks only when we didn't select an item first: with an item selected,
-    # a 2nd click would trigger the processor's own left-click option instead.
-    f2.click_object(PROCESSOR_BGR, spam=not s['use_inv_slot'], label='processor')
-
-    f2.jitter_sleep(walk_ticks * f2.TICK, rel=0.1)  # walk to the processor
-    f2.hwait(0.55, 0.4, lo=0.2, hi=2.5)             # notice the prompt
-    f2.press_space()
-
-    return f2.wait_processing(actions * ticks_per_action * f2.TICK, done_check=done_check,
-                       drift_bgr=f2.PINK_BGR, slack=2, resume=resume_processing,
-                       finish_slot=len(f2.inventory_spots) - 1 if s['finish_early'] else None,
-                       start_slots=[0, 1, 2, 3], restart=resume_processing,
-                       action_secs=ticks_per_action * f2.TICK)
+BANK_BGR = getattr(f2, f"{m.bank_color}_BGR")
+SAFETY_BGR = getattr(f2, f"{m.safety_color}_BGR") if m.safety_color else None
+f2.set_ge_color(m.ge_color)              # GE checks during breaks (None = off)
 
 
-def resume_processing():
-    """After a level-up: use the last inventory item (if needed) on the processor and press space.
-    The game works through items in inventory order, so the last slot is still unprocessed."""
-    if s['use_inv_slot']:
-        f2.select_inv_item([len(f2.inventory_spots) - 1], 'inv (last slot)')   # slot 28
-        f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
-    f2.click_object(PROCESSOR_BGR, label='processor (resume)')
-    f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # already next to it; wait for the prompt
-    f2.press_space()
+def finish_slot(step):
+    """Which inventory slot to watch for 'batch finished' (it's processed last)."""
+    if m.finish_watch == 'last':
+        return len(f2.inventory_spots) - 1          # slot 28 (index 27)
+    if m.finish_watch == 'slot_b':
+        return max(step['b'])
+    return None
 
 
-def banking():
-    """Returns None if banking went fine, otherwise what went wrong."""
-    if not f2.open_bank(f2.PINK_BGR):
-        return 'bank did not open'
-    if not f2.deposit_all():
-        return 'could not empty the inventory'
-    return f2.withdraw_and_close([s['bank_slot']], f2.PINK_BGR, habit_rate=CLOSE_HABIT_RATE)
+def run_step(step, number, drift):
+    """Use slot A on slot B, press space, then wait out the processing like a person.
+    Returns 'done', or 'not_started' if the step never got going (even after redos)."""
+    if f2.use_item_on_item(step['a'], step['b'], f'step{number}'):
+        f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)           # wait for the make prompt, then react
+        f2.press_space()
+
+    def resume():
+        """After a level-up: the game works through items in inventory order, so the
+        highest slot in each range is still unprocessed. Use those."""
+        f2.move_mouse(*f2.inventory_spots[max(step['a'])], click=True)
+        f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
+        f2.move_mouse(*f2.inventory_spots[max(step['b'])], click=True)
+        f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
+        f2.press_space()
+
+    def restart():
+        """Nothing started (a click didn't take): do the combine again."""
+        if f2.use_item_on_item(step['a'], step['b'], f'step{number} again'):
+            f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
+            f2.press_space()
+
+    # The first items of the batch are in the lowest slots of each range: if none of
+    # them changes within about two actions, nothing is being made.
+    first_slots = [min(step['a']), min(step['a']) + 1,
+                   min(step['b']), min(step['b']) + 1, min(step['b']) + 2]
+    return f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
+                       drift_bgr=BANK_BGR if drift else None, resume=resume,
+                       finish_slot=finish_slot(step),
+                       start_slots=first_slots, restart=restart,
+                       action_secs=step['ticks'] * f2.TICK)
 
 
 if __name__ == "__main__":
-    done_check = None          # batches end early via the last-slot watch (finish_early)
+    missing = [slot for slot in m.bank_slots if slot >= len(f2.bank_spots)]
+    if missing:
+        print(f"Bank slot(s) {missing} have no coordinates yet. functions2.bank_spots "
+              f"defines {len(f2.bank_spots)} spots (0-{len(f2.bank_spots) - 1}). Add them and rerun.")
+        raise SystemExit(1)
 
-    log = f2.start_session_log('AIO_processing')
-    print(f"Running for {s['run_hours']} hours")
+    if m.banking:
+        print('Startup: start with the bank OPEN, banker highlighted, items in the bank slots you set.')
+    else:
+        print('Startup: banking is off, so start with the bank closed and your inventory loaded.')
+    print(f"Running for {m.run_hours} hours")
     print(f"This session's habits: {f2.describe_habits()}")
     if SAFETY_BGR is None:
         print('No safety tile set: the script cannot tell if your character wanders off.')
-    log.event('settings', detail=f"run_hours={s['run_hours']} habits: {f2.describe_habits()}")
+    for i, step in enumerate(m.steps, start=1):
+        print(f"Step {i}: {step['a']} on {step['b']}, {step['actions']} x {step['ticks']} ticks")
 
-    t_end = time.time() + 60 * 60 * s['run_hours']
-    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
-    stuck = 0
-    count = 0
+    log = f2.start_session_log('AIO_Crafting')
+    log.event('settings', detail=f"run_hours={m.run_hours} steps={len(m.steps)} "
+                                 f"bank_slots={m.bank_slots} habits: {f2.describe_habits()}")
+
+    t_end = time.time() + 60 * 60 * m.run_hours
+    long_breaks = f2.BreakScheduler(m.long_break_every, m.long_break_length)
+    trips = math.ceil(m.object_count / m.steps[0]['actions'])
     failed_trips = 0
     reason = 'finished'
+
     try:
         while True:
+            if trips <= 0:
+                reason = 'all trips done'
+                break
             if time.time() >= t_end:
                 reason = 'run time reached'
                 break
-            if count >= s['total_actions']:
-                reason = 'all actions done'
-                break
-            if stuck > 6:
-                reason = 'bank did not open'
-                break
-            # Once per trip, before banking: the bank is closed here, so the tile is visible
+
+            log.start_trip()
+            if m.banking:
+                if not f2.open_bank(BANK_BGR):       # normally already open
+                    reason = 'bank did not open'
+                    break
+                problem = f2.withdraw_and_close(m.bank_slots, BANK_BGR)
+                if problem:
+                    reason = problem
+                    break
+
+            # Once per trip, with the bank closed (the bank window covers the tile)
             if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
                 reason = 'safety tile missing (moved away or logged out?)'
                 break
 
-            log.start_trip()
-            problem = banking()
-            if problem == 'bank did not open':
-                stuck += 1
-                continue
-            if problem:
-                reason = problem               # out of materials / can't empty: stop
-                break
-            stuck = 0
-            f2.random_afk_roll(s['break_every'])
-            f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)      # between bank and next action
-
-            if s['use_inv_slot']:
-                slot = f2.select_inv_item(s['inv_slots'], 'inv')
-                f2.say(f'Selected inventory slot {slot}' if slot is not None
-                       else 'Could not select an inventory item - the start check will redo it')
-                f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
-            result = interact_processor(s['walk_ticks'], s['actions_per_trip'],
-                                        s['ticks_per_action'], done_check)
-            if result == 'not_started':
-                failed_trips += 1
-                f2.say('Processing never started this trip')
-                if failed_trips >= 3:
-                    reason = '3 trips in a row where processing never started'
+            trip_ok = True
+            for i, step in enumerate(m.steps, start=1):
+                if run_step(step, i, drift=m.banking and i == len(m.steps)) == 'not_started':
+                    # later steps need this one's result, so don't try them: bank and start over
+                    f2.say(f'Step {i} never started - skipping the rest of this trip')
+                    trip_ok = False
                     break
-            else:
-                failed_trips = 0
-                count += s['actions_per_trip']
-            log.end_trip()
-            f2.say(f"{count}/{s['total_actions']} actions done")
+            failed_trips = 0 if trip_ok else failed_trips + 1
+            if failed_trips >= 3:
+                reason = '3 trips in a row where a step never started'
+                break
 
-            f2.random_afk_roll(s['break_every'])
-            # Natural stopping point: a batch just finished
+            if v.breaks:
+                f2.random_afk_roll(m.break_every)
+
+            if m.banking:
+                if not f2.open_bank(BANK_BGR):
+                    reason = 'bank did not open'
+                    break
+                if not f2.deposit_all():
+                    reason = 'could not empty the inventory'
+                    break
+
+            if trip_ok:
+                trips -= 1
+            log.end_trip()
+            f2.say(f'{trips} trips remaining')
+
+            # Natural stopping point: end of a trip (at the bank, if banking)
             t_end += long_breaks.maybe_break()   # run time counts active time only
+
+            if v.breaks:
+                f2.random_afk_roll(m.break_every)
     except KeyboardInterrupt:
         reason = 'stopped by you (Ctrl+C)'
     except Exception as error:
