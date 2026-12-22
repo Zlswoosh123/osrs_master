@@ -559,12 +559,14 @@ LOGOUT_BUTTON_SPOT = (662, 778, 695, 708)   # red "Click here to logout"
 PLAY_NOW_SPOT = (322, 508, 266, 314)        # "Play Now" on the login screen
 CLICK_TO_PLAY_SPOT = (318, 518, 335, 395)   # red "CLICK HERE TO PLAY" after logging in
 OK_BUTTON_SPOT = (352, 480, 314, 343)       # "Ok" under a login-screen message (e.g. disconnected)
+TRY_AGAIN_SPOT = (352, 480, 325, 353)       # "Try again" under "Failed to login" (no connection)
 LOGOUT_WHEN_DONE = True                     # log out when a run ends
 LOGOUT_ON_LONG_BREAK_CHANCE = 0.5           # share of long breaks spent logged out
 RELOGIN_WAITS_MIN = [0, 1, 3, 10]           # minutes to wait before each log-back-in attempt
 
 _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
     ('login_message', 'login_ok_button.png',      (330, 290, 505, 375)),
+    ('login_failed',  'login_try_again.png',      (330, 300, 505, 380)),
     ('welcome',      'welcome_click_to_play.png', (360, 330, 545, 400)),
     ('login',        'login_play_now.png',        (340, 240, 495, 315)),
     ('logout_panel', 'logout_button.png',         (625, 670, 815, 735)),
@@ -573,7 +575,8 @@ _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
 
 
 def game_state():
-    """'login_message' (a message with an Ok button, e.g. disconnected), 'welcome', 'login',
+    """'login_message' (a message with an Ok button, e.g. disconnected), 'login_failed'
+    ('Failed to login. Please try again.', i.e. no connection), 'welcome', 'login',
     'logout_panel' (in game, logout tab open), 'in_game' or 'unknown'."""
     for state, image, (left, top, right, bottom) in _STATE_IMAGES:
         if Image_count(image, image='stateshot.png', threshold=0.85,
@@ -632,6 +635,14 @@ def ensure_logged_in():
             hwait(1.5, 0.5, lo=0.6, hi=5.0)
             move_mouse(*OK_BUTTON_SPOT, click=True)
             wait_for(lambda: game_state() == 'login', timeout=6, poll=(0.4, 0.8))
+        if game_state() == 'login_failed':
+            # no connection yet: 'Try again' goes back to the login screen; the waits
+            # between attempts (1, 3, 10 min) give the connection time to come back
+            say('Login failed (no connection?) - clicking Try again')
+            log_event('login_message', detail='failed to login')
+            hwait(1.0, 0.5, lo=0.4, hi=4.0)
+            move_mouse(*TRY_AGAIN_SPOT, click=True)
+            wait_for(lambda: game_state() == 'login', timeout=6, poll=(0.4, 0.8))
         if game_state() in ('login', 'welcome') and login():
             hwait(1.0, 0.4, lo=0.5, hi=3.0)
             return None
@@ -685,7 +696,7 @@ def login():
         state = game_state()
         if state in ('in_game', 'logout_panel'):
             return True
-        if state == 'login_message':
+        if state in ('login_message', 'login_failed'):
             return False                              # ensure_logged_in() deals with messages
         if state == 'login':
             say('Logging in (Play Now)')
