@@ -2418,8 +2418,10 @@ def _inventory_ok():
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
-    - Still nothing, or fewer items than a normal trip: keep a screenshot of the open bank
-      and stop (a material ran out, wrong bank tab, bank scrolled...).
+    - Some but fewer than a normal trip: deposit everything and withdraw again once
+      (a withdraw click that didn't take).
+    - Still nothing, or still short: keep a screenshot of the open bank and stop (a
+      material ran out, bank scrolled...).
     - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
     The first good trip teaches it how many inventory slots a withdraw normally fills.
     Returns None if all went well, otherwise the reason to stop the run."""
@@ -2440,6 +2442,18 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
             if bank_is_open():
                 withdraw(bank_slot_list, allow_misses=False)
             ok, count = _inventory_ok()
+        elif not ok and bank_is_open():
+            # Some came out but not all: probably one withdraw click didn't take. Clicking
+            # again would add more of what's already there, so put it all back and redo
+            # the whole withdraw once. Still short after that = a material really ran out.
+            say(f'Withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} - '
+                f'depositing and withdrawing again')
+            log_event('withdraw_redo', count)
+            hwait(0.7, 0.45, lo=0.25, hi=2.5)               # "huh, that's short"
+            if deposit_all():
+                ensure_bank_tab()
+                withdraw(bank_slot_list, allow_misses=False)
+                ok, count = _inventory_ok()
         if not ok:
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
