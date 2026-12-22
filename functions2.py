@@ -2053,6 +2053,8 @@ def click_inv_item(slots, label=''):
 def select_inv_item(slots, label=''):
     """Select ("Use") one inventory item and check it really got selected (white outline),
     re-clicking if not. Returns the slot, or None if it wouldn't select."""
+    if not ensure_inventory():           # a closed inventory = clicking the game floor
+        return None
     clear_selection()
     slot = click_inv_item(slots, label)
     for _ in range(2):
@@ -2080,6 +2082,8 @@ def use_item_on_item(slots_a, slots_b, label=''):
     The deliberate misclicks (into the gaps between items) still happen, and the same
     checks make sure they get corrected. Returns (a, b), or None if it didn't work.
     """
+    if not ensure_inventory():           # a closed inventory = clicking the game floor
+        return None
     clear_selection()
     a = pick_inv_slot(slots_a, f'{label} A')
     b = pick_inv_slot(slots_b, f'{label} B')
@@ -2304,8 +2308,13 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
         hwait(0.6, 0.35, lo=0.3, hi=2.0)            # react to the bank opening
         # A few looks, not one: a single unlucky reading shouldn't end the run
         if wait_for(bank_is_open, timeout=3, poll=(0.4, 0.7)):
-            say('Bank open')
-            return True
+            # A banker click still on its way can close the bank for a moment (then it
+            # reopens). Look again a tick later before clicking anything inside it.
+            time.sleep(random.uniform(0.7, 1.0))
+            if bank_is_open() or wait_for(bank_is_open, timeout=2.5, poll=(0.3, 0.5)):
+                say('Bank open')
+                return True
+            log_event('bank_closed_again')
     path = _save_unknown_screen('bank_failed')
     scores = ', '.join(f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None)
     log_event('bank_failed', detail=f'{scores}; {path}')
@@ -2403,6 +2412,13 @@ def deposit_all(max_tries=3):
     Sometimes misclicks first, but only inside DEPOSIT_MISS_ZONES (measured safe spots,
     never the deposit-worn-items button)."""
     for attempt in range(max_tries):
+        if not bank_is_open():
+            # With the bank closed, the deposit button's spot is the game floor: clicking
+            # it walks the character away. Open the bank again instead.
+            say('Bank is not open - opening it before depositing')
+            log_event('deposit_bank_closed', attempt + 1)
+            if not open_bank():
+                break
         _deposit_click(allow_miss=attempt == 0)
         if wait_for(lambda: not occupied_slots(), timeout=2.5, poll=(0.25, 0.45)):
             return True
@@ -2486,6 +2502,11 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
     The first good trip teaches it how many inventory slots a withdraw normally fills.
     Returns None if all went well, otherwise the reason to stop the run."""
     global EXPECTED_ITEMS
+    if not bank_is_open():                 # bank slots are the game floor when it's closed
+        say('Bank is not open - opening it before withdrawing')
+        log_event('withdraw_bank_closed')
+        if not open_bank(bank_bgr):
+            return 'bank did not open'
     problem = ensure_bank_tab()           # a stray click on a bank tab would withdraw the wrong things
     if problem:
         path = _save_unknown_screen('bank_tab')
