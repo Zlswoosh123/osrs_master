@@ -54,10 +54,11 @@ def finish_slot(step):
 
 
 def run_step(step, number, drift):
-    """Use slot A on slot B, press space, then wait out the processing like a person."""
-    f2.use_item_on_item(step['a'], step['b'], f'step{number}')
-    f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # wait for the make prompt, then react
-    f2.press_space()
+    """Use slot A on slot B, press space, then wait out the processing like a person.
+    Returns 'done', or 'not_started' if the step never got going (even after redos)."""
+    if f2.use_item_on_item(step['a'], step['b'], f'step{number}'):
+        f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)           # wait for the make prompt, then react
+        f2.press_space()
 
     def resume():
         """After a level-up: the game works through items in inventory order, so the
@@ -70,15 +71,15 @@ def run_step(step, number, drift):
 
     def restart():
         """Nothing started (a click didn't take): do the combine again."""
-        f2.use_item_on_item(step['a'], step['b'], f'step{number} again')
-        f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
-        f2.press_space()
+        if f2.use_item_on_item(step['a'], step['b'], f'step{number} again'):
+            f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
+            f2.press_space()
 
     # The first items of the batch are in the lowest slots of each range: if none of
     # them changes within about two actions, nothing is being made.
     first_slots = [min(step['a']), min(step['a']) + 1,
                    min(step['b']), min(step['b']) + 1, min(step['b']) + 2]
-    f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
+    return f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
                        drift_bgr=BANK_BGR if drift else None, resume=resume,
                        finish_slot=finish_slot(step),
                        start_slots=first_slots, restart=restart,
@@ -110,6 +111,7 @@ if __name__ == "__main__":
     t_end = time.time() + 60 * 60 * m.run_hours
     long_breaks = f2.BreakScheduler(m.long_break_every, m.long_break_length)
     trips = math.ceil(m.object_count / m.steps[0]['actions'])
+    failed_trips = 0
     reason = 'finished'
 
     try:
@@ -136,8 +138,17 @@ if __name__ == "__main__":
                 reason = 'safety tile missing (moved away or logged out?)'
                 break
 
+            trip_ok = True
             for i, step in enumerate(m.steps, start=1):
-                run_step(step, i, drift=m.banking and i == len(m.steps))
+                if run_step(step, i, drift=m.banking and i == len(m.steps)) == 'not_started':
+                    # later steps need this one's result, so don't try them: bank and start over
+                    f2.say(f'Step {i} never started - skipping the rest of this trip')
+                    trip_ok = False
+                    break
+            failed_trips = 0 if trip_ok else failed_trips + 1
+            if failed_trips >= 3:
+                reason = '3 trips in a row where a step never started'
+                break
 
             if v.breaks:
                 f2.random_afk_roll(m.break_every)
@@ -150,7 +161,8 @@ if __name__ == "__main__":
                     reason = 'could not empty the inventory'
                     break
 
-            trips -= 1
+            if trip_ok:
+                trips -= 1
             log.end_trip()
             f2.say(f'{trips} trips remaining')
 

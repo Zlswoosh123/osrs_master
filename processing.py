@@ -46,7 +46,7 @@ def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
     f2.hwait(0.55, 0.4, lo=0.2, hi=2.5)             # notice the prompt
     f2.press_space()
 
-    f2.wait_processing(actions * ticks_per_action * f2.TICK, done_check=done_check,
+    return f2.wait_processing(actions * ticks_per_action * f2.TICK, done_check=done_check,
                        drift_bgr=f2.PINK_BGR, slack=2, resume=resume_processing,
                        finish_slot=len(f2.inventory_spots) - 1 if s['finish_early'] else None,
                        start_slots=[0, 1, 2, 3], restart=resume_processing,
@@ -57,7 +57,7 @@ def resume_processing():
     """After a level-up: use the last inventory item (if needed) on the processor and press space.
     The game works through items in inventory order, so the last slot is still unprocessed."""
     if s['use_inv_slot']:
-        f2.move_mouse(*f2.inventory_spots[-1], click=True)      # last inventory slot (27)
+        f2.select_inv_item([len(f2.inventory_spots) - 1], 'inv (last slot)')   # slot 28
         f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
     f2.click_object(PROCESSOR_BGR, label='processor (resume)')
     f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # already next to it; wait for the prompt
@@ -87,6 +87,7 @@ if __name__ == "__main__":
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
     stuck = 0
     count = 0
+    failed_trips = 0
     reason = 'finished'
     try:
         while True:
@@ -117,12 +118,21 @@ if __name__ == "__main__":
             f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)      # between bank and next action
 
             if s['use_inv_slot']:
-                slot = f2.click_inv_item(s['inv_slots'], 'inv')
-                f2.say(f'Clicked inventory slot {slot}')
+                slot = f2.select_inv_item(s['inv_slots'], 'inv')
+                f2.say(f'Selected inventory slot {slot}' if slot is not None
+                       else 'Could not select an inventory item - the start check will redo it')
                 f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
-            interact_processor(s['walk_ticks'], s['actions_per_trip'],
-                               s['ticks_per_action'], done_check)
-            count += s['actions_per_trip']
+            result = interact_processor(s['walk_ticks'], s['actions_per_trip'],
+                                        s['ticks_per_action'], done_check)
+            if result == 'not_started':
+                failed_trips += 1
+                f2.say('Processing never started this trip')
+                if failed_trips >= 3:
+                    reason = '3 trips in a row where processing never started'
+                    break
+            else:
+                failed_trips = 0
+                count += s['actions_per_trip']
             log.end_trip()
             f2.say(f"{count}/{s['total_actions']} actions done")
 

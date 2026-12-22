@@ -1635,37 +1635,68 @@ def click_inv_item(slots, label=''):
     return slot
 
 
+def select_inv_item(slots, label=''):
+    """Select ("Use") one inventory item and check it really got selected (white outline),
+    re-clicking if not. Returns the slot, or None if it wouldn't select."""
+    clear_selection()
+    slot = click_inv_item(slots, label)
+    for _ in range(2):
+        if _wait_selected(slot):
+            return slot
+        say(f'{label}: slot {slot} did not get selected - trying again')
+        log_event('select_retry', slot, label)
+        clear_selection()
+        move_mouse(*inventory_spots[slot], click=True)
+    if _wait_selected(slot):
+        return slot
+    log_event('select_failed', slot, label)
+    clear_selection()
+    return None
+
+
 def use_item_on_item(slots_a, slots_b, label=''):
     """
-    Use an item from slots_a (a tool or first item) on an item from slots_b.
-    Misses (into the gaps between items), as you described:
-      - first click misses: either correct right away, or not notice, click the second
-        item (which selects it) and then click the first one (uses it on the first; same result)
-      - second click misses: that cancels the selection, so re-click the first, then the second
+    Use an item from slots_a (a tool or first item) on an item from slots_b, CHECKING the
+    game's response at each step, so a click that didn't land can't leave an item stuck
+    selected:
+      0. if anything is already selected, unselect it first
+      1. click A, and check A shows the white "selected" outline (re-click if not)
+      2. click B, and check the selection is gone (re-click B if A is still selected)
+    The deliberate misclicks (into the gaps between items) still happen, and the same
+    checks make sure they get corrected. Returns (a, b), or None if it didn't work.
     """
+    clear_selection()
     a = pick_inv_slot(slots_a, f'{label} A')
     b = pick_inv_slot(slots_b, f'{label} B')
-    late_notice = False
+
+    # optional deliberate miss on the first click (nothing selected, so harmless)
     if random.random() < MISCLICK_RATE:
         gap = _gap_point(inventory_spots, a, INV_GAP_X)
         if gap:
             human_move(*gap)
             human_click()
-            if random.random() < 0.5:
-                log_event('misclick', detail=f'{label} A (gap)')
-                _notice_miss()
-            else:
-                late_notice = True
-                log_event('misclick', detail=f'{label} A (gap, noticed after clicking B)')
-    if late_notice:
-        move_mouse(*inventory_spots[b], click=True)          # selects B instead
-        time.sleep(human_wait(0.4, 0.35, lo=0.2, hi=1.2, mood=False))
-        move_mouse(*inventory_spots[a], click=True)          # uses B on A: same result
-        say(f'{label}: used slot {b} on slot {a}')
-        return a, b
+            log_event('misclick', detail=f'{label} A (gap)')
+            _notice_miss()
+            clear_selection()                         # in case the "gap" click hit an item
 
-    move_mouse(*inventory_spots[a], click=True)
+    # 1. select A
+    for attempt in range(3):
+        move_mouse(*inventory_spots[a], click=True)
+        if _wait_selected(a):
+            break
+        sel = selected_slots()
+        say(f'{label}: slot {a} did not get selected' + (f' (slot {sel[0]} is instead)' if sel else '')
+            + ' - trying again')
+        log_event('select_retry', a, label)
+        clear_selection()
+        time.sleep(human_wait(0.3, 0.3, lo=0.15, hi=0.8, mood=False))
+    else:
+        say(f'{label}: could not select slot {a}')
+        log_event('select_failed', a, label)
+        return None
     hwait(0.12, 0.4, lo=0.05, hi=0.6)
+
+    # optional deliberate miss on the second click: cancels the selection, so re-select A
     if random.random() < MISCLICK_RATE:
         gap = _gap_point(inventory_spots, b, INV_GAP_X)
         if gap:
@@ -1673,12 +1704,30 @@ def use_item_on_item(slots_a, slots_b, label=''):
             human_click()
             log_event('misclick', detail=f'{label} B (gap, deselects A)')
             _notice_miss()
-            move_mouse(*inventory_spots[a], click=True)     # re-select the tool/first item
-            hwait(0.12, 0.4, lo=0.05, hi=0.6)
-    move_mouse(*inventory_spots[b], click=True)
-    bx, by = pyautogui.position()
-    say(f'{label}: used slot {a} on slot {b} (clicked at {bx},{by})')
-    return a, b
+            if not _wait_selected(a, timeout=0.3):
+                clear_selection()
+                move_mouse(*inventory_spots[a], click=True)
+                if not _wait_selected(a):
+                    say(f'{label}: could not re-select slot {a}')
+                    log_event('select_failed', a, label)
+                    clear_selection()
+                    return None
+                hwait(0.12, 0.4, lo=0.05, hi=0.6)
+
+    # 2. use it on B
+    for attempt in range(3):
+        move_mouse(*inventory_spots[b], click=True)
+        if _wait_selected(None, want=False):
+            bx, by = pyautogui.position()
+            say(f'{label}: used slot {a} on slot {b} (clicked at {bx},{by})')
+            return a, b
+        say(f'{label}: click on slot {b} did not take (slot {a} still selected) - clicking again')
+        log_event('use_retry', b, label)
+        time.sleep(human_wait(0.3, 0.3, lo=0.15, hi=0.8, mood=False))
+    say(f'{label}: could not use slot {a} on slot {b}')
+    log_event('use_failed', b, label)
+    clear_selection()
+    return None
 
 
 def safety_tile_ok(tile_bgr, retries=2):
@@ -1745,24 +1794,67 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
     return opened
 
 
-def occupied_slots():
-    """Inventory slots that hold an item. Every item sprite has a black outline, and the
-    inventory background never gets that dark, so a slot with a handful of near-black
-    pixels is occupied. (Checked on your screenshots: full slots 65-84 such pixels,
-    empty slots 0.) One screenshot of the inventory covers all 28 slots."""
+def _inventory_shot():
+    """One screenshot covering all 28 inventory slots: (image, left, top)."""
     xs = [v for s_ in inventory_spots for v in s_[:2]]
     ys = [v for s_ in inventory_spots for v in s_[2:]]
     left, top = int(min(xs)) - 6, int(min(ys)) - 6
     width, height = int(max(xs)) + 6 - left, int(max(ys)) + 6 - top
     img = np.array(pyautogui.screenshot(region=(left, top, width, height)).convert('RGB'))
-    dark = img.max(axis=2) < 25
+    return img, left, top
+
+
+def _slots_with(mask, left, top, min_pixels):
     out = []
     for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
         # the full slot (the click box is 5px inside each edge)
-        box = dark[int(y1) - 5 - top:int(y2) + 5 - top, int(x1) - 5 - left:int(x2) + 5 - left]
-        if box.sum() >= 8:
+        box = mask[int(y1) - 5 - top:int(y2) + 5 - top, int(x1) - 5 - left:int(x2) + 5 - left]
+        if box.sum() >= min_pixels:
             out.append(i)
     return out
+
+
+def occupied_slots():
+    """Inventory slots that hold an item. Every item sprite has a black outline, and the
+    inventory background never gets that dark, so a slot with a handful of near-black
+    pixels is occupied. (Checked on your screenshots: full slots 65-84 such pixels,
+    empty slots 0.)"""
+    img, left, top = _inventory_shot()
+    return _slots_with(img.max(axis=2) < 25, left, top, 8)
+
+
+def selected_slots():
+    """Inventory slots whose item is selected ("Use"): the game draws a white outline
+    around it. Unselected items have no pure-white pixels (checked on your screenshots:
+    0 in every slot), so a slot with a white outline stands out clearly."""
+    img, left, top = _inventory_shot()
+    return _slots_with(img.min(axis=2) >= 235, left, top, 15)
+
+
+def clear_selection(tries=2):
+    """If an item is selected, click an empty gap in the inventory to unselect it
+    (clicking empty space with an item selected cancels it). Returns True if clear."""
+    for _ in range(tries):
+        sel = selected_slots()
+        if not sel:
+            return True
+        say(f'Slot {sel[0]} is still selected - unselecting it')
+        log_event('clear_selection', sel[0])
+        gap = _gap_point(inventory_spots, sel[0], INV_GAP_X)
+        if gap is None:                               # no measured gaps: use it on itself
+            move_mouse(*inventory_spots[sel[0]], click=True)
+        else:
+            human_move(*gap)
+            human_click()
+        time.sleep(human_wait(0.35, 0.3, lo=0.2, hi=0.8, mood=False))
+    return not selected_slots()
+
+
+def _wait_selected(slot, want=True, timeout=0.9):
+    """Wait until `slot` is (want=True) or nothing is (want=False) selected."""
+    if want:
+        return wait_for(lambda: slot in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
+    return wait_for(lambda: not selected_slots(), timeout=timeout, poll=(0.12, 0.2))
 
 
 def deposit_all(max_tries=3):
@@ -2104,7 +2196,8 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
     start_slots + restart + action_secs (optional): slots that change with the FIRST
     action. If none of them changes within about two actions' time, nothing is being made
     (e.g. a click didn't register), so we redo the action with restart(), like a person
-    noticing nothing happened. Up to 2 redos.
+    noticing nothing happened. Up to 2 redos; then returns 'not_started' right away.
+    Otherwise returns 'done'.
     """
     if finish_slot is not None:
         slot_done = slot_watch(finish_slot)
@@ -2122,9 +2215,10 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
                 remaining = max(0.0, remaining - (time.time() - t0))
                 break
             if attempt == 2:
-                say('Still nothing being made after 2 redos - carrying on with the timer')
+                say('Still nothing being made after 2 redos - giving up on this batch')
                 log_event('restart_gave_up')
-                break
+                clear_selection()
+                return 'not_started'
             say('Nothing is being made - redoing it')
             log_event('restart', attempt + 1)
             hwait(0.8, 0.5, lo=0.3, hi=3.0)                      # "huh, it didn't start"
@@ -2160,6 +2254,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
         hwait(0.45, 0.4, lo=0.2, hi=1.5)             # watching: react quickly
     else:
         hwait(2.5, 0.5, lo=1.0, hi=8.0)              # watching something else: a few seconds late
+    return 'done'
 
 
 # =====================================================================
@@ -2245,6 +2340,9 @@ class SessionLog:
         redos = sum(n for (event, _), n in c.items() if event == 'restart')
         if redos:
             lines.append(f"Actions redone because nothing started (missed click etc.): {redos}")
+        fixes = sum(n for (e, _), n in c.items() if e in ('select_retry', 'use_retry', 'clear_selection'))
+        if fixes:
+            lines.append(f"Clicks that didn't take and were fixed (selection checks): {fixes}")
         lines.append(f"Batches finished early (last slot changed): {c[('finished_early', '')]}, "
                      f"bank reopened after an unnoticed miss: "
                      f"{sum(n for (event, _), n in c.items() if event == 'reopen_bank')}")
