@@ -43,6 +43,15 @@ BANK_BGR = getattr(f2, f"{m.bank_color}_BGR")
 SAFETY_BGR = getattr(f2, f"{m.safety_color}_BGR") if m.safety_color else None
 
 
+def finish_slot(step):
+    """Which inventory slot to watch for 'batch finished' (it's processed last)."""
+    if m.finish_watch == 'last':
+        return len(f2.inventory_spots) - 1          # slot 28 (index 27)
+    if m.finish_watch == 'slot_b':
+        return max(step['b'])
+    return None
+
+
 def run_step(step, number, drift):
     """Use slot A on slot B, press space, then wait out the processing like a person."""
     f2.use_item_on_item(step['a'], step['b'], f'step{number}')
@@ -60,7 +69,7 @@ def run_step(step, number, drift):
 
     f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
                        drift_bgr=BANK_BGR if drift else None, resume=resume,
-                       finish_slot=max(step['b']) if m.finish_early else None)
+                       finish_slot=finish_slot(step))
 
 
 if __name__ == "__main__":
