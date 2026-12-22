@@ -3,7 +3,8 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from ui_common import load_presets, parse_hours, parse_minutes_range, parse_slots, save_presets
+from ui_common import (load_presets, parse_count, parse_hours, parse_minutes_range, parse_slots,
+                       save_presets)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
 SCREEN_MARGIN = 40
@@ -233,7 +234,7 @@ def get_user_inputs():
             "bank_color": form["bank_color"].get(),
             "banking": banking,
             "finish_watch": FINISH_WATCH_OPTIONS[form["finish_watch"].get()],
-            "object_count": to_int(form["object_count"].get(), "How many objects", 1),
+            "object_count": parse_count(form["object_count"].get(), "How many objects"),
             "break_every": to_int(form["break_every"].get(), "Break chance", 1),
             "run_hours": run_hours,
             "safety_color": None if form["safety_color"].get() == "(none)" else form["safety_color"].get(),
@@ -374,7 +375,7 @@ def get_user_inputs():
 
     # Run settings
     run_frame = make_section("Run settings")
-    count_entry = add_row(run_frame, 0, "How many objects (finished items):", form["object_count"])
+    count_entry = add_row(run_frame, 0, "How many objects (number, or range 1600-2400):", form["object_count"])
     add_row(run_frame, 1, "Break chance (1 in N per roll):", form["break_every"])
     add_row(run_frame, 2, "Run duration (hours, or range 1-5.5):", form["run_hours"])
     add_row(run_frame, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])

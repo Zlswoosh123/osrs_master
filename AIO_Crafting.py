@@ -97,7 +97,7 @@ if __name__ == "__main__":
         print('Startup: start with the bank OPEN, banker highlighted, items in the bank slots you set.')
     else:
         print('Startup: banking is off, so start with the bank closed and your inventory loaded.')
-    print(f"Running for {m.run_hours} hours")
+    print(f"Running for {m.run_hours} hours, {m.object_count} objects this run")
     print(f"This session's habits: {f2.describe_habits()}")
     if SAFETY_BGR is None:
         print('No safety tile set: the script cannot tell if your character wanders off.')

@@ -3,7 +3,8 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from ui_common import load_presets, parse_hours, parse_minutes_range, parse_slots, save_presets
+from ui_common import (load_presets, parse_count, parse_hours, parse_minutes_range, parse_slots,
+                       save_presets)
 
 # Presets live in their own JSON file so they don't mix with AIO_Crafting's presets.
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -118,7 +119,7 @@ def get_user_inputs():
             "inv_slots": inv_slots,
             "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
             "finish_early": form["finish_early"].get(),
-            "total_actions": to_int("total_actions", "Total actions", 1),
+            "total_actions": parse_count(form["total_actions"].get(), "Total actions"),
             "run_hours": run_hours,
             "break_every": to_int("break_every", "Break every", 1),
             "long_break_every": break_every_min,
@@ -251,7 +252,7 @@ def get_user_inputs():
 
     # Run settings
     run_frame = make_section("Run settings")
-    total_entry = add_row(run_frame, 0, "Total actions to do:", form["total_actions"])
+    total_entry = add_row(run_frame, 0, "Total actions (number, or range 1600-2400):", form["total_actions"])
     add_row(run_frame, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
     add_row(run_frame, 2, "Break chance (1 in N per roll):", form["break_every"])
     add_row(run_frame, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])

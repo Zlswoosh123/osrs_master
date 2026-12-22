@@ -77,7 +77,7 @@ if __name__ == "__main__":
     done_check = None          # batches end early via the last-slot watch (finish_early)
 
     log = f2.start_session_log('AIO_processing')
-    print(f"Running for {s['run_hours']} hours")
+    print(f"Running for {s['run_hours']} hours, {s['total_actions']} actions this run")
     print(f"This session's habits: {f2.describe_habits()}")
     if SAFETY_BGR is None:
         print('No safety tile set: the script cannot tell if your character wanders off.')

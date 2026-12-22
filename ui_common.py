@@ -27,6 +27,23 @@ def parse_slots(text, hi=27):
     return list(dict.fromkeys(slots))
 
 
+def parse_count(text, label):
+    """'2000' -> 2000, '1600-2400' -> a random whole number in that range (picked at Start)."""
+    text = text.replace(" ", "").replace(",", "")
+    try:
+        if "-" in text:
+            a, b = (int(v) for v in text.split("-", 1))
+            lo, hi = min(a, b), max(a, b)
+            value = random.randint(lo, hi)
+        else:
+            lo = value = int(text)
+    except ValueError:
+        raise ValueError(f"{label} must be a whole number like 2000, or a range like 1600-2400.")
+    if lo < 1:
+        raise ValueError(f"{label} must be at least 1.")
+    return value
+
+
 def parse_hours(text):
     """'3' -> 3.0 (fixed), '1-5.5' -> random value in that range, rounded to 2 decimals."""
     text = text.replace(" ", "")

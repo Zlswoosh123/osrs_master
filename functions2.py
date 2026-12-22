@@ -2136,32 +2136,73 @@ def withdraw(bank_slot_list, allow_misses=True):
                 log_event('misclick', detail=f'bank slot {slot} (gap)')
                 _notice_miss()
         move_mouse(*bank_spots[slot], click=True)
+        bx, by = pyautogui.position()
+        log_event('withdraw_click', slot, f'{bx},{by}')
         hwait(0.25, 0.4, lo=0.08, hi=1.2)
     hwait(0.3, 0.4, lo=0.1, hi=1.2)
     return missed
 
 
+EXPECTED_ITEMS = None   # learned on the first good trip: how many slots a withdraw fills
+
+
+def _inventory_ok():
+    """(ok, count): the inventory has items, and at least as many as a normal trip."""
+    wait_for(lambda: len(occupied_slots()) > 0, timeout=2.5, poll=(0.25, 0.45))
+    time.sleep(random.uniform(0.25, 0.4))            # items all arrive on the same tick
+    count = len(occupied_slots())
+    ok = count > 0 and (EXPECTED_ITEMS is None or count >= EXPECTED_ITEMS)
+    return ok, count
+
+
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
-    """Withdraw, close the bank, and if a missed item went unnoticed, realise it a moment
-    later, reopen the bank, take it, and close again.
-    Returns None if all went well, otherwise the reason it didn't (to stop the run)."""
+    """Withdraw, check the inventory (while the bank is still open), close the bank.
+    - Nothing arrived: click the bank slots once more, like noticing nothing came out.
+    - Still nothing, or fewer items than a normal trip: keep a screenshot of the open bank
+      and stop (a material ran out, wrong bank tab, bank scrolled...).
+    - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
+    The first good trip teaches it how many inventory slots a withdraw normally fills.
+    Returns None if all went well, otherwise the reason to stop the run."""
+    global EXPECTED_ITEMS
     missed = withdraw(bank_slot_list)
+    if not missed:
+        ok, count = _inventory_ok()
+        if count == 0:
+            # nothing came out at all: most likely the clicks didn't take, so try once more.
+            # (Not when SOME items came: clicking again would just add more of what's left.)
+            say('Withdraw gave nothing - clicking the bank slots again')
+            log_event('withdraw_retry', count)
+            if bank_is_open():
+                withdraw(bank_slot_list, allow_misses=False)
+            ok, count = _inventory_ok()
+        if not ok:
+            path = _save_unknown_screen('withdraw_problem')
+            log_event('out_of_materials', count, path)
+            close_bank(habit_rate)
+            if count == 0:
+                return f'inventory empty after withdrawing (out of materials?) - see {path}'
+            return (f'withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} '
+                    f'(a material ran out?) - see {path}')
+        if EXPECTED_ITEMS is None:
+            EXPECTED_ITEMS = count
+            say(f'A normal trip fills {count} inventory slots - will check this every trip')
     close_bank(habit_rate)
     hwait(0.5, 0.35, lo=0.2, hi=1.5)
     if missed:
         hwait(0.9, 0.5, lo=0.3, hi=3.0)                # "wait, that's missing"
         say(f'Noticed bank slot(s) {missed} were missed - reopening the bank')
         log_event('reopen_bank', detail=str(missed))
-        if open_bank(bank_bgr):
-            withdraw(missed, allow_misses=False)
-            close_bank(habit_rate)
-            hwait(0.5, 0.35, lo=0.2, hi=1.5)
-        else:
+        if not open_bank(bank_bgr):
             return 'bank did not open'
-    if not wait_for(lambda: len(occupied_slots()) > 0, timeout=2.5, poll=(0.25, 0.45)):
-        say('Inventory is still empty after withdrawing - out of materials?')
-        log_event('out_of_materials')
-        return 'inventory empty after withdrawing (out of materials?)'
+        withdraw(missed, allow_misses=False)
+        ok, count = _inventory_ok()
+        if not ok:
+            path = _save_unknown_screen('withdraw_problem')
+            log_event('out_of_materials', count, path)
+            close_bank(habit_rate)
+            return f'withdraw gave {count} items (a material ran out?) - see {path}'
+        close_bank(habit_rate)
+        hwait(0.5, 0.35, lo=0.2, hi=1.5)
     return None
 
 
@@ -2580,8 +2621,8 @@ class SessionLog:
         if c[('deposit_retry', '')] or sum(n for (e, _), n in c.items() if e == 'deposit_retry'):
             lines.append(f"Deposit-all clicked again (inventory wasn't empty): "
                          f"{sum(n for (e, _), n in c.items() if e == 'deposit_retry')}")
-        if c[('out_of_materials', '')]:
-            lines.append("Stopped: inventory still empty after withdrawing (out of materials?)")
+        if any(e == 'out_of_materials' for (e, _) in c):
+            lines.append("Stopped: withdraw came up empty/short (see the screenshot in logs)")
         if c[('bank_failed', '')]:
             lines.append(f"Bank failed to open: {c[('bank_failed', '')]} times")
         lines.append(f'Log file: {self.path}')
