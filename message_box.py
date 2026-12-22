@@ -35,6 +35,8 @@ DEFAULTS = {
     "break_every": "50",
     "run_hours": "1-5.5",
     "safety_color": "(none)",
+    "ge_check": False,
+    "ge_color": "GREEN",
     "long_break_every": "25-70",
     "long_break_length": "5-13",
 }
@@ -96,6 +98,8 @@ def get_user_inputs():
         "break_every": tk.StringVar(),
         "run_hours": tk.StringVar(),
         "safety_color": tk.StringVar(),
+        "ge_check": tk.BooleanVar(),
+        "ge_color": tk.StringVar(),
         "long_break_every": tk.StringVar(),
         "long_break_length": tk.StringVar(),
     }
@@ -213,6 +217,16 @@ def get_user_inputs():
         if (break_every_min is None) != (break_length_min is None):
             raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
 
+        used = {"banker": form["bank_color"].get()}
+        if form["ge_check"].get():
+            used["GE"] = form["ge_color"].get()
+        if form["safety_color"].get() != "(none)":
+            used["safety tile"] = form["safety_color"].get()
+        clash = [c for c in set(used.values()) if list(used.values()).count(c) > 1]
+        if clash:
+            who = ", ".join(k for k, c in used.items() if c in clash)
+            raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
+
         return {
             "steps": steps,
             "bank_slots": bank_slots,
@@ -223,6 +237,7 @@ def get_user_inputs():
             "break_every": to_int(form["break_every"].get(), "Break chance", 1),
             "run_hours": run_hours,
             "safety_color": None if form["safety_color"].get() == "(none)" else form["safety_color"].get(),
+            "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
             "long_break_every": break_every_min,
             "long_break_length": break_length_min,
         }
@@ -346,6 +361,17 @@ def get_user_inputs():
         row=2, column=0, sticky="w", pady=2
     )
 
+    # Grand Exchange checks during breaks
+    ge_frame = make_section("Grand Exchange (during breaks)")
+    ttk.Checkbutton(ge_frame, text="Check the Grand Exchange during breaks",
+                    variable=form["ge_check"]).grid(row=0, column=0, sticky="w", pady=2)
+    ttk.Label(ge_frame, text="GE booth/clerk highlight color:").grid(
+        row=1, column=0, sticky="w", padx=(0, 16), pady=3
+    )
+    ttk.Combobox(
+        ge_frame, textvariable=form["ge_color"], values=COLOR_OPTIONS, state="readonly", width=8
+    ).grid(row=1, column=1, sticky="e", pady=3)
+
     # Run settings
     run_frame = make_section("Run settings")
     count_entry = add_row(run_frame, 0, "How many objects (finished items):", form["object_count"])
@@ -389,6 +415,7 @@ object_count = settings["object_count"]
 break_every = settings["break_every"]
 run_hours = settings["run_hours"]
 safety_color = settings["safety_color"]
+ge_color = settings["ge_color"]          # None = no GE checks
 long_break_every = settings["long_break_every"]
 long_break_length = settings["long_break_length"]
 

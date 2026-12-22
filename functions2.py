@@ -339,9 +339,14 @@ def random_afk_roll(max=50, wait_min=30, wait_max=220):
     wait = human_wait(median=wait_min * 1.6, sigma=0.6, lo=wait_min, hi=wait_max, mood=False)
     print(f'Afk roll success. Pausing for: {wait:.0f}s')
     log_event('short_break', round(wait))
+    ge = _ge_when(GE_SHORT_BREAK_CHANCE)
+    if ge == 'start':
+        visit_ge()
     if wait > 45 and random.random() < 0.6:
         _move_off_client()
     time.sleep(wait)
+    if ge == 'end':
+        visit_ge()
 
 def make_enabled(make='make_craft.png'):
     return Image_count(make, threshold=0.95, top=473)
@@ -422,14 +427,91 @@ class BreakScheduler:
         mins = self._draw(*self.length, sigma=0.3)
         back = time.strftime('%I:%M %p', time.localtime(time.time() + mins * 60)).lstrip('0')
         print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
-        _move_off_client()
         start = time.time()
+        ge = _ge_when(GE_LONG_BREAK_CHANCE)
+        if ge == 'start':
+            visit_ge()                               # check prices, then step away
+        _move_off_client()
         time.sleep(mins * 60)
+        if ge == 'end':
+            visit_ge()                               # back: check prices, then resume
         secs = time.time() - start
         print(f"--- Break over, resuming at {time.strftime('%I:%M %p').lstrip('0')} ---")
         log_event('long_break', round(secs))
         self._schedule_next()
         return secs
+
+
+# =====================================================================
+#  GRAND EXCHANGE CHECKS DURING BREAKS
+#  Open the GE (a highlighted booth/clerk), look around without clicking anything
+#  inside it, then close it. Scripts switch this on with set_ge_color().
+# =====================================================================
+
+GE_BGR = None                    # set by set_ge_color(); None = never visit
+GE_LONG_BREAK_CHANCE = 0.75      # share of long breaks with a GE check
+GE_SHORT_BREAK_CHANCE = 1 / 3    # share of short breaks with a GE check
+GE_OPEN_IMAGE = 'ge_open.png'    # the "Grand Exchange" title text, in images/
+GE_TITLE_AREA = (40, 150, 600, 260)          # where to look for that title (left, top, right, bottom)
+GE_LOOK_AREA = (85, 255, 540, 470)           # the offer slots, for idle hovering (no clicks)
+GE_CLOSE_X = None                # (x1, x2, y1, y2) of the GE window's X; None = always Escape
+
+
+def set_ge_color(color_name):
+    """Turn GE checks on with the highlight colour's name (e.g. 'GREEN'), or off with None."""
+    global GE_BGR
+    GE_BGR = globals()[f'{color_name}_BGR'] if color_name else None
+
+
+def _ge_when(chance):
+    """For one break: 'start', 'end' or None (no GE check)."""
+    if GE_BGR is None or random.random() >= chance:
+        return None
+    return random.choice(['start', 'end'])
+
+
+def ge_open():
+    left, top, right, bottom = GE_TITLE_AREA
+    return Image_count(GE_OPEN_IMAGE, image='geshot.png', threshold=0.85,
+                       left=left, top=top, right=right, bottom=bottom) > 0
+
+
+def visit_ge():
+    """Open the GE, look at it for a while (hovering only), then close it with Escape."""
+    say('Checking the Grand Exchange')
+    if bank_is_open():
+        close_bank()                                 # can't click past an open bank
+        hwait(0.6, 0.35, lo=0.3, hi=1.5)
+    if not click_object(GE_BGR, spam=True, label='Grand Exchange'):
+        say('Grand Exchange not found on screen - skipping the check')
+        log_event('ge_failed', detail='not found')
+        return False
+    if not wait_for(ge_open, timeout=12, poll=(0.3, 0.6)):
+        say("Grand Exchange didn't open - skipping the check")
+        log_event('ge_failed', detail='did not open')
+        return False
+    hwait(0.7, 0.4, lo=0.3, hi=2.0)                  # take it in
+
+    x0, y0 = get_client_origin()
+    left, top, right, bottom = GE_LOOK_AREA
+    look = human_wait(10, 0.5, lo=5, hi=30, mood=False)
+    end = time.time() + look
+    while time.time() < end:
+        if random.random() < 0.65:                   # hover an offer / slot, never click
+            human_move(x0 + random.uniform(left, right), y0 + random.uniform(top, bottom), .3, .7)
+        time.sleep(min(random.uniform(1.2, 4.5), max(0.0, end - time.time())))
+
+    if GE_CLOSE_X is not None and random.random() < 0.3:
+        move_mouse(*GE_CLOSE_X, click=True)
+        how = 'X button'
+    else:
+        pyautogui.press('escape')
+        how = 'Escape'
+    if not wait_for(lambda: not ge_open(), timeout=3, poll=(0.3, 0.5)):
+        pyautogui.press('escape')                    # make sure it's closed
+    say(f'Closed the Grand Exchange ({how}) after {look:.0f}s')
+    log_event('ge_visit', round(look), how)
+    return True
 
 
 # =====================================================================
@@ -2132,6 +2214,9 @@ class SessionLog:
         if resumed:
             lines.append(f"Level-up interruptions resumed: {resumed}")
         lines.append(f"Bank closed with Escape: {c[('close_bank', 'escape')]}, X button: {c[('close_bank', 'x')]}")
+        ge_visits = sum(n for (event, _), n in c.items() if event == 'ge_visit')
+        if ge_visits:
+            lines.append(f"Grand Exchange checks during breaks: {ge_visits}")
         if c[('safety_tile_missing', '')]:
             lines.append("Safety tile went missing - check where your character is!")
         if c[('bank_failed', '')]:

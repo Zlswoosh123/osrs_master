@@ -20,6 +20,8 @@ COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PU
 DEFAULTS = {
     "processor_color": "GREEN",
     "safety_color": "(none)",
+    "ge_check": False,
+    "ge_color": "GREEN",
     "walk_ticks": "6",
     "actions_per_trip": "27",
     "ticks_per_action": "5",
@@ -95,9 +97,20 @@ def get_user_inputs():
         if (break_every_min is None) != (break_length_min is None):
             raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
 
+        used = {"processor": form["processor_color"].get(), "banker": "PINK"}
+        if form["ge_check"].get():
+            used["GE"] = form["ge_color"].get()
+        if form["safety_color"].get() != "(none)":
+            used["safety tile"] = form["safety_color"].get()
+        clash = [c for c in set(used.values()) if list(used.values()).count(c) > 1]
+        if clash:
+            who = ", ".join(k for k, c in used.items() if c in clash)
+            raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
+
         return {
             "processor_color": form["processor_color"].get(),
             "safety_color": None if form["safety_color"].get() == "(none)" else form["safety_color"].get(),
+            "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
             "walk_ticks": to_int("walk_ticks", "Walk to processor", 1),
             "actions_per_trip": to_int("actions_per_trip", "Actions per trip", 1, 28),
             "ticks_per_action": to_int("ticks_per_action", "Ticks per action", 1),
@@ -224,6 +237,17 @@ def get_user_inputs():
         done_frame, text="Finish early when the last inventory slot (28) changes",
         variable=form["finish_early"],
     ).grid(row=0, column=0, columnspan=3, sticky="w")
+
+    # Grand Exchange checks during breaks
+    ge_frame = make_section("Grand Exchange (during breaks)")
+    ttk.Checkbutton(ge_frame, text="Check the Grand Exchange during breaks",
+                    variable=form["ge_check"]).grid(row=0, column=0, sticky="w", pady=2)
+    ttk.Label(ge_frame, text="GE booth/clerk highlight color:").grid(
+        row=1, column=0, sticky="w", padx=(0, 16), pady=3
+    )
+    ttk.Combobox(
+        ge_frame, textvariable=form["ge_color"], values=COLOR_OPTIONS, state="readonly", width=8
+    ).grid(row=1, column=1, columnspan=2, sticky="e", pady=3)
 
     # Run settings
     run_frame = make_section("Run settings")

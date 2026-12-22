@@ -33,6 +33,7 @@ except BaseException:
 s = m.settings
 PROCESSOR_BGR = getattr(f2, f"{s['processor_color']}_BGR")
 SAFETY_BGR = getattr(f2, f"{s['safety_color']}_BGR") if s['safety_color'] else None
+f2.set_ge_color(s['ge_color'])           # GE checks during breaks (None = off)
 CLOSE_HABIT_RATE = 0.2   # chance of using this session's habit to close the bank (AIO uses 0.8)
 
 

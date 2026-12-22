@@ -41,6 +41,7 @@ except BaseException:
 
 BANK_BGR = getattr(f2, f"{m.bank_color}_BGR")
 SAFETY_BGR = getattr(f2, f"{m.safety_color}_BGR") if m.safety_color else None
+f2.set_ge_color(m.ge_color)              # GE checks during breaks (None = off)
 
 
 def finish_slot(step):
