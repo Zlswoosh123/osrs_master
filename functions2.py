@@ -2113,10 +2113,22 @@ def _slots_with(mask, left, top, min_pixels):
 def occupied_slots():
     """Inventory slots that hold an item. Every item sprite has a black outline, and the
     inventory background never gets that dark, so a slot with a handful of near-black
-    pixels is occupied. (Checked on your screenshots: full slots 65-84 such pixels,
-    empty slots 0.)"""
+    pixels is occupied. Only the middle of each slot is checked: big sprites (rings, rune
+    stacks) hang a few pixels into the slot below, which made empty slots look full.
+    Measured on 5 of your screenshots: empty slots 0 such pixels, items 24-170.
+    The mouse pointer has a black outline too and shows in VM screenshots, so the area
+    under it is ignored."""
     img, left, top = _inventory_shot()
-    return _slots_with(img.max(axis=2) < 25, left, top, 8)
+    dark = img.max(axis=2) < 25
+    mx, my = pyautogui.position()
+    px, py = int(mx) - left, int(my) - top
+    dark[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False   # pointer
+    out = []
+    for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
+        box = dark[int(y1) - 1 - top:int(y2) + 2 - top, int(x1) - 3 - left:int(x2) + 3 - left]
+        if box.sum() >= 8:
+            out.append(i)
+    return out
 
 
 def selected_slots():

@@ -105,11 +105,6 @@ def salvage_until_full():
         if count >= FULL:
             st['result'] = 'full'
             return True
-        if f2.dialog_open():
-            time.sleep(random.uniform(0.5, 0.8))            # the last item may still be landing
-            st['count'] = len(f2.occupied_slots())
-            st['result'] = 'full' if st['count'] >= FULL else 'dialog'
-            return True
         if wreck_visible():
             st['no_wreck'] = 0
         else:
@@ -117,6 +112,11 @@ def salvage_until_full():
             if st['no_wreck'] >= 2:
                 st['result'] = 'no_wreck'
                 return True
+        if f2.dialog_open():
+            time.sleep(random.uniform(0.5, 0.8))            # the last item may still be landing
+            st['count'] = len(f2.occupied_slots())
+            st['result'] = 'full' if st['count'] >= FULL else 'dialog'
+            return True
         if now - st['changed'] >= s['stall_secs']:
             st['result'] = 'stalled'
             return True
@@ -401,6 +401,9 @@ if __name__ == "__main__":
             if not run['trip_open']:
                 log.start_trip()
                 run['trip_open'] = True
+            if f2.dialog_open():                          # e.g. "no salvage to sort" left open
+                f2.press_space('continue')
+                f2.hwait(0.4, 0.4, lo=0.15, hi=1.2)
             if not click_hook():
                 hook_missing += 1
                 f2.say('Salvaging hook not found')
@@ -425,16 +428,16 @@ if __name__ == "__main__":
             elif result == 'dialog':
                 dialogs_in_row += 1
                 react()
-                if dialogs_in_row >= 2 and gained == 0:
-                    # "too full" keeps coming back: treat the inventory as full
+                if dialogs_in_row >= 2 and gained == 0 and len(f2.occupied_slots()) >= FULL - 1:
+                    # "too full" keeps coming back with (nearly) full slots: treat it as full
                     f2.say('Message keeps coming back - treating the inventory as full')
                     dialogs_in_row = 0
                     problem = finish_inventory()
                     if problem:
                         reason = problem
                         break
-                elif random.random() < 0.55:
-                    f2.press_space('continue')
+                else:
+                    f2.press_space('continue')            # close it before clicking the hook again
             elif result == 'stalled':
                 reclicks += 1
                 f2.log_event('hook_reclick', reclicks)
