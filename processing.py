@@ -65,9 +65,11 @@ def resume_processing():
 
 
 def banking():
+    """Returns None if banking went fine, otherwise what went wrong."""
     if not f2.open_bank(f2.PINK_BGR):
-        return False
-    f2.deposit_all()
+        return 'bank did not open'
+    if not f2.deposit_all():
+        return 'could not empty the inventory'
     return f2.withdraw_and_close([s['bank_slot']], f2.PINK_BGR, habit_rate=CLOSE_HABIT_RATE)
 
 
@@ -103,9 +105,13 @@ if __name__ == "__main__":
                 break
 
             log.start_trip()
-            if not banking():
+            problem = banking()
+            if problem == 'bank did not open':
                 stuck += 1
                 continue
+            if problem:
+                reason = problem               # out of materials / can't empty: stop
+                break
             stuck = 0
             f2.random_afk_roll(s['break_every'])
             f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)      # between bank and next action

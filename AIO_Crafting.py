@@ -126,8 +126,9 @@ if __name__ == "__main__":
                 if not f2.open_bank(BANK_BGR):       # normally already open
                     reason = 'bank did not open'
                     break
-                if not f2.withdraw_and_close(m.bank_slots, BANK_BGR):
-                    reason = 'bank did not open'
+                problem = f2.withdraw_and_close(m.bank_slots, BANK_BGR)
+                if problem:
+                    reason = problem
                     break
 
             # Once per trip, with the bank closed (the bank window covers the tile)
@@ -145,7 +146,9 @@ if __name__ == "__main__":
                 if not f2.open_bank(BANK_BGR):
                     reason = 'bank did not open'
                     break
-                f2.deposit_all()
+                if not f2.deposit_all():
+                    reason = 'could not empty the inventory'
+                    break
 
             trips -= 1
             log.end_trip()

@@ -1745,13 +1745,49 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
     return opened
 
 
-def deposit_all():
-    """Bank must be open. Clicks deposit-all (by habit 1-4 times). Sometimes misclicks
-    first, but only inside DEPOSIT_MISS_ZONES (measured safe spots, never the
-    deposit-worn-items button). Until that zone is set, it overshoots and corrects
-    without clicking instead."""
+def occupied_slots():
+    """Inventory slots that hold an item. Every item sprite has a black outline, and the
+    inventory background never gets that dark, so a slot with a handful of near-black
+    pixels is occupied. (Checked on your screenshots: full slots 65-84 such pixels,
+    empty slots 0.) One screenshot of the inventory covers all 28 slots."""
+    xs = [v for s_ in inventory_spots for v in s_[:2]]
+    ys = [v for s_ in inventory_spots for v in s_[2:]]
+    left, top = int(min(xs)) - 6, int(min(ys)) - 6
+    width, height = int(max(xs)) + 6 - left, int(max(ys)) + 6 - top
+    img = np.array(pyautogui.screenshot(region=(left, top, width, height)).convert('RGB'))
+    dark = img.max(axis=2) < 25
+    out = []
+    for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
+        # the full slot (the click box is 5px inside each edge)
+        box = dark[int(y1) - 5 - top:int(y2) + 5 - top, int(x1) - 5 - left:int(x2) + 5 - left]
+        if box.sum() >= 8:
+            out.append(i)
+    return out
+
+
+def deposit_all(max_tries=3):
+    """Bank must be open. Clicks deposit-all (by habit 1-4 times), then makes sure the
+    inventory really is empty, clicking again if not (e.g. after a missed click).
+    Returns False if it still isn't empty after max_tries.
+    Sometimes misclicks first, but only inside DEPOSIT_MISS_ZONES (measured safe spots,
+    never the deposit-worn-items button)."""
+    for attempt in range(max_tries):
+        _deposit_click(allow_miss=attempt == 0)
+        if wait_for(lambda: not occupied_slots(), timeout=2.5, poll=(0.25, 0.45)):
+            return True
+        left = len(occupied_slots())
+        if attempt < max_tries - 1:
+            say(f'Inventory not empty after deposit-all ({left} items left) - clicking it again')
+            log_event('deposit_retry', left)
+            hwait(0.5, 0.4, lo=0.2, hi=1.5)
+    say('Could not empty the inventory')
+    log_event('deposit_failed')
+    return False
+
+
+def _deposit_click(allow_miss=True):
     x1, x2, y1, y2 = special_spots['empty']
-    if random.random() < MISCLICK_RATE:
+    if allow_miss and random.random() < MISCLICK_RATE:
         if DEPOSIT_MISS_ZONES:
             zx1, zx2, zy1, zy2 = random.choice(DEPOSIT_MISS_ZONES)
             human_move(random.uniform(zx1, zx2), random.uniform(zy1, zy2))
@@ -1765,7 +1801,7 @@ def deposit_all():
     move_mouse(x1, x2, y1, y2)
     n = spam_click('deposit-all')
     say('Deposited all' + (f' (x{n})' if n > 1 else ''))
-    hwait(0.55, 0.35, lo=0.25, hi=1.8)
+    hwait(0.3, 0.35, lo=0.15, hi=1.0)
 
 
 def withdraw(bank_slot_list, allow_misses=True):
@@ -1796,7 +1832,8 @@ def withdraw(bank_slot_list, allow_misses=True):
 
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
     """Withdraw, close the bank, and if a missed item went unnoticed, realise it a moment
-    later, reopen the bank, take it, and close again."""
+    later, reopen the bank, take it, and close again.
+    Returns None if all went well, otherwise the reason it didn't (to stop the run)."""
     missed = withdraw(bank_slot_list)
     close_bank(habit_rate)
     hwait(0.5, 0.35, lo=0.2, hi=1.5)
@@ -1809,8 +1846,12 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
             close_bank(habit_rate)
             hwait(0.5, 0.35, lo=0.2, hi=1.5)
         else:
-            return False
-    return True
+            return 'bank did not open'
+    if not wait_for(lambda: len(occupied_slots()) > 0, timeout=2.5, poll=(0.25, 0.45)):
+        say('Inventory is still empty after withdrawing - out of materials?')
+        log_event('out_of_materials')
+        return 'inventory empty after withdrawing (out of materials?)'
+    return None
 
 
 CHATBOX_REGION = (12, 653, 525, 790)        # (left, top, right, bottom) of the chatbox
@@ -2219,6 +2260,11 @@ class SessionLog:
             lines.append(f"Grand Exchange checks during breaks: {ge_visits}")
         if c[('safety_tile_missing', '')]:
             lines.append("Safety tile went missing - check where your character is!")
+        if c[('deposit_retry', '')] or sum(n for (e, _), n in c.items() if e == 'deposit_retry'):
+            lines.append(f"Deposit-all clicked again (inventory wasn't empty): "
+                         f"{sum(n for (e, _), n in c.items() if e == 'deposit_retry')}")
+        if c[('out_of_materials', '')]:
+            lines.append("Stopped: inventory still empty after withdrawing (out of materials?)")
         if c[('bank_failed', '')]:
             lines.append(f"Bank failed to open: {c[('bank_failed', '')]} times")
         lines.append(f'Log file: {self.path}')
