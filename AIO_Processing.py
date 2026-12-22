@@ -104,13 +104,21 @@ if __name__ == "__main__":
             if stuck > 6:
                 reason = 'bank did not open'
                 break
+            problem = f2.ensure_logged_in()        # logged out / disconnected: get back in
+            if problem:
+                reason = problem
+                break
             # Once per trip, before banking: the bank is closed here, so the tile is visible
             if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
-                reason = 'safety tile missing (moved away or logged out?)'
+                if not f2.in_game():
+                    continue                     # logged out: the top of the loop logs back in
+                reason = 'safety tile missing (moved away?)'
                 break
 
             log.start_trip()
             problem = banking()
+            if problem and not f2.in_game():
+                continue                         # logged out: the top of the loop logs back in
             if problem == 'bank did not open':
                 stuck += 1
                 continue
@@ -128,6 +136,8 @@ if __name__ == "__main__":
                 f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
             result = interact_processor(s['walk_ticks'], s['actions_per_trip'],
                                         s['ticks_per_action'], done_check)
+            if result == 'not_started' and not f2.in_game():
+                continue
             if result == 'not_started':
                 failed_trips += 1
                 f2.say('Processing never started this trip')
@@ -149,4 +159,10 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
+            try:
+                if f2.in_game():
+                    f2.logout()
+            except Exception as error:
+                print(f'Could not log out: {error!r}')
         log.close(reason)

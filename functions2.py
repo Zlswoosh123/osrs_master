@@ -553,8 +553,12 @@ LOGOUT_X_SPOT = (800, 814, 35, 49)          # the tan X above the minimap
 LOGOUT_BUTTON_SPOT = (662, 778, 695, 708)   # red "Click here to logout"
 PLAY_NOW_SPOT = (322, 508, 266, 314)        # "Play Now" on the login screen
 CLICK_TO_PLAY_SPOT = (318, 518, 335, 395)   # red "CLICK HERE TO PLAY" after logging in
+OK_BUTTON_SPOT = (352, 480, 314, 343)       # "Ok" under a login-screen message (e.g. disconnected)
+LOGOUT_WHEN_DONE = True                     # log out when a run ends
+RELOGIN_WAITS_MIN = [0, 1, 3, 10]           # minutes to wait before each log-back-in attempt
 
 _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
+    ('login_message', 'login_ok_button.png',      (330, 290, 505, 375)),
     ('welcome',      'welcome_click_to_play.png', (360, 330, 545, 400)),
     ('login',        'login_play_now.png',        (340, 240, 495, 315)),
     ('logout_panel', 'logout_button.png',         (625, 670, 815, 735)),
@@ -563,7 +567,8 @@ _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
 
 
 def game_state():
-    """'welcome', 'login', 'logout_panel' (in game, logout tab open), 'in_game' or 'unknown'."""
+    """'login_message' (a message with an Ok button, e.g. disconnected), 'welcome', 'login',
+    'logout_panel' (in game, logout tab open), 'in_game' or 'unknown'."""
     for state, image, (left, top, right, bottom) in _STATE_IMAGES:
         if Image_count(image, image='stateshot.png', threshold=0.85,
                        left=left, top=top, right=right, bottom=bottom) > 0:
@@ -577,6 +582,54 @@ def _save_unknown_screen(tag):
     pyautogui.screenshot(region=(0, 0, 865, 830)).save(path)
     say(f'Saved a screenshot of the unrecognised screen: {path}')
     return path
+
+
+def login_message_kind():
+    """What the login-screen message says: 'disconnected' or 'unknown'."""
+    if Image_count('msg_disconnected.png', image='stateshot.png', threshold=0.85,
+                   left=260, top=235, right=575, bottom=290) > 0:
+        return 'disconnected'
+    return 'unknown'
+
+
+def in_game():
+    return game_state() in ('in_game', 'logout_panel')
+
+
+def ensure_logged_in():
+    """
+    If the game isn't on screen (logged out, disconnected, timed out), get back in.
+    Returns None when in the game, or a reason to stop the run:
+      - a login-screen message we don't recognise (e.g. a game update): stop, keep a screenshot
+      - still can't get in after waiting 1, 3 and 10 minutes between tries
+    """
+    if in_game():
+        return None
+    log_event('logged_out_detected', detail=game_state())
+    say(f'Not in the game (screen: {game_state()}) - trying to log back in')
+    for attempt, wait_min in enumerate(RELOGIN_WAITS_MIN):
+        if wait_min:
+            say(f'Waiting {wait_min} min before trying to log in again')
+            time.sleep(wait_min * 60 * random.uniform(0.9, 1.2))
+        state = game_state()
+        if state in ('in_game', 'logout_panel'):
+            return None
+        if state == 'login_message':
+            kind = login_message_kind()
+            if kind == 'unknown':
+                path = _save_unknown_screen('login_message')
+                log_event('login_message_unknown', detail=path)
+                return f'unrecognised login-screen message (game update?) - see {path}'
+            say(f'Login screen says: {kind} - clicking Ok')
+            log_event('login_message', detail=kind)
+            hwait(1.5, 0.5, lo=0.6, hi=5.0)
+            move_mouse(*OK_BUTTON_SPOT, click=True)
+            wait_for(lambda: game_state() == 'login', timeout=6, poll=(0.4, 0.8))
+        if game_state() in ('login', 'welcome') and login():
+            hwait(1.0, 0.4, lo=0.5, hi=3.0)
+            return None
+    _save_unknown_screen('could_not_log_in')
+    return 'could not log back in'
 
 
 def logout():
@@ -614,6 +667,8 @@ def login():
         state = game_state()
         if state in ('in_game', 'logout_panel'):
             return True
+        if state == 'login_message':
+            return False                              # ensure_logged_in() deals with messages
         if state == 'login':
             say('Logging in (Play Now)')
             move_mouse(*PLAY_NOW_SPOT, click=True)

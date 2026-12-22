@@ -126,20 +126,30 @@ if __name__ == "__main__":
             if f2.real_time_up():
                 reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
                 break
+            problem = f2.ensure_logged_in()        # logged out / disconnected: get back in
+            if problem:
+                reason = problem
+                break
 
             log.start_trip()
             if m.banking:
                 if not f2.open_bank(BANK_BGR):       # normally already open
+                    if not f2.in_game():
+                        continue                     # logged out: the top of the loop logs back in
                     reason = 'bank did not open'
                     break
                 problem = f2.withdraw_and_close(m.bank_slots, BANK_BGR)
                 if problem:
+                    if not f2.in_game():
+                        continue
                     reason = problem
                     break
 
             # Once per trip, with the bank closed (the bank window covers the tile)
             if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
-                reason = 'safety tile missing (moved away or logged out?)'
+                if not f2.in_game():
+                    continue
+                reason = 'safety tile missing (moved away?)'
                 break
 
             trip_ok = True
@@ -149,6 +159,8 @@ if __name__ == "__main__":
                     f2.say(f'Step {i} never started - skipping the rest of this trip')
                     trip_ok = False
                     break
+            if not trip_ok and not f2.in_game():
+                continue                             # it was a logout, not a failed step
             failed_trips = 0 if trip_ok else failed_trips + 1
             if failed_trips >= 3:
                 reason = '3 trips in a row where a step never started'
@@ -159,9 +171,13 @@ if __name__ == "__main__":
 
             if m.banking:
                 if not f2.open_bank(BANK_BGR):
+                    if not f2.in_game():
+                        continue
                     reason = 'bank did not open'
                     break
                 if not f2.deposit_all():
+                    if not f2.in_game():
+                        continue
                     reason = 'could not empty the inventory'
                     break
 
@@ -181,4 +197,10 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
+            try:
+                if f2.in_game():
+                    f2.logout()
+            except Exception as error:
+                print(f'Could not log out: {error!r}')
         log.close(reason)
