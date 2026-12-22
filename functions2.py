@@ -544,6 +544,102 @@ def visit_ge():
 
 
 # =====================================================================
+#  LOGIN / LOGOUT
+#  Reference images (in images/) were cut from your screenshots and each matches only
+#  its own screen. Coordinates are (x1, x2, y1, y2) click boxes in the 865x830 client.
+# =====================================================================
+
+LOGOUT_X_SPOT = (800, 814, 35, 49)          # the tan X above the minimap
+LOGOUT_BUTTON_SPOT = (662, 778, 695, 708)   # red "Click here to logout"
+PLAY_NOW_SPOT = (322, 508, 266, 314)        # "Play Now" on the login screen
+CLICK_TO_PLAY_SPOT = (318, 518, 335, 395)   # red "CLICK HERE TO PLAY" after logging in
+
+_STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
+    ('welcome',      'welcome_click_to_play.png', (360, 330, 545, 400)),
+    ('login',        'login_play_now.png',        (340, 240, 495, 315)),
+    ('logout_panel', 'logout_button.png',         (625, 670, 815, 735)),
+    ('in_game',      'ingame_wiki.png',           (750, 160, 840, 220)),
+]
+
+
+def game_state():
+    """'welcome', 'login', 'logout_panel' (in game, logout tab open), 'in_game' or 'unknown'."""
+    for state, image, (left, top, right, bottom) in _STATE_IMAGES:
+        if Image_count(image, image='stateshot.png', threshold=0.85,
+                       left=left, top=top, right=right, bottom=bottom) > 0:
+            return state
+    return 'unknown'
+
+
+def _save_unknown_screen(tag):
+    os.makedirs('logs', exist_ok=True)
+    path = f"logs/screen_{tag}_{time.strftime('%H%M%S')}.png"
+    pyautogui.screenshot(region=(0, 0, 865, 830)).save(path)
+    say(f'Saved a screenshot of the unrecognised screen: {path}')
+    return path
+
+
+def logout():
+    """Log out the way a person does: the X above the minimap, then 'Click here to logout'.
+    Returns True once the login screen shows."""
+    state = game_state()
+    if state == 'login':
+        return True
+    say('Logging out')
+    if bank_is_open():
+        close_bank()
+        hwait(0.5, 0.35, lo=0.2, hi=1.5)
+    for attempt in range(3):
+        if game_state() != 'logout_panel':
+            move_mouse(*LOGOUT_X_SPOT, click=True)
+            if not wait_for(lambda: game_state() == 'logout_panel', timeout=3, poll=(0.3, 0.5)):
+                say('Logout tab did not open - trying again')
+                continue
+            hwait(0.6, 0.4, lo=0.25, hi=2.0)
+        move_mouse(*LOGOUT_BUTTON_SPOT, click=True)
+        if wait_for(lambda: game_state() == 'login', timeout=10, poll=(0.4, 0.8)):
+            say('Logged out')
+            log_event('logout')
+            return True
+        say('Still not logged out - trying again')
+    _save_unknown_screen('logout_failed')
+    log_event('logout_failed')
+    return False
+
+
+def login():
+    """From the login screen: 'Play Now', then 'CLICK HERE TO PLAY'. Returns True once
+    back in the game."""
+    for attempt in range(5):
+        state = game_state()
+        if state in ('in_game', 'logout_panel'):
+            return True
+        if state == 'login':
+            say('Logging in (Play Now)')
+            move_mouse(*PLAY_NOW_SPOT, click=True)
+            if not wait_for(lambda: game_state() in ('welcome', 'in_game'), timeout=25, poll=(0.5, 1.0)):
+                say('Welcome screen did not appear - trying again')
+                continue
+            state = game_state()
+        if state == 'welcome':
+            hwait(1.2, 0.5, lo=0.5, hi=4.0)          # glance at the welcome screen
+            move_mouse(*CLICK_TO_PLAY_SPOT, click=True)
+            if wait_for(lambda: game_state() in ('in_game', 'logout_panel'), timeout=15, poll=(0.4, 0.8)):
+                hwait(1.5, 0.4, lo=0.8, hi=4.0)      # let the game finish loading
+                say('Logged in')
+                log_event('login')
+                return True
+            say('Game did not load after the welcome screen - trying again')
+            continue
+        if state == 'unknown':
+            say('Not on a screen I recognise - waiting a moment')
+            time.sleep(random.uniform(3, 6))
+    _save_unknown_screen('login_failed')
+    log_event('login_failed')
+    return False
+
+
+# =====================================================================
 #  HUMAN-LIKE MOUSE
 # =====================================================================
 
