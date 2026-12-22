@@ -2024,11 +2024,45 @@ def _move_clear_of_bank_icon():
         time.sleep(random.uniform(0.12, 0.25))      # let the tooltip disappear
 
 
+BANK_CLOSE_AREA = (515, 30, 555, 62)     # around the bank's X button (left, top, right, bottom)
+BANK_X_IMAGE = 'bank_close_x.png'         # crop of that X, in images/
+_TEMPLATES = {}
+LAST_BANK_SCORES = {}
+
+
+def _template_score(name, area):
+    """Best match (0-1) of images/<name> inside a client area, straight from a fresh
+    screenshot in memory (no temp file). None if the template file is missing."""
+    if name not in _TEMPLATES:
+        _TEMPLATES[name] = cv2.imread('images/' + name, cv2.IMREAD_GRAYSCALE)
+    template = _TEMPLATES[name]
+    if template is None:
+        return None
+    left, top, right, bottom = area
+    x0, y0 = get_client_origin()
+    shot = pyautogui.screenshot(region=(int(x0 + left), int(y0 + top), int(right - left), int(bottom - top)))
+    gray = cv2.cvtColor(np.array(shot.convert('RGB')), cv2.COLOR_RGB2GRAY)
+    if gray.shape[0] < template.shape[0] or gray.shape[1] < template.shape[1]:
+        return None
+    return float(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED).max())
+
+
 def bank_is_open():
-    """True if the bank window is open (checks the deposit-inventory icon), after making
-    sure the mouse isn't parked on top of it."""
+    """True if the bank window is open, after making sure the mouse isn't parked on the
+    icon. Checks the deposit-inventory icon the usual way; if that says no, double-checks
+    both the icon and the bank's X button from a fresh in-memory screenshot (a session
+    once died with the bank open but the usual check saying 'closed' for 30+ seconds)."""
     _move_clear_of_bank_icon()
-    return bool(icon_check())
+    if icon_check():
+        return True
+    icon = _template_score('empty_all_icon.png', BANK_ICON_AREA)
+    close_x = _template_score(BANK_X_IMAGE, BANK_CLOSE_AREA)
+    LAST_BANK_SCORES.update(icon=icon, close_x=close_x)
+    if (icon is not None and icon >= 0.7) or (close_x is not None and close_x >= 0.8):
+        log_event('bank_check_disagree', round(icon or 0, 2), f'x={round(close_x or 0, 2)}')
+        say('Bank is open (the usual check missed it)')
+        return True
+    return False
 
 
 def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
@@ -2050,7 +2084,9 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
     if opened:
         say('Bank open')
     else:
-        log_event('bank_failed')
+        path = _save_unknown_screen('bank_failed')
+        scores = ', '.join(f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None)
+        log_event('bank_failed', detail=f'{scores}; {path}')
     return opened
 
 
@@ -2802,8 +2838,12 @@ class SessionLog:
                          f"{sum(n for (e, _), n in c.items() if e == 'deposit_retry')}")
         if any(e == 'out_of_materials' for (e, _) in c):
             lines.append("Stopped: withdraw came up empty/short (see the screenshot in logs)")
-        if c[('bank_failed', '')]:
-            lines.append(f"Bank failed to open: {c[('bank_failed', '')]} times")
+        bank_failed = sum(n for (e, _), n in c.items() if e == 'bank_failed')
+        if bank_failed:
+            lines.append(f"Bank failed to open: {bank_failed} times (screenshots in logs)")
+        disagree = sum(n for (e, _), n in c.items() if e == 'bank_check_disagree')
+        if disagree:
+            lines.append(f"Bank was open but the usual check missed it: {disagree} times")
         lines.append(f'Log file: {self.path}')
         lines.append('=' * 44)
         print('\n'.join(lines))
