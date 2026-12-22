@@ -460,9 +460,14 @@ class BreakScheduler:
         ge = _ge_when(GE_LONG_BREAK_CHANCE)
         if ge == 'start':
             visit_ge()                               # check prices, then step away
+        logged_out = random.random() < LOGOUT_ON_LONG_BREAK_CHANCE and logout()
         _move_off_client()
         time.sleep(mins * 60)
-        if ge == 'end':
+        if logged_out:
+            problem = ensure_logged_in()             # back from the break: log in again
+            if problem:
+                say(f'Could not log back in after the break: {problem}')
+        if ge == 'end' and in_game():
             visit_ge()                               # back: check prices, then resume
         secs = time.time() - start
         print(f"--- Break over, resuming at {time.strftime('%I:%M %p').lstrip('0')} ---")
@@ -555,6 +560,7 @@ PLAY_NOW_SPOT = (322, 508, 266, 314)        # "Play Now" on the login screen
 CLICK_TO_PLAY_SPOT = (318, 518, 335, 395)   # red "CLICK HERE TO PLAY" after logging in
 OK_BUTTON_SPOT = (352, 480, 314, 343)       # "Ok" under a login-screen message (e.g. disconnected)
 LOGOUT_WHEN_DONE = True                     # log out when a run ends
+LOGOUT_ON_LONG_BREAK_CHANCE = 0.5           # share of long breaks spent logged out
 RELOGIN_WAITS_MIN = [0, 1, 3, 10]           # minutes to wait before each log-back-in attempt
 
 _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
@@ -585,7 +591,8 @@ def _save_unknown_screen(tag):
 
 
 def login_message_kind():
-    """What the login-screen message says: 'disconnected' or 'unknown'."""
+    """What the login-screen message says: 'disconnected' or 'unknown'.
+    'You were disconnected from the server.' is shown after an idle timeout too."""
     if Image_count('msg_disconnected.png', image='stateshot.png', threshold=0.85,
                    left=260, top=235, right=575, bottom=290) > 0:
         return 'disconnected'
@@ -660,6 +667,17 @@ def logout():
     return False
 
 
+def open_inventory():
+    """The inventory is closed after logging in. Your keybinds: F1 opens another tab, then
+    Escape opens the inventory. Pressing F1 first means Escape can't accidentally close an
+    inventory that was already open."""
+    pyautogui.press('f1')
+    time.sleep(human_wait(0.35, 0.35, lo=0.15, hi=1.0, mood=False))
+    pyautogui.press('escape')
+    time.sleep(human_wait(0.5, 0.3, lo=0.3, hi=1.2, mood=False))
+    say('Opened the inventory (F1, then Escape)')
+
+
 def login():
     """From the login screen: 'Play Now', then 'CLICK HERE TO PLAY'. Returns True once
     back in the game."""
@@ -681,6 +699,7 @@ def login():
             move_mouse(*CLICK_TO_PLAY_SPOT, click=True)
             if wait_for(lambda: game_state() in ('in_game', 'logout_panel'), timeout=15, poll=(0.4, 0.8)):
                 hwait(1.5, 0.4, lo=0.8, hi=4.0)      # let the game finish loading
+                open_inventory()
                 say('Logged in')
                 log_event('login')
                 return True
