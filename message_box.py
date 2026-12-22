@@ -18,12 +18,19 @@ COLOR_OPTIONS = ["PINK", "GREEN", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PU
 
 STEP_FIELDS = ("a", "b", "actions", "ticks")
 
+# Which inventory slot to watch to know a step's batch is finished (it changes last)
+FINISH_WATCH_OPTIONS = {
+    "Last inventory slot (28)": "last",          # most crafts: inventory full of the item
+    "Highest Slot B slot": "slot_b",             # pies / multi-step: each step's own last slot
+    "Off (timer only)": "off",
+}
+
 DEFAULTS = {
     "steps": [{"a": "0", "b": "1-27", "actions": "27", "ticks": "3"}],
     "bank_slots": "0",
     "bank_color": "PINK",
     "banking": True,
-    "finish_early": True,
+    "finish_watch": "Last inventory slot (28)",
     "object_count": "",
     "break_every": "50",
     "run_hours": "1-5.5",
@@ -84,7 +91,7 @@ def get_user_inputs():
         "bank_slots": tk.StringVar(),
         "bank_color": tk.StringVar(),
         "banking": tk.BooleanVar(),
-        "finish_early": tk.BooleanVar(),
+        "finish_watch": tk.StringVar(),
         "object_count": tk.StringVar(),
         "break_every": tk.StringVar(),
         "run_hours": tk.StringVar(),
@@ -134,6 +141,11 @@ def get_user_inputs():
     # --------------------------------------------------------- form <-> dict
     def apply_values(values):
         values = upgrade_old_preset(dict(values))
+        if "finish_watch" not in values and "finish_early" in values:
+            values["finish_watch"] = ("Last inventory slot (28)" if values["finish_early"]
+                                      else "Off (timer only)")
+        if values.get("finish_watch") not in FINISH_WATCH_OPTIONS:
+            values["finish_watch"] = DEFAULTS["finish_watch"]
         set_steps(values.get("steps", DEFAULTS["steps"]))
         for key, var in form.items():
             var.set(values.get(key, DEFAULTS[key]))
@@ -206,7 +218,7 @@ def get_user_inputs():
             "bank_slots": bank_slots,
             "bank_color": form["bank_color"].get(),
             "banking": banking,
-            "finish_early": form["finish_early"].get(),
+            "finish_watch": FINISH_WATCH_OPTIONS[form["finish_watch"].get()],
             "object_count": to_int(form["object_count"].get(), "How many objects", 1),
             "break_every": to_int(form["break_every"].get(), "Break chance", 1),
             "run_hours": run_hours,
@@ -308,10 +320,13 @@ def get_user_inputs():
              "3 = bows, 5 = bolt tips. Slots: one slot like 0, or safe slots like 0-6.",
         foreground="#555",
     ).grid(row=2, column=0, sticky="w", pady=(6, 0))
-    ttk.Checkbutton(
-        steps_frame, text="Finish each step early when its last Slot B item changes",
-        variable=form["finish_early"],
-    ).grid(row=3, column=0, sticky="w", pady=(6, 0))
+    watch_row = ttk.Frame(steps_frame)
+    watch_row.grid(row=3, column=0, sticky="w", pady=(6, 0))
+    ttk.Label(watch_row, text="Finish a step early when this slot changes:").pack(side="left", padx=(0, 8))
+    ttk.Combobox(
+        watch_row, textvariable=form["finish_watch"], values=list(FINISH_WATCH_OPTIONS),
+        state="readonly", width=24,
+    ).pack(side="left")
 
     # Bank
     bank_frame = make_section("Bank (start each run with the bank open)")
@@ -369,7 +384,7 @@ steps = settings["steps"]
 bank_slots = settings["bank_slots"]
 bank_color = settings["bank_color"]
 banking = settings["banking"]
-finish_early = settings["finish_early"]
+finish_watch = settings["finish_watch"]     # 'last', 'slot_b' or 'off'
 object_count = settings["object_count"]
 break_every = settings["break_every"]
 run_hours = settings["run_hours"]

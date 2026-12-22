@@ -69,11 +69,7 @@ def banking():
 
 
 if __name__ == "__main__":
-    if s['use_done_check']:
-        image = s['done_image']
-        done_check = lambda: f2.Image_count(image) == 0
-    else:
-        done_check = None
+    done_check = None          # batches end early via the last-slot watch (finish_early)
 
     log = f2.start_session_log('processing')
     print(f"Running for {s['run_hours']} hours")

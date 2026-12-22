@@ -1,14 +1,13 @@
 import os
 import sys
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 from ui_common import load_presets, parse_hours, parse_minutes_range, parse_slots, save_presets
 
 # Presets live in their own JSON file so they don't mix with AIO_Crafting's presets.
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(HERE, "processing_presets.json")
-IMAGES_DIR = os.path.join(HERE, "images")
 MAX_BREAK_MIN = 14  # in-game logout timer is 15 min; long breaks stay under it
 
 SCREEN_MARGIN = 40
@@ -27,9 +26,7 @@ DEFAULTS = {
     "use_inv_slot": False,
     "inv_slots": "0",
     "bank_slot": "0",
-    "use_done_check": False,
     "finish_early": True,
-    "done_image": "",
     "total_actions": "",
     "run_hours": "1-5.5",
     "break_every": "100",
@@ -77,13 +74,6 @@ def get_user_inputs():
                 raise ValueError(f"{label} must be at most {hi}.")
             return value
 
-        use_done_check = form["use_done_check"].get()
-        done_image = form["done_image"].get().strip()
-        if use_done_check:
-            if not done_image:
-                raise ValueError("Pick an image for the done check, or untick it.")
-            if not os.path.isfile(os.path.join(IMAGES_DIR, done_image)):
-                raise ValueError(f'"{done_image}" was not found in the images folder.')
 
         use_inv_slot = form["use_inv_slot"].get()
         inv_slots = [0]
@@ -114,9 +104,7 @@ def get_user_inputs():
             "use_inv_slot": use_inv_slot,
             "inv_slots": inv_slots,
             "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
-            "use_done_check": use_done_check,
             "finish_early": form["finish_early"].get(),
-            "done_image": done_image if use_done_check else "",
             "total_actions": to_int("total_actions", "Total actions", 1),
             "run_hours": run_hours,
             "break_every": to_int("break_every", "Break every", 1),
@@ -127,23 +115,6 @@ def get_user_inputs():
     # --------------------------------------------------------------- actions
     def update_enabled_fields():
         inv_entry.config(state="normal" if form["use_inv_slot"].get() else "disabled")
-        state = "normal" if form["use_done_check"].get() else "disabled"
-        image_entry.config(state=state)
-        browse_button.config(state=state)
-
-    def browse_image():
-        path = filedialog.askopenfilename(
-            parent=window,
-            title="Pick the done-check image",
-            initialdir=IMAGES_DIR,
-            filetypes=[("Images", "*.png *.PNG *.jpg"), ("All files", "*.*")],
-        )
-        if not path:
-            return
-        if os.path.normcase(os.path.dirname(os.path.abspath(path))) != os.path.normcase(IMAGES_DIR):
-            messagebox.showerror("Wrong folder", "Pick an image from the images folder.", parent=window)
-            return
-        form["done_image"].set(os.path.basename(path))
 
     def refresh_preset_list():
         preset_box["values"] = sorted(presets, key=str.lower)
@@ -250,17 +221,9 @@ def get_user_inputs():
     # Done check
     done_frame = make_section("Done check")
     ttk.Checkbutton(
-        done_frame, text="Stop waiting early when this image is gone from inventory",
-        variable=form["use_done_check"], command=update_enabled_fields,
-    ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
-    image_entry = ttk.Entry(done_frame, textvariable=form["done_image"], width=24)
-    image_entry.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(0, 8))
-    browse_button = ttk.Button(done_frame, text="Browse...", command=browse_image, width=9)
-    browse_button.grid(row=1, column=2)
-    ttk.Checkbutton(
-        done_frame, text="Finish early when the last inventory slot changes",
+        done_frame, text="Finish early when the last inventory slot (28) changes",
         variable=form["finish_early"],
-    ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+    ).grid(row=0, column=0, columnspan=3, sticky="w")
 
     # Run settings
     run_frame = make_section("Run settings")
