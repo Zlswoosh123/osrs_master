@@ -36,7 +36,7 @@ DEFAULTS = {
     "run_hours": "1-5.5",
     "safety_color": "(none)",
     "ge_check": False,
-    "ge_color": "GREEN",
+    "ge_color": "BLUE",
     "long_break_every": "25-70",
     "long_break_length": "5-13",
 }

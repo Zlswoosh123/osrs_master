@@ -21,7 +21,7 @@ DEFAULTS = {
     "processor_color": "GREEN",
     "safety_color": "(none)",
     "ge_check": False,
-    "ge_color": "GREEN",
+    "ge_color": "BLUE",
     "walk_ticks": "6",
     "actions_per_trip": "27",
     "ticks_per_action": "5",
