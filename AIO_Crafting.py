@@ -138,6 +138,17 @@ if __name__ == "__main__":
                         continue                     # logged out: the top of the loop logs back in
                     reason = 'bank did not open'
                     break
+                # Leftovers (e.g. starting from the login screen after an earlier run, or a
+                # trip that ended early): put them back first, like every trip's end does
+                leftovers = f2.occupied_slots()
+                if leftovers:
+                    f2.say(f'{len(leftovers)} item(s) already in the inventory - depositing first')
+                    f2.log_event('leftovers', len(leftovers))
+                    if not f2.deposit_all():
+                        if not f2.in_game():
+                            continue
+                        reason = 'could not empty the inventory'
+                        break
                 problem = f2.withdraw_and_close(m.bank_slots, BANK_BGR)
                 if problem:
                     if not f2.in_game():
