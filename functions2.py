@@ -212,20 +212,24 @@ def focus_game():
     bar (harmless) to give it focus. Returns True if the game has focus (or if we can't
     tell)."""
     try:
-        window = win32gui.FindWindow(None, data[0]['Config']['client_title'])
-        if not window or win32gui.GetForegroundWindow() == window:
+        title = data[0]['Config']['client_title'].lower()
+
+        def game_has_focus():
+            return title in win32gui.GetWindowText(win32gui.GetForegroundWindow()).lower()
+
+        if game_has_focus():
             return True
         ensure_client_foreground()
         time.sleep(0.15)
-        if win32gui.GetForegroundWindow() == window:
+        if game_has_focus():
             return True
-        x0, y0 = get_client_origin()
-        human_move(x0 + random.uniform(105, 170), y0 + random.uniform(5, 16))   # title bar
+        # RuneLite's title bar, in screen coordinates (the window sits at 0,0)
+        human_move(random.uniform(105, 170), random.uniform(5, 16))
         human_click()
         log_event('focus_click')
         say('Clicked the RuneLite title bar to give the game keyboard focus')
         time.sleep(0.2)
-        return win32gui.GetForegroundWindow() == window
+        return game_has_focus()
     except Exception:
         return True
 
@@ -753,9 +757,8 @@ def inventory_tab_open():
     """True if the inventory tab is the one showing: its button gets a dark red
     background when selected. Measured on 6 of your screenshots: 115-265 red pixels
     when selected, 0 when another panel (e.g. the world list after a hop) is open."""
-    left, top, right, bottom = INV_TAB_AREA
-    x0, y0 = get_client_origin()
-    shot = pyautogui.screenshot(region=(int(x0 + left), int(y0 + top), right - left, bottom - top))
+    left, top, right, bottom = INV_TAB_AREA                       # screen coordinates
+    shot = pyautogui.screenshot(region=(left, top, right - left, bottom - top))
     px = np.array(shot.convert('RGB')).astype(int)
     r, g, b = px[..., 0], px[..., 1], px[..., 2]
     return int(((r >= 50) & (r > 2 * g) & (r > 2 * b) & (g < 55)).sum()) >= 40
@@ -2121,8 +2124,9 @@ def _template_score(name, area):
     if template is None:
         return None
     left, top, right, bottom = area
-    x0, y0 = get_client_origin()
-    shot = pyautogui.screenshot(region=(int(x0 + left), int(y0 + top), int(right - left), int(bottom - top)))
+    # Screen coordinates, like inventory_spots and the other measured spots (the game
+    # window sits at 0,0). Not get_client_origin(): that adds 30px for the title bar.
+    shot = pyautogui.screenshot(region=(int(left), int(top), int(right - left), int(bottom - top)))
     gray = cv2.cvtColor(np.array(shot.convert('RGB')), cv2.COLOR_RGB2GRAY)
     if gray.shape[0] < template.shape[0] or gray.shape[1] < template.shape[1]:
         return None
