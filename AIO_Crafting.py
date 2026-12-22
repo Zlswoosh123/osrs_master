@@ -67,9 +67,21 @@ def run_step(step, number, drift):
         f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
         f2.press_space()
 
+    def restart():
+        """Nothing started (a click didn't take): do the combine again."""
+        f2.use_item_on_item(step['a'], step['b'], f'step{number} again')
+        f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
+        f2.press_space()
+
+    # The first items of the batch are in the lowest slots of each range: if none of
+    # them changes within about two actions, nothing is being made.
+    first_slots = [min(step['a']), min(step['a']) + 1,
+                   min(step['b']), min(step['b']) + 1, min(step['b']) + 2]
     f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
                        drift_bgr=BANK_BGR if drift else None, resume=resume,
-                       finish_slot=finish_slot(step))
+                       finish_slot=finish_slot(step),
+                       start_slots=first_slots, restart=restart,
+                       action_secs=step['ticks'] * f2.TICK)
 
 
 if __name__ == "__main__":

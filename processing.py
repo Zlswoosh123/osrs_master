@@ -47,7 +47,9 @@ def interact_processor(walk_ticks, actions, ticks_per_action, done_check=None):
 
     f2.wait_processing(actions * ticks_per_action * f2.TICK, done_check=done_check,
                        drift_bgr=f2.PINK_BGR, slack=2, resume=resume_processing,
-                       finish_slot=len(f2.inventory_spots) - 1 if s['finish_early'] else None)
+                       finish_slot=len(f2.inventory_spots) - 1 if s['finish_early'] else None,
+                       start_slots=[0, 1, 2, 3], restart=resume_processing,
+                       action_secs=ticks_per_action * f2.TICK)
 
 
 def resume_processing():

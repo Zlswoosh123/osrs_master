@@ -1594,7 +1594,8 @@ def use_item_on_item(slots_a, slots_b, label=''):
             move_mouse(*inventory_spots[a], click=True)     # re-select the tool/first item
             hwait(0.12, 0.4, lo=0.05, hi=0.6)
     move_mouse(*inventory_spots[b], click=True)
-    say(f'{label}: used slot {a} on slot {b}')
+    bx, by = pyautogui.position()
+    say(f'{label}: used slot {a} on slot {b} (clicked at {bx},{by})')
     return a, b
 
 
@@ -1852,6 +1853,42 @@ def slot_watch(slot):
     return changed
 
 
+def started_watch(slots):
+    """
+    Returns a check that becomes True once ANY of `slots` clearly changes, i.e. the
+    first items of the batch have been processed, so the action really started.
+    Unlike slot_watch, slots under the mouse are NOT skipped: right after clicking, the
+    mouse usually sits on exactly these slots, and missing a real start would make us
+    redo (interrupt) an action that was working.
+    """
+    boxes = []
+    for slot in dict.fromkeys(slots):
+        if 0 <= slot < len(inventory_spots):
+            x1, x2, y1, y2 = inventory_spots[slot]
+            boxes.append(((int(x1), int(y1), int(x2 - x1), int(y2 - y1)), (x1 + x2) / 2, (y1 + y2) / 2))
+    before = {}
+    streak = [0]
+
+    def grab(box):
+        return np.array(pyautogui.screenshot(region=box).convert('RGB'), dtype=np.int16)
+
+    def changed():
+        hit = False
+        for box, cx, cy in boxes:
+            now = grab(box)
+            if box not in before:
+                before[box] = now
+                continue
+            share = float((np.abs(now - before[box]).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
+            if share > SLOT_CHANGE_SHARE:
+                hit = True
+        streak[0] = streak[0] + 1 if hit else 0
+        return streak[0] >= 2
+
+    changed()                                     # 'before' pictures
+    return changed
+
+
 def _refocus_click():
     """Click a blank gap in the inventory, like clicking back into the game window."""
     slot = random.randrange(len(inventory_spots))
@@ -1927,7 +1964,8 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
 
 
 def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
-                    resume=None, max_resumes=3, finish_slot=None):
+                    resume=None, max_resumes=3, finish_slot=None,
+                    start_slots=None, restart=None, action_secs=None):
     """
     Wait out a processing action like a person: jittered length, idle fidgets,
     optional drift toward drift_bgr near the end, and an occasional distracted pause.
@@ -1939,6 +1977,11 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
 
     finish_slot (optional): the inventory slot that is processed LAST. Once it changes,
     the batch is done and we move on (the timer becomes just a backstop).
+
+    start_slots + restart + action_secs (optional): slots that change with the FIRST
+    action. If none of them changes within about two actions' time, nothing is being made
+    (e.g. a click didn't register), so we redo the action with restart(), like a person
+    noticing nothing happened. Up to 2 redos.
     """
     if finish_slot is not None:
         slot_done = slot_watch(finish_slot)
@@ -1948,6 +1991,21 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             other = done_check
             done_check = lambda: other() or slot_done()
     remaining = expected
+    if start_slots and restart is not None and action_secs:
+        for attempt in range(3):
+            started = started_watch(start_slots)
+            t0 = time.time()
+            if idle_wait(action_secs * 2 + 2.5, done_check=started, mode='still'):
+                remaining = max(0.0, remaining - (time.time() - t0))
+                break
+            if attempt == 2:
+                say('Still nothing being made after 2 redos - carrying on with the timer')
+                log_event('restart_gave_up')
+                break
+            say('Nothing is being made - redoing it')
+            log_event('restart', attempt + 1)
+            hwait(0.8, 0.5, lo=0.3, hi=3.0)                      # "huh, it didn't start"
+            restart()
     resumes = 0
     while True:
         start = time.time()
@@ -2061,6 +2119,9 @@ class SessionLog:
         multi = sum(n for (event, _), n in c.items() if event == 'multi_click')
         misses = sum(n for (event, _), n in c.items() if event in ('misclick', 'near_miss'))
         spaces = sum(n for (event, _), n in c.items() if event == 'multi_space')
+        redos = sum(n for (event, _), n in c.items() if event == 'restart')
+        if redos:
+            lines.append(f"Actions redone because nothing started (missed click etc.): {redos}")
         lines.append(f"Batches finished early (last slot changed): {c[('finished_early', '')]}, "
                      f"bank reopened after an unnoticed miss: "
                      f"{sum(n for (event, _), n in c.items() if event == 'reopen_bank')}")
