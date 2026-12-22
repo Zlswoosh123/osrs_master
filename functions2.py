@@ -1403,7 +1403,7 @@ def expanding_color_search(color=BLUE_BGR, min_clicks = 1, max_clicks = 3):
 
 # =====================================================================
 #  SHARED SCRIPT HELPERS (banking, inventory slots, processing waits)
-#  Used by AIO_Crafting.py and processing.py
+#  Used by AIO_Crafting.py and AIO_Processing.py
 # =====================================================================
 
 TICK = 0.6  # seconds per game tick
