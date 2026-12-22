@@ -205,6 +205,31 @@ def ensure_client_foreground():
     except Exception:
         pass
 
+def focus_game():
+    """Key presses go to whichever window has focus. When you start a script from
+    PyCharm, PyCharm has it, so F1/Escape/space would land there instead of the game.
+    Bring the game to the front; if Windows won't allow that, click the RuneLite title
+    bar (harmless) to give it focus. Returns True if the game has focus (or if we can't
+    tell)."""
+    try:
+        window = win32gui.FindWindow(None, data[0]['Config']['client_title'])
+        if not window or win32gui.GetForegroundWindow() == window:
+            return True
+        ensure_client_foreground()
+        time.sleep(0.15)
+        if win32gui.GetForegroundWindow() == window:
+            return True
+        x0, y0 = get_client_origin()
+        human_move(x0 + random.uniform(105, 170), y0 + random.uniform(5, 16))   # title bar
+        human_click()
+        log_event('focus_click')
+        say('Clicked the RuneLite title bar to give the game keyboard focus')
+        time.sleep(0.2)
+        return win32gui.GetForegroundWindow() == window
+    except Exception:
+        return True
+
+
 def get_client_origin():
     """
     Return (x0, y0) top-left of client window, always without raising NameError.
@@ -556,6 +581,11 @@ def visit_ge():
 
 LOGOUT_X_SPOT = (800, 814, 35, 49)          # the tan X above the minimap
 LOGOUT_BUTTON_SPOT = (662, 778, 695, 708)   # red "Click here to logout"
+# After a hop the logout tab shows the World Switcher; its door button (bottom right)
+# switches it back to the normal logout panel
+WORLD_DOOR_IMAGE = 'world_switcher_logout.png'
+WORLD_DOOR_AREA = (770, 690, 830, 750)
+WORLD_DOOR_SPOT = (796, 808, 714, 732)
 PLAY_NOW_SPOT = (322, 508, 266, 314)        # "Play Now" on the login screen
 CLICK_TO_PLAY_SPOT = (318, 518, 335, 395)   # red "CLICK HERE TO PLAY" after logging in
 OK_BUTTON_SPOT = (352, 480, 314, 343)       # "Ok" under a login-screen message (e.g. disconnected)
@@ -665,6 +695,7 @@ def _close_interfaces(attempt=0):
             say('Bank still open')
         else:
             return
+    focus_game()
     pyautogui.press('escape')
     hwait(0.6, 0.3, lo=0.35, hi=1.4)
     if bank_is_open():
@@ -675,6 +706,12 @@ def _close_interfaces(attempt=0):
     hwait(0.4, 0.35, lo=0.2, hi=1.2)
 
 
+def world_switcher_open():
+    """True if the World Switcher list is showing (its logout door is visible)."""
+    score = _template_score(WORLD_DOOR_IMAGE, WORLD_DOOR_AREA)
+    return score is not None and score >= 0.85
+
+
 def logout():
     """Log out the way a person does: the X above the minimap, then 'Click here to logout'.
     Returns True once the login screen shows."""
@@ -682,13 +719,21 @@ def logout():
     if state == 'login':
         return True
     say('Logging out')
+    focus_game()
     for attempt in range(3):
         if game_state() != 'logout_panel':
             _close_interfaces(attempt)
             move_mouse(*LOGOUT_X_SPOT, click=True)
             if not wait_for(lambda: game_state() == 'logout_panel', timeout=3, poll=(0.3, 0.5)):
-                say('Logout tab did not open - trying again')
-                continue
+                if world_switcher_open():
+                    say('World Switcher is showing - clicking its logout door')
+                    log_event('world_switcher_door')
+                    hwait(0.5, 0.4, lo=0.2, hi=1.5)
+                    move_mouse(*WORLD_DOOR_SPOT, click=True)
+                    wait_for(lambda: game_state() == 'logout_panel', timeout=3, poll=(0.3, 0.5))
+                if game_state() != 'logout_panel':
+                    say('Logout tab did not open - trying again')
+                    continue
             hwait(0.6, 0.4, lo=0.25, hi=2.0)
         move_mouse(*LOGOUT_BUTTON_SPOT, click=True)
         if wait_for(lambda: game_state() == 'login', timeout=10, poll=(0.4, 0.8)):
@@ -723,6 +768,7 @@ def ensure_inventory(tries=3):
     for attempt in range(tries):
         if inventory_tab_open():
             return True
+        focus_game()
         say('Inventory not showing - opening it')
         log_event('inventory_hidden', attempt + 1)
         if attempt == 0:
@@ -737,6 +783,7 @@ def open_inventory():
     """The inventory is closed after logging in. Your keybinds: F1 opens another tab, then
     Escape opens the inventory. Pressing F1 first means Escape can't accidentally close an
     inventory that was already open."""
+    focus_game()
     pyautogui.press('f1')
     time.sleep(human_wait(0.35, 0.35, lo=0.15, hi=1.0, mood=False))
     pyautogui.press('escape')
@@ -1144,6 +1191,7 @@ def hop_worlds(world = None):
     new_world = world
     while new_world == world:
         new_world = random.choice(worlds)
+    focus_game()
     pyautogui.keyDown('ctrl', _pause=False)                      # clear anything half-typed
     time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.25, mood=False))
     pyautogui.press('backspace', _pause=False)
@@ -1747,6 +1795,7 @@ def close_bank(habit_rate=0.8):
     else:
         method = 'x' if CLOSE_HABIT == 'escape' else 'escape'
     if method == 'escape':
+        focus_game()
         pyautogui.press('escape')
     else:
         move_mouse(*special_spots["BANK_CLOSE_X"], click=True)
@@ -1814,6 +1863,7 @@ def press_space(label='make'):
     """Press space 1-3 times by habit. Repeats are about 210-280ms apart and each press
     is held ~130ms (from your recording). Extra presses are harmless (at most a space
     typed in the chat box, never sent)."""
+    focus_game()
     n = random.choices(list(SPACE_WEIGHTS), weights=list(SPACE_WEIGHTS.values()))[0]
     for i in range(n):
         interval = human_wait(0.24, 0.12, lo=0.19, hi=0.31, mood=False)    # press-to-press
