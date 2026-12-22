@@ -1839,17 +1839,24 @@ def _press(button='left'):
     pyautogui.mouseUp(button=button, _pause=False)
 
 
-def spam_click(label=''):
+def spam_click(label='', stop_when=None):
     """Click where the mouse is, 1-4 times by habit, with a little hand wobble.
     Repeat clicks come about 110-175ms apart, press to press (recording: median 143ms).
     Only use where extra clicks are harmless
-    (banker, deposit-all, processor when no item is selected)."""
+    (banker, deposit-all, processor when no item is selected).
+    stop_when: checked before each extra click; True stops clicking (e.g. the bank
+    window has appeared, so more clicks would land on whatever is under the mouse in it)."""
     n = random.choices(list(SPAM_WEIGHTS), weights=list(SPAM_WEIGHTS.values()))[0]
     if n == 1:
         human_click()
         return 1
     time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.3, mood=False))   # settle on the target
+    done = 0
     for i in range(n):
+        if i and stop_when is not None and stop_when():
+            log_event('multi_click_stopped', i, label)
+            break
+        done += 1
         interval = human_wait(0.143, 0.15, lo=0.10, hi=0.20, mood=False)  # press-to-press
         hold = min(human_wait(0.085, 0.15, lo=0.05, hi=0.13, mood=False), interval - 0.035)
         pyautogui.mouseDown(_pause=False)
@@ -1859,9 +1866,9 @@ def spam_click(label=''):
             if random.random() < 0.6:
                 x, y = pyautogui.position()
                 pyautogui.moveTo(round(x + random.gauss(0, 1.2)), round(y + random.gauss(0, 1.2)), _pause=False)
-            time.sleep(interval - hold)
-    log_event('multi_click', n, label)
-    return n
+            time.sleep(max(0.0, interval - hold - 0.02))   # ~20ms goes on the stop check
+    log_event('multi_click', done, label)
+    return done
 
 
 def press_space(label='make'):
@@ -1934,7 +1941,8 @@ def _point_outside_bbox(bbox, region, x0, y0):
     return x0 + rx + px, y0 + ry + py
 
 
-def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label='', dark_ok=False):
+def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label='', dark_ok=False,
+                 stop_when=None):
     """
     Find a highlighted object, move to it and click it.
     spam: click 1-4 times by habit.  miss: sometimes click the floor just beside it
@@ -1959,7 +1967,7 @@ def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label
 
     human_move(x0 + info['click_x'], y0 + info['click_y'])
     if spam:
-        n = spam_click(label)
+        n = spam_click(label, stop_when=stop_when)
     else:
         human_click()
         n = 1
@@ -2135,6 +2143,63 @@ def _template_score(name, area):
     return float(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED).max())
 
 
+def bank_window_up():
+    """Quick look for the bank's X button (no mouse movement). Used to stop
+    multi-clicking the banker once the bank has opened."""
+    score = _template_score(BANK_X_IMAGE, BANK_CLOSE_AREA)
+    return score is not None and score >= 0.8
+
+
+# Bank tabs (measured on your bank screenshot): cells 40px wide from x=74 ('+' is
+# cell 0, the main tab is 1, your tabs 2-10). Unselected tabs have a light line then a
+# dark line along their bottom edge at y=103/104; the selected tab has neither.
+BANK_TAB_X0, BANK_TAB_W, BANK_TAB_EDGE_Y = 74, 40, 103
+START_TAB = None    # the tab the bank was on at the start (withdrawals rely on it)
+
+
+def bank_selected_tab():
+    """Which bank tab is selected (1 = main tab), or None if it can't tell."""
+    x, y = pyautogui.position()
+    if 60 <= y <= 110 and BANK_TAB_X0 <= x <= BANK_TAB_X0 + 11 * BANK_TAB_W:
+        human_move(random.uniform(160, 420), random.uniform(200, 460), .25, .6)   # off the tabs
+    shot = pyautogui.screenshot(region=(BANK_TAB_X0, BANK_TAB_EDGE_Y, 11 * BANK_TAB_W, 2))
+    px = np.array(shot.convert('RGB')).astype(int).mean(axis=2)
+    selected = []
+    for i in range(1, 11):
+        a, b = i * BANK_TAB_W + 5, i * BANK_TAB_W + 35
+        light, dark = px[0, a:b].mean(), px[1, a:b].mean()
+        if light < 80 and dark > 50:              # no border line: this tab is selected
+            selected.append(i)
+    return selected[0] if len(selected) == 1 else None
+
+
+def bank_tab_spot(i):
+    x1 = BANK_TAB_X0 + i * BANK_TAB_W
+    return (x1 + 9, x1 + 31, 74, 96)
+
+
+def ensure_bank_tab():
+    """Remember which bank tab we start on; if a stray click has since switched tabs,
+    click the original tab again. Returns None, or a reason it couldn't be fixed."""
+    global START_TAB
+    tab = bank_selected_tab()
+    if START_TAB is None:
+        START_TAB = tab
+        if tab is not None:
+            say(f'Bank is on tab {tab} ({"main tab" if tab == 1 else "a custom tab"}) - will keep it there')
+        return None
+    if tab is None or tab == START_TAB:
+        return None
+    say(f'Bank switched to tab {tab} - clicking back to tab {START_TAB}')
+    log_event('bank_tab_fix', tab, f'back to {START_TAB}')
+    for _ in range(2):
+        hwait(0.5, 0.4, lo=0.2, hi=1.5)
+        move_mouse(*bank_tab_spot(START_TAB), click=True)
+        if wait_for(lambda: bank_selected_tab() == START_TAB, timeout=2.5, poll=(0.3, 0.5)):
+            return None
+    return f'bank is on tab {bank_selected_tab()} and clicking tab {START_TAB} did not switch back'
+
+
 def bank_is_open():
     """True if the bank window is open, after making sure the mouse isn't parked on the
     icon. Checks the deposit-inventory icon the usual way; if that says no, double-checks
@@ -2168,13 +2233,14 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
                 f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None))
             hwait(0.8, 0.4, lo=0.3, hi=2.5)
         failsafe = 0
-        click_object(bank_bgr, region, spam=True, miss=(attempt == 0), label='banker')
+        click_object(bank_bgr, region, spam=True, miss=(attempt == 0), label='banker',
+                     stop_when=bank_window_up)
         while not bank_is_open() and failsafe < 20:
             hwait(1.0, 0.3, lo=0.6, hi=2.0)         # poll while walking to the bank
             failsafe += 1
             if failsafe == 10:
                 say('Bank still closed after ~10s, clicking banker again')
-                click_object(bank_bgr, region, spam=True, label='banker retry')
+                click_object(bank_bgr, region, spam=True, label='banker retry', stop_when=bank_window_up)
         hwait(0.6, 0.35, lo=0.3, hi=2.0)            # react to the bank opening
         # A few looks, not one: a single unlucky reading shouldn't end the run
         if wait_for(bank_is_open, timeout=3, poll=(0.4, 0.7)):
@@ -2358,6 +2424,11 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
     The first good trip teaches it how many inventory slots a withdraw normally fills.
     Returns None if all went well, otherwise the reason to stop the run."""
     global EXPECTED_ITEMS
+    problem = ensure_bank_tab()           # a stray click on a bank tab would withdraw the wrong things
+    if problem:
+        path = _save_unknown_screen('bank_tab')
+        close_bank(habit_rate)
+        return f'{problem} - see {path}'
     missed = withdraw(bank_slot_list)
     if not missed:
         ok, count = _inventory_ok()
