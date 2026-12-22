@@ -109,6 +109,7 @@ if __name__ == "__main__":
                                  f"bank_slots={m.bank_slots} habits: {f2.describe_habits()}")
 
     t_end = time.time() + 60 * 60 * m.run_hours
+    f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     long_breaks = f2.BreakScheduler(m.long_break_every, m.long_break_length)
     trips = math.ceil(m.object_count / m.steps[0]['actions'])
     failed_trips = 0
@@ -121,6 +122,9 @@ if __name__ == "__main__":
                 break
             if time.time() >= t_end:
                 reason = 'run time reached'
+                break
+            if f2.real_time_up():
+                reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
                 break
 
             log.start_trip()

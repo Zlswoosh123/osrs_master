@@ -76,7 +76,7 @@ def banking():
 if __name__ == "__main__":
     done_check = None          # batches end early via the last-slot watch (finish_early)
 
-    log = f2.start_session_log('processing')
+    log = f2.start_session_log('AIO_processing')
     print(f"Running for {s['run_hours']} hours")
     print(f"This session's habits: {f2.describe_habits()}")
     if SAFETY_BGR is None:
@@ -84,6 +84,7 @@ if __name__ == "__main__":
     log.event('settings', detail=f"run_hours={s['run_hours']} habits: {f2.describe_habits()}")
 
     t_end = time.time() + 60 * 60 * s['run_hours']
+    f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
     stuck = 0
     count = 0
@@ -93,6 +94,9 @@ if __name__ == "__main__":
         while True:
             if time.time() >= t_end:
                 reason = 'run time reached'
+                break
+            if f2.real_time_up():
+                reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
                 break
             if count >= s['total_actions']:
                 reason = 'all actions done'

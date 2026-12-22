@@ -393,6 +393,31 @@ def _move_off_client():
     _bezier_move(tx, ty, min_wait=.35, max_wait=.8)
 
 
+# ---------------------------------------------------------------- real-time limit
+# "Run duration" counts active time (long breaks push the end back). This is a hard stop
+# on real clock time, breaks included, because the game logs you out after 6 hours.
+MAX_REAL_HOURS = 5.5
+RUN_STARTED = None
+
+
+def start_real_clock():
+    """Call once when a run starts."""
+    global RUN_STARTED
+    RUN_STARTED = time.time()
+    latest = time.strftime('%I:%M %p', time.localtime(RUN_STARTED + MAX_REAL_HOURS * 3600)).lstrip('0')
+    print(f'Hard stop at {latest} at the latest ({MAX_REAL_HOURS}h of real time, breaks included)')
+
+
+def real_minutes_left():
+    if RUN_STARTED is None:
+        return float('inf')
+    return (RUN_STARTED + MAX_REAL_HOURS * 3600 - time.time()) / 60
+
+
+def real_time_up():
+    return real_minutes_left() <= 0
+
+
 class BreakScheduler:
     """
     Long breaks based on time played, not per-action rolls.
@@ -425,6 +450,10 @@ class BreakScheduler:
         if not self.enabled or time.time() < self.next_break:
             return 0
         mins = self._draw(*self.length, sigma=0.3)
+        room = real_minutes_left() - 1               # never run past the real-time limit
+        if room < 2:
+            return 0
+        mins = min(mins, room)
         back = time.strftime('%I:%M %p', time.localtime(time.time() + mins * 60)).lstrip('0')
         print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
         start = time.time()
