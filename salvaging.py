@@ -1,24 +1,30 @@
-import pyautogui
-import win32gui
+"""
+Sailing salvaging (drop-only for now).
+
+Loop: click the salvaging hook while the wreck is highlighted, wait while salvage fills
+the inventory, sort it all at the sorting station, shift-drop everything except the
+keep slots, repeat. When the wreck is gone, hop worlds (wreck timers are per world).
+
+Alching and a keep-by-item list are planned for later.
+"""
+import random
 import time
+
+import win32gui
 import yaml
+
 import core
 import functions2 as f2
-import runtime_vars as v
-from functions2 import SEARCH_REGION, Image_count
-import random
+import salvaging_box as m   # shows the settings window when imported
 
 
 def gfindWindow(data):  # find window name returns PID of the window
     global hwnd
     hwnd = win32gui.FindWindow(None, data)
-    # hwnd = win32gui.GetForegroundWindow()860
-    #print('findWindow:', hwnd)
     win32gui.SetActiveWindow(hwnd)
-    # win32gui.ShowWindow(hwnd)
     win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
 
-print('test')
+
 with open("pybot-config.yaml", "r") as yamlfile:
     data = yaml.load(yamlfile, Loader=yaml.FullLoader)
 
@@ -27,173 +33,353 @@ try:
 except BaseException:
     print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
     core.printWindows()
-    pass
 
-try:
-    x_win, y_win, w_win, h_win = core.getWindow(data[0]['Config']['client_title'])
-except BaseException:
-    print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
-    core.printWindows()
-    pass
+s = m.settings
+WRECK_BGR = getattr(f2, f"{s['wreck_color']}_BGR")
+HOOK_BGR = getattr(f2, f"{s['hook_color']}_BGR")
+STATION_BGR = getattr(f2, f"{s['station_color']}_BGR")
+# Your highlights come out at 65-80% brightness on screen (measured on your screenshots:
+# hook (0,165,165), station (165,0,0), wreck ~(193,0,205)), darker still where they
+# overlap, so darker shades of each colour always count.
+DARK = True
+KEEP = s['keep_slots']
+FULL = len(f2.inventory_spots)          # 28
+# Game view, left of the minimap/inventory and above the private-message lines
+REGION = [0, 40, 600, 610]
+f2.set_ge_color(None)                    # no Grand Exchange at sea
 
 
-def salvage():
-    print('Starting salvage!')
-    v = f2.click_color_bgr_in_region(target_bgr=f2.YELLOW_BGR, region=f2.SEARCH_REGION, click=False, debug=True, tol=60)[0]
-    if v == False:
-        f2.click_color_bgr_in_region(target_bgr=f2.DARK_YELLOW_BGR, region=f2.SEARCH_REGION, click=True, debug=True, tol=60)
+# ------------------------------------------------------------------ helpers
+def wreck_visible():
+    return f2.click_color_bgr_in_region(target_bgr=WRECK_BGR, region=REGION, click=False,
+                                        max_tries=1, dark_ok=DARK)[0]
+
+
+def click_hook(label='salvaging hook'):
+    return f2.click_object(HOOK_BGR, region=REGION, label=label, dark_ok=DARK)
+
+
+def click_station(label='sorting station'):
+    return f2.click_object(STATION_BGR, region=REGION, label=label, dark_ok=DARK)
+
+
+def salvage_slots():
+    return [slot for slot in f2.occupied_slots() if slot not in KEEP]
+
+
+def react():
+    """The pause before a person notices something changed: quick when watching,
+    a few seconds when not, now and then a longer distracted moment."""
+    if random.random() < 0.04:
+        t = f2.hwait(8, 0.5, lo=3, hi=30)
+        f2.log_event('distracted', round(t, 1))
+    elif f2.attention() == 'focused':
+        f2.hwait(0.6, 0.45, lo=0.25, hi=2.0)
     else:
-        f2.click_color_bgr_in_region(target_bgr=f2.YELLOW_BGR, region=f2.SEARCH_REGION, click=True, debug=True, tol=60)
-
-    print('Ending Salvage')
-
-def clean_loot():
-    pyautogui.press('space')
-    time.sleep(.7)
-    v = f2.click_color_bgr_in_region(target_bgr=f2.BLUE_BGR, region=f2.SEARCH_REGION, click=False, debug=True, tol=60)[0]
-    f2.open_inventory_menu()
-    time.sleep(.2)
-    if v == False:
-        f2.click_color_bgr_in_region(target_bgr=f2.DARK_BLUE_BGR, region=f2.SEARCH_REGION, click=True, debug=True, tol=60)
-    else:
-        f2.click_color_bgr_in_region(target_bgr=f2.BLUE_BGR, region=f2.SEARCH_REGION, click=True, debug=True, tol=60)
+        f2.hwait(2.5, 0.55, lo=0.8, hi=10)
 
 
-def drop_loot(count = 28, exclude = v.exclude):
-    print('Starting drop loot!')
-    nums = [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25]
-    f2.open_inventory_menu()
-    time.sleep(.2)
-    pyautogui.keyDown('shift')
-    for i in range(count):  # pattern 1
-        if i in nums and i not in exclude:
-            s = random.uniform(0, 0.07)
-            f2.move_mouse(*f2.inventory_spots[i], min_wait=.05, max_wait=.12, click=True, type='left')
-    for i in range(count):  # pattern 2
-        if i not in nums and i not in exclude:
-            s = random.uniform(0, 0.07)
-            f2.move_mouse(*f2.inventory_spots[i], min_wait=.05, max_wait=.12, click = True, type= 'left')
-    pyautogui.keyUp('shift')
-    time.sleep(1)
-    salvage()
-print('Ending drop loot!')
+def salvage_until_full():
+    """
+    Wait while the hook works, idling like a person (still / fidget / wander / other
+    screen, by attention). Returns (result, gained):
+      'full'     - inventory is full (or the "too full" message showed twice)
+      'no_wreck' - the wreck highlight is gone (checked twice)
+      'stalled'  - no new salvage for the set time
+      'dialog'   - some other 'Click here to continue' (e.g. a level-up)
+    """
+    count0 = len(f2.occupied_slots())
+    st = {'count': count0, 'changed': time.time(), 'no_wreck': 0, 'next': 0.0, 'result': None}
 
-def alch_loot(image = 'bracelet.png'):
-    pyautogui.press('f6')
-    time.sleep(.2)
-    high_alch, info = f2.click_image(
-        'high_alch.png',
-        threshold=0.80,
-        region=[624, 465, 814, 737],  # inventory bbox (client-relative)
-        debug=False
-    )
-    time.sleep(1)
-    if not high_alch:
-        pyautogui.press('f6')
-        time.sleep(.2)
-        high_alch, info = f2.click_image(
-            'high_alch.png',
-            threshold=0.80,
-            region=[624, 465, 814, 737],  # inventory bbox (client-relative)
-            debug=False
-        )
-        time.sleep(1)
-
-    time.sleep(.2)
-    ok, info = f2.click_image(
-        image,
-        threshold=0.80,
-        region=[624, 465, 814, 737],  # inventory bbox (client-relative)
-        debug=True
-    )
-
-if __name__ == "__main__":
-    # print('Startup Directions: Ensure Crab is tagged pink (all versions) and the entrances (3) are tagged Blue')
-    # print('Zoom out far for safety')
-    # Colors (B, G, R)
-    Run_Duration_hours = v.run_duration_hours
-
-    t_end = time.time() + (60 * 60 * Run_Duration_hours)
-    failsafe = 0
-    local_check = time.time() - 1
-    spec_timer = time.time() - 1
-    left, top, right, bottom = f2.SEARCH_REGION
-    # old_count = f2.Image_count('small_salvage.png')
-    lap = 0
-    last_count = -1
-    last_change_time = time.time()
-    SALVAGE_DELAY = v.SALVAGE_DELAY  # seconds
-    salvage_item = v.salvage
-    stuck = 0
-    exclude = v.exclude
-    salvage()
-    f2.open_inventory_menu()
-    while time.time() < t_end:
-        count = f2.Image_count(salvage_item)
-        empty_count = f2.Image_count('empty_slot.png')
-        # print('count is: ', count)
-        print('empty_count is: ', empty_count)
-        if empty_count == 0 and count == 0:
-            f2.open_inventory_menu()
-            time.sleep(0.20)
-            empty_count = f2.Image_count('empty_slot.png')
-        if f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR, click=False)[0]:
-
-            # detect count change
-            if empty_count != last_count:
-                last_count = empty_count
-                last_change_time = time.time()
-                stuck = 0
-
-            # only salvage if stuck for 20 seconds OR count == 0
-            if (time.time() - last_change_time >= SALVAGE_DELAY) or empty_count == (28-len(exclude)):
-                print("Salvage delay met — clicking yellow")
-                salvage()
-                last_change_time = time.time()  # reset timer after clicking
-                stuck += 1
-                if stuck > 5:
-                    drop_loot(exclude=exclude)
-                    stuck = 0
-                time.sleep(6)
-
-            failsafe = 0
+    def check():
+        now = time.time()
+        if now < st['next']:
+            return False
+        st['next'] = now + random.uniform(1.5, 3.0)       # don't stare: look every couple of seconds
+        count = len(f2.occupied_slots())
+        if count != st['count']:
+            st['count'], st['changed'] = count, now
+        if count >= FULL:
+            st['result'] = 'full'
+            return True
+        if f2.dialog_open():
+            time.sleep(random.uniform(0.5, 0.8))            # the last item may still be landing
+            st['count'] = len(f2.occupied_slots())
+            st['result'] = 'full' if st['count'] >= FULL else 'dialog'
+            return True
+        if wreck_visible():
+            st['no_wreck'] = 0
         else:
-            failsafe += 1
-            time.sleep(1)
-            pyautogui.press('space')
-            if failsafe >= 5:
-                f2.hop_worlds()
-                time.sleep(10)
-        if empty_count == 0:
-            time.sleep(1)
-            pyautogui.press('space')
-            clean_loot()
-            time.sleep(0.15)
+            st['no_wreck'] += 1
+            if st['no_wreck'] >= 2:
+                st['result'] = 'no_wreck'
+                return True
+        if now - st['changed'] >= s['stall_secs']:
+            st['result'] = 'stalled'
+            return True
+        return False
 
-            a = 56 - (2.4 * len(exclude))
-            b = 64 - (2.4 * len(exclude))
-            f2.random_wait(a, b)
+    premoved = False
+    while True:
+        att = f2.attention()
+        moods = f2.IDLE_MOODS[att]
+        mood = random.choices(list(moods), weights=list(moods.values()))[0]
+        span = f2.human_wait(12, 0.5, lo=4, hi=40, mood=False)
+        if mood == 'away':
+            f2._move_off_client()
+            f2.log_event('away')
+            if f2.idle_wait(span, done_check=check, mode='away'):
+                break
+            if random.random() < f2.REFOCUS_CLICK_CHANCE:
+                f2._refocus_click()
+            else:
+                f2._wander()
+        elif f2.idle_wait(span, done_check=check, mode=mood):
+            break
+        if not premoved and FULL - st['count'] <= 2 and random.random() < f2.PREMOVE_CHANCE[att]:
+            f2.drift_toward_color(STATION_BGR, region=REGION, dark_ok=DARK,
+                                  onto=random.random() < f2.HOVER_ONTO_CHANCE[att])
+            premoved = True
+    return st['result'], st['count'] - count0
 
-            new_dict = {}
-            for obj in v.alch_list:
-                amount = f2.Image_count(obj)
-                new_dict[obj] = amount
-            # Alch pass (optional: only if you actually want to keep these items)
-            f2.open_magic_menu()
-            for obj in v.alch_list:
-                if new_dict[obj] > 0:
-                    f2.alch_all_of_item(obj, debug=True)
+
+def resume_sort():
+    """After a level-up (or a message left open): continue, then click the station again."""
+    if f2.dialog_open():
+        f2.press_space('continue')
+        f2.hwait(0.4, 0.4, lo=0.15, hi=1.2)
+    click_station('sorting station (again)')
+
+
+def sort_inventory():
+    """Sort all salvage at the station. Returns (result, slots, how many got sorted):
+    result is 'done', 'not_started', 'nothing' or 'no_station'."""
+    slots = salvage_slots()
+    if not slots:
+        return 'nothing', [], 0
+    if f2.dialog_open() and random.random() < 0.6:          # close "too full" first, or just click on
+        f2.press_space('continue')
+        f2.hwait(0.4, 0.4, lo=0.15, hi=1.2)
+    done = f2.inv_change_watch(slots, 'all')                  # every salvage slot turns into loot
+    if not click_station():
+        return 'no_station', slots, 0
+    per = s['ticks_per_sort'] * f2.TICK
+    f2.log_event('sort', len(slots))
+    f2.say(f'Sorting {len(slots)} salvage')
+    t0 = time.time()
+    expected = len(slots) * per
+    # The timer is only a backstop (the inventory check ends it), so give it room
+    result = f2.wait_processing(expected, done_check=done, slack=3 + 0.08 * expected,
+                                resume=resume_sort, start_slots=slots, restart=resume_sort,
+                                action_secs=per + 2 * f2.TICK,   # + a couple of ticks to walk over
+                                start_watch=lambda sl: f2.inv_change_watch(sl, 'any'))
+    if result == 'done' and not done():
+        # Timer ran out with salvage left: give it a moment, then click the station once more
+        if not f2.idle_wait(per * 3 + 2, done_check=done, mode='still'):
+            left = len(slots) - len(done.changed)
+            f2.say(f'{left} salvage not sorted yet - clicking the station again')
+            f2.log_event('sort_reclick', left)
+            resume_sort()
+            f2.idle_wait(left * per * 1.3 + 6, done_check=done, mode='fidget')
+    secs = time.time() - t0
+    n = len(done.changed)
+    if result == 'done' and n:
+        f2.say(f'Sorted {n}/{len(slots)} in {secs:.0f}s ({secs / n:.1f}s each, '
+               f'~{secs / n / f2.TICK:.1f} ticks incl. walking)')
+    f2.log_event('sort_done', n, f'{result} {secs:.0f}s')
+    return result, slots, n
+
+
+# ------------------------------------------------------------------ main
+if __name__ == "__main__":
+    log = f2.start_session_log('salvaging')
+    total = s['total_salvage']
+    print(f"Running for {s['run_hours']} hours" + (f", {total} salvage this run" if total else ''))
+    print(f"This session's habits: {f2.describe_habits()}")
+    log.event('settings', detail=f"run_hours={s['run_hours']} keep={KEEP} habits: {f2.describe_habits()}")
+
+    t_end = time.time() + 60 * 60 * s['run_hours']
+    f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
+    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    run = {'sorted': 0, 'trip_open': False}
+    world = None
+    hops_in_row = 0
+    reclicks = 0
+    dialogs_in_row = 0
+    hook_missing = 0
+    station_missing = 0
+    not_started = 0
+    drop_failed = 0
+    force_hop = False
+    keep_start = None
+    reason = 'finished'
+
+    def finish_inventory():
+        """Sort, drop, count, breaks. Returns None or a reason to stop."""
+        global not_started, station_missing, drop_failed
+        result, slots, sorted_n = sort_inventory()
+        if result == 'no_station':
+            station_missing += 1
+            f2.say('Sorting station not found')
+            f2.log_event('station_missing')
+            if station_missing >= 3:
+                return 'sorting station highlight not found 3 times'
+            f2.hwait(2, 0.4, lo=1, hi=5)
+            return None
+        station_missing = 0
+        if result == 'not_started':
+            not_started += 1
+            f2.say('Sorting never started - dropping what is there')
+            if not_started >= 3:
+                return 'sorting never started 3 times in a row'
+        elif result == 'done':
+            not_started = 0
+            run['sorted'] += sorted_n
+        left = f2.shift_drop(KEEP)
+        if left:
+            drop_failed += 1
+            f2.say(f'Could not drop slots {left}')
+            if drop_failed >= 3:
+                return f'could not drop items 3 times in a row (slots {left})'
+        else:
+            drop_failed = 0
+        lost = [k for k in keep_start if k not in f2.occupied_slots()]
+        if lost:
+            return f'a keep slot is empty now (slots {lost}) - stopping to be safe'
+        if run['trip_open']:
+            log.end_trip()
+            run['trip_open'] = False
+        f2.say(f"{run['sorted']} salvage sorted" + (f'/{total}' if total else ''))
+        f2.random_afk_roll(s['break_every'])
+        return None
+
+    try:
+        if f2.in_game():
+            f2.open_inventory()
+        while True:
+            if time.time() >= t_end:
+                reason = 'run time reached'
+                break
+            if f2.real_time_up():
+                reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
+                break
+            if total and run['sorted'] >= total:
+                reason = 'all salvage sorted'
+                break
+            problem = f2.ensure_logged_in()        # logged out / disconnected: get back in
+            if problem:
+                reason = problem
+                break
+
+            occupied = f2.occupied_slots()
+            if keep_start is None:
+                keep_start = [k for k in KEEP if k in occupied]
+                empty = [k for k in KEEP if k not in occupied]
+                if empty:
+                    print(f'Note: keep slots {empty} are empty - anything that lands there is kept.')
+
+            # Full: sort and drop
+            if len(occupied) >= FULL:
+                problem = finish_inventory()
+                if problem:
+                    reason = problem
+                    break
+                t_end += long_breaks.maybe_break()   # natural stopping point; run time = active time
+                continue
+
+            # No wreck here: maybe sort first, then hop
+            if force_hop or not wreck_visible():
+                force_hop = False
+                n = len([x for x in occupied if x not in KEEP])
+                room = max(1, FULL - len(KEEP))
+                if n and 100 * n / room >= s['sort_before_hop']:
+                    f2.say(f'Wreck gone with {n} salvage - sorting before hopping')
+                    problem = finish_inventory()
+                    if problem:
+                        reason = problem
+                        break
+                if hops_in_row >= s['max_hops']:
+                    reason = f"no wreck found after {s['max_hops']} hops in a row (highlight off? camera moved?)"
+                    break
+                f2.hwait(1.2, 0.6, lo=0.3, hi=6)          # look around, then hop
+                if f2.dialog_open():                      # typing doesn't reach the chat under a message
+                    f2.press_space('continue')
+                    f2.hwait(0.5, 0.4, lo=0.2, hi=1.5)
+                world = f2.hop_worlds(world)
+                hops_in_row += 1
+                f2.hwait(6, 0.25, lo=4, hi=11)            # loading
+                if f2.wait_for(wreck_visible, timeout=random.uniform(3, 6), poll=(0.4, 0.9)):
+                    hops_in_row = 0
+                    reclicks = 0
+                    f2.log_event('wreck_found', world)
+                    f2.say('Wreck here')
+                    react()
                 else:
-                    print(obj, ' not found in inv, skipping')
-                    pass
-            # After alching, get back to inventory tab for counts / cleanup
-            f2.move_mouse(705, 706, 758, 759, click=True)
-            time.sleep(.1)
-            f2.open_inventory_menu()
+                    f2.say('No wreck on this world')
+                continue
 
-            drop_loot(exclude=exclude)
-            f2.random_afk_roll(max=6)
-        time.sleep(.6)
-        # If (while?) seeing pink, click yellow to start salvage
-            # If full, cleanup action
-        # If no pink, swap worlds
+            # Wreck here: start (or restart) salvaging
+            if not run['trip_open']:
+                log.start_trip()
+                run['trip_open'] = True
+            if not click_hook():
+                hook_missing += 1
+                f2.say('Salvaging hook not found')
+                f2.log_event('hook_missing')
+                if hook_missing >= 3:
+                    reason = 'salvaging hook highlight not found 3 times'
+                    break
+                f2.hwait(2, 0.4, lo=1, hi=5)
+                continue
+            hook_missing = 0
+
+            result, gained = salvage_until_full()
+            if gained > 0:
+                reclicks = 0
+            if result != 'dialog':
+                dialogs_in_row = 0
+            if result == 'full':
+                react()                                   # the loop top sorts and drops
+            elif result == 'no_wreck':
+                f2.say('Wreck is gone')
+                react()
+            elif result == 'dialog':
+                dialogs_in_row += 1
+                react()
+                if dialogs_in_row >= 2 and gained == 0:
+                    # "too full" keeps coming back: treat the inventory as full
+                    f2.say('Message keeps coming back - treating the inventory as full')
+                    dialogs_in_row = 0
+                    problem = finish_inventory()
+                    if problem:
+                        reason = problem
+                        break
+                elif random.random() < 0.55:
+                    f2.press_space('continue')
+            elif result == 'stalled':
+                reclicks += 1
+                f2.log_event('hook_reclick', reclicks)
+                f2.say(f"No new salvage for {s['stall_secs']}s - clicking the hook again")
+                react()
+                if reclicks >= 3:
+                    f2.say('Still nothing after 3 tries - hopping')
+                    reclicks = 0
+                    force_hop = True
+    except KeyboardInterrupt:
+        reason = 'stopped by you (Ctrl+C)'
+    except Exception as error:
+        reason = f'error: {error!r}'
+        raise
+    finally:
+        try:
+            import pyautogui
+            pyautogui.keyUp('shift')               # never leave shift held down
+        except Exception:
+            pass
+        if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
+            try:
+                if f2.in_game():
+                    f2.logout()
+            except Exception as error:
+                print(f'Could not log out: {error!r}')
+        log.close(reason)

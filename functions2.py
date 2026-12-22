@@ -650,6 +650,31 @@ def ensure_logged_in():
     return 'could not log back in'
 
 
+def _close_interfaces(attempt=0):
+    """An open bank (or other window) stops the logout tab from opening, so close it
+    first. First try: the bank only, with this session's habit. Retries: Escape anyway
+    (closes whatever is open; with nothing open it just shows the inventory), then the
+    bank's X if the bank is somehow still there."""
+    if attempt == 0:
+        if bank_is_open():
+            log_event('logout_bank_open')
+            close_bank()
+            if wait_for(lambda: not bank_is_open(), timeout=2.5, poll=(0.3, 0.5)):
+                hwait(0.4, 0.35, lo=0.2, hi=1.2)
+                return
+            say('Bank still open')
+        else:
+            return
+    pyautogui.press('escape')
+    hwait(0.6, 0.3, lo=0.35, hi=1.4)
+    if bank_is_open():
+        say('Bank still open - clicking its X')
+        log_event('logout_bank_open', attempt)
+        move_mouse(*special_spots["BANK_CLOSE_X"], click=True)
+        wait_for(lambda: not bank_is_open(), timeout=2.5, poll=(0.3, 0.5))
+    hwait(0.4, 0.35, lo=0.2, hi=1.2)
+
+
 def logout():
     """Log out the way a person does: the X above the minimap, then 'Click here to logout'.
     Returns True once the login screen shows."""
@@ -657,11 +682,9 @@ def logout():
     if state == 'login':
         return True
     say('Logging out')
-    if bank_is_open():
-        close_bank()
-        hwait(0.5, 0.35, lo=0.2, hi=1.5)
     for attempt in range(3):
         if game_state() != 'logout_panel':
+            _close_interfaces(attempt)
             move_mouse(*LOGOUT_X_SPOT, click=True)
             if not wait_for(lambda: game_state() == 'logout_panel', timeout=3, poll=(0.3, 0.5)):
                 say('Logout tab did not open - trying again')
@@ -1071,16 +1094,36 @@ def click_image(
         "targets": targets,
     }
 
+def human_type(text):
+    """Type text with uneven gaps between keys (a steady 30ms per key looks scripted).
+    A short pause after a space, like glancing at what comes next."""
+    for i, ch in enumerate(text):
+        pyautogui.write(ch, _pause=False)
+        if i < len(text) - 1:
+            gap = human_wait(0.11, 0.35, lo=0.05, hi=0.4, mood=False)
+            if ch == ' ':
+                gap += human_wait(0.15, 0.6, lo=0.0, hi=0.8, mood=False)
+            time.sleep(gap)
+
+
 def hop_worlds(world = None):
-    current = world
+    """Hop to a random world from `worlds` (never `world`, the one we're on) with the
+    RuneLite ::hop command. Returns the new world."""
     new_world = world
-    while current == new_world:
-        r = random.randint(0, len(worlds) - 1)
-        new_world = worlds[r]
-    pyautogui.hotkey('ctrl', 'backspace')
-    hopmsg = '::hop ' + str(new_world)
-    pyautogui.typewrite(hopmsg, .03)
-    pyautogui.press('enter')
+    while new_world == world:
+        new_world = random.choice(worlds)
+    pyautogui.keyDown('ctrl', _pause=False)                      # clear anything half-typed
+    time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.25, mood=False))
+    pyautogui.press('backspace', _pause=False)
+    time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.2, mood=False))
+    pyautogui.keyUp('ctrl', _pause=False)
+    time.sleep(human_wait(0.2, 0.4, lo=0.08, hi=0.6, mood=False))
+    human_type('::hop ' + str(new_world))
+    time.sleep(human_wait(0.25, 0.5, lo=0.08, hi=1.0, mood=False))  # check it, then Enter
+    pyautogui.press('enter', _pause=False)
+    log_event('hop', new_world)
+    say(f'Hopping to world {new_world}')
+    return new_world
 
 def screen_Image(left=0, top = 0, right=800, bottom=800, name='screenshot.png'):  # Takes image and gives a name
     # print('Starting screen_image')
@@ -1189,11 +1232,13 @@ def click_color_bgr_in_region(
     post_click_sleep=(0.01, 0.011),
     debug=False,
     use_hsv=True,
-    click = True
-        # set True if BGR path is flaky
+    click = True,
+    dark_ok=False
 ):
     """
     Find a blob of the target color in the region and click its centroid.
+    dark_ok: also match darker shades of the same colour (where two highlights
+    overlap, the outline comes out darker).
     Returns (ok: bool, info: dict). Writes dbg images when debug=True.
     """
     ensure_client_foreground()
@@ -1215,6 +1260,8 @@ def click_color_bgr_in_region(
             h_lo, h_hi = tH - h_tol, tH + h_tol
             s_lo, s_hi = max(0, tS - s_tol), min(255, tS + s_tol)
             v_lo, v_hi = max(0, tV - v_tol), min(255, tV + v_tol)
+            if dark_ok:
+                v_lo = min(v_lo, int(tV * 0.45))   # e.g. yellow (0,255,255) -> (4,143,143) still matches
 
             img_hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
             if h_lo < 0:
@@ -1639,11 +1686,12 @@ def pick_inv_slot(slots, label=''):
     return slot
 
 
-def drift_toward_color(target_bgr, region=SEARCH_REGION, onto=False):
+def drift_toward_color(target_bgr, region=SEARCH_REGION, onto=False, dark_ok=False):
     """Pre-move toward a highlighted object, getting ready for the next click.
     onto=True: hover right on it (a point inside the highlight), like waiting on the
     banker when you're paying attention. Otherwise stop loosely short of it."""
-    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, max_tries=1)
+    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, max_tries=1,
+                                         dark_ok=dark_ok)
     if not ok or 'click_x' not in info:
         return False
     x0, y0 = get_client_origin()
@@ -1694,7 +1742,8 @@ def describe_habits():
     total = sum(SPACE_WEIGHTS.values())
     space = ', '.join(f'{n}x {w / total:.0%}' for n, w in SPACE_WEIGHTS.items())
     return (f'close bank mostly with {CLOSE_HABIT}; multi-click {spam}; space {space}; '
-            f'misclick rate {MISCLICK_RATE:.1%}; {describe_screens()}')
+            f'misclick rate {MISCLICK_RATE:.1%}; drop order {_DROP_HABIT.replace("_", " ")}; '
+            f'{describe_screens()}')
 
 
 def _press(button='left'):
@@ -1798,14 +1847,15 @@ def _point_outside_bbox(bbox, region, x0, y0):
     return x0 + rx + px, y0 + ry + py
 
 
-def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label=''):
+def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label='', dark_ok=False):
     """
     Find a highlighted object, move to it and click it.
     spam: click 1-4 times by habit.  miss: sometimes click the floor just beside it
     first (you may take a step), then re-find it and click it properly.
+    dark_ok: also match darker shades (overlapping highlights).
     Returns False if the object wasn't found.
     """
-    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False)
+    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
     if not ok or 'click_x' not in info:
         return False
     x0, y0 = get_client_origin()
@@ -1816,7 +1866,7 @@ def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label
         human_click()
         log_event('misclick', detail=f'{label} (floor beside it)')
         _notice_miss()
-        ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False)
+        ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
         if not ok or 'click_x' not in info:
             return False
 
@@ -2364,6 +2414,122 @@ def started_watch(slots):
     return changed
 
 
+def inv_change_watch(slots, need='all'):
+    """
+    Returns a check for several inventory slots at once (one screenshot per check).
+    need='all': True once EVERY slot has clearly changed (e.g. every salvage sorted,
+    whatever order the game does them in). need='any': True once any slot changed.
+    A slot counts as changed after two checks in a row show it; a changed slot stays
+    changed. Slots under the mouse pointer are skipped (the VM screenshot shows the
+    pointer). check.changed is the set of slots seen changing so far.
+    """
+    slots = list(dict.fromkeys(s_ for s_ in slots if 0 <= s_ < len(inventory_spots)))
+    before, streak, changed = {}, {}, set()
+
+    def near_pointer(slot):
+        mx, my = pyautogui.position()
+        x1, x2, y1, y2 = inventory_spots[slot]
+        return abs(mx - (x1 + x2) / 2) < 45 and abs(my - (y1 + y2) / 2) < 40
+
+    def check():
+        if not slots:
+            return need == 'all'
+        img, left, top = _inventory_shot()
+        for slot in slots:
+            if slot in changed:
+                continue
+            if near_pointer(slot):
+                streak[slot] = 0
+                continue
+            x1, x2, y1, y2 = inventory_spots[slot]
+            now = img[int(y1) - top:int(y2) - top, int(x1) - left:int(x2) - left].astype(np.int16)
+            if slot not in before:
+                before[slot] = now
+                continue
+            share = float((np.abs(now - before[slot]).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
+            streak[slot] = streak.get(slot, 0) + 1 if share > SLOT_CHANGE_SHARE else 0
+            if streak[slot] >= 2:
+                changed.add(slot)
+        return bool(changed) if need == 'any' else len(changed) == len(slots)
+
+    check.changed = changed
+    check()                                       # 'before' pictures
+    return check
+
+
+# ---------------------------------------------------------------- dropping
+# Orders a person might drop a full inventory in (slot = row * 4 + column).
+def _drop_orders():
+    rows = [[r * 4 + c for c in range(4)] for r in range(7)]
+    cols = [[r * 4 + c for r in range(7)] for c in range(4)]
+    return {
+        'rows':          [s_ for row in rows for s_ in row],
+        'snake_rows':    [s_ for i, row in enumerate(rows) for s_ in (row if i % 2 == 0 else row[::-1])],
+        'columns':       [s_ for col in cols for s_ in col],
+        'snake_columns': [s_ for i, col in enumerate(cols) for s_ in (col if i % 2 == 0 else col[::-1])],
+        'pairs':         [r * 4 + c for r in range(7) for c in (0, 1)] + [r * 4 + c for r in range(7) for c in (2, 3)],
+    }
+
+
+DROP_ORDERS = _drop_orders()
+_DROP_BASE = {'rows': 35, 'snake_rows': 15, 'columns': 15, 'snake_columns': 10, 'pairs': 25}
+_DROP_HABIT = random.choices(list(_DROP_BASE), weights=[w * random.uniform(0.6, 1.4) for w in _DROP_BASE.values()])[0]
+DROP_SKIP_CHANCE = 0.015 * random.uniform(0.6, 1.4)   # skip a slot now and then; picked up after
+
+
+def _drop_pass(slots, order_name):
+    """One shift-drop pass over `slots` in the given order. Returns how many were clicked."""
+    wanted = set(slots)
+    order = [s_ for s_ in DROP_ORDERS[order_name] if s_ in wanted]
+    clicked = 0
+    pyautogui.keyDown('shift', _pause=False)
+    try:
+        time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.3, mood=False))
+        for slot in order:
+            if random.random() < DROP_SKIP_CHANCE:
+                log_event('drop_skip', slot)
+                continue
+            x1, x2, y1, y2 = inventory_spots[slot]
+            human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2), .08, .22)
+            time.sleep(human_wait(0.035, 0.4, lo=0.01, hi=0.15, mood=False))   # settle
+            _press()
+            clicked += 1
+            if random.random() < 0.04:                                       # tiny hesitation
+                time.sleep(human_wait(0.35, 0.5, lo=0.15, hi=1.2, mood=False))
+    finally:
+        time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.2, mood=False))
+        pyautogui.keyUp('shift', _pause=False)
+    return clicked
+
+
+def shift_drop(keep=()):
+    """
+    Drop everything in the inventory except the `keep` slots (needs the game's
+    shift-click drop setting on). Uses this session's drop order most of the time,
+    sometimes another one. Afterwards it checks the inventory and drops anything that
+    was skipped or missed (up to 2 more passes). Returns the slots it couldn't drop.
+    """
+    keep = set(keep)
+    targets = [s_ for s_ in occupied_slots() if s_ not in keep]
+    if not targets:
+        return []
+    order = _DROP_HABIT if random.random() < 0.8 else random.choice(list(DROP_ORDERS))
+    say(f'Dropping {len(targets)} items ({order.replace("_", " ")})')
+    log_event('drop', len(targets), order)
+    _drop_pass(targets, order)
+    left = targets
+    for _ in range(2):
+        hwait(0.7, 0.3, lo=0.4, hi=1.6)                  # items vanish on the next tick
+        left = [s_ for s_ in occupied_slots() if s_ in set(targets)]
+        if not left:
+            return []
+        say(f'{len(left)} item(s) still there - dropping them')
+        log_event('drop_cleanup', len(left))
+        _drop_pass(left, 'rows')
+    hwait(0.7, 0.3, lo=0.4, hi=1.6)
+    return [s_ for s_ in occupied_slots() if s_ in set(targets)]
+
+
 def _refocus_click():
     """Click a blank gap in the inventory, like clicking back into the game window."""
     slot = random.randrange(len(inventory_spots))
@@ -2440,7 +2606,7 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
 
 def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
                     resume=None, max_resumes=3, finish_slot=None,
-                    start_slots=None, restart=None, action_secs=None):
+                    start_slots=None, restart=None, action_secs=None, start_watch=None):
     """
     Wait out a processing action like a person: jittered length, idle fidgets,
     optional drift toward drift_bgr near the end, and an occasional distracted pause.
@@ -2457,6 +2623,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
     action. If none of them changes within about two actions' time, nothing is being made
     (e.g. a click didn't register), so we redo the action with restart(), like a person
     noticing nothing happened. Up to 2 redos; then returns 'not_started' right away.
+    start_watch (optional): makes the start check instead of started_watch(start_slots).
     Otherwise returns 'done'.
     """
     if finish_slot is not None:
@@ -2469,7 +2636,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
     remaining = expected
     if start_slots and restart is not None and action_secs:
         for attempt in range(3):
-            started = started_watch(start_slots)
+            started = (start_watch or started_watch)(start_slots)
             t0 = time.time()
             if idle_wait(action_secs * 2 + 2.5, done_check=started, mode='still'):
                 remaining = max(0.0, remaining - (time.time() - t0))
@@ -2506,7 +2673,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
 
     if done_check is not None and done_check():
         log_event('finished_early')
-        say('Batch finished (last slot changed)')
+        say('Batch finished early (the inventory shows it is done)')
     if random.random() < 0.04:                       # occasionally "distracted"
         t = hwait(6, 0.5, lo=3, hi=20)
         log_event('distracted', round(t, 1))
@@ -2603,16 +2770,28 @@ class SessionLog:
         fixes = sum(n for (e, _), n in c.items() if e in ('select_retry', 'use_retry', 'clear_selection'))
         if fixes:
             lines.append(f"Clicks that didn't take and were fixed (selection checks): {fixes}")
-        lines.append(f"Batches finished early (last slot changed): {c[('finished_early', '')]}, "
-                     f"bank reopened after an unnoticed miss: "
-                     f"{sum(n for (event, _), n in c.items() if event == 'reopen_bank')}")
+        reopened = sum(n for (event, _), n in c.items() if event == 'reopen_bank')
+        lines.append(f"Batches finished early (inventory showed it was done): {c[('finished_early', '')]}"
+                     + (f", bank reopened after an unnoticed miss: {reopened}" if reopened else ''))
         lines.append(f"Multi-clicks: {multi}, multi-space presses: {spaces}, "
                      f"misclicks/near-misses corrected: {misses}")
         resumed = sum(n for (event, detail), n in c.items()
                       if event == 'interrupted' and detail.startswith('resume'))
         if resumed:
             lines.append(f"Level-up interruptions resumed: {resumed}")
-        lines.append(f"Bank closed with Escape: {c[('close_bank', 'escape')]}, X button: {c[('close_bank', 'x')]}")
+        if c[('close_bank', 'escape')] or c[('close_bank', 'x')]:
+            lines.append(f"Bank closed with Escape: {c[('close_bank', 'escape')]}, X button: {c[('close_bank', 'x')]}")
+        hops = sum(n for (e, _), n in c.items() if e == 'hop')
+        if hops:
+            lines.append(f"World hops: {hops}, wreck found right after a hop: {c[('wreck_found', '')]}")
+        sorts = sum(n for (e, _), n in c.items() if e == 'sort')
+        if sorts:
+            lines.append(f"Inventories sorted: {sorts} ({self.totals['sort']} salvage), "
+                         f"items dropped: {self.totals['drop']}, missed drops picked up after: "
+                         f"{self.totals['drop_cleanup']}")
+        reclicks = sum(n for (e, _), n in c.items() if e == 'hook_reclick')
+        if reclicks:
+            lines.append(f"Hook clicked again after salvaging stalled: {reclicks}")
         ge_visits = sum(n for (event, _), n in c.items() if event == 'ge_visit')
         if ge_visits:
             lines.append(f"Grand Exchange checks during breaks: {ge_visits}")
