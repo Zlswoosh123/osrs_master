@@ -599,6 +599,8 @@ LOGOUT_ON_LONG_BREAK_CHANCE = 0.5           # share of long breaks spent logged 
 RELOGIN_WAITS_MIN = [0, 1, 3, 10]           # minutes to wait before each log-back-in attempt
 
 _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
+    ('members_world', 'login_members_world.png',  (240, 200, 600, 250)),   # "You need a members' account..."
+    ('world_select',  'world_select.png',         (20, 20, 180, 60)),      # the world list
     ('login_message', 'login_ok_button.png',      (330, 290, 505, 375)),
     ('login_failed',  'login_try_again.png',      (330, 300, 505, 380)),
     ('welcome',      'welcome_click_to_play.png', (360, 330, 545, 400)),
@@ -609,7 +611,8 @@ _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
 
 
 def game_state():
-    """'login_message' (a message with an Ok button, e.g. disconnected), 'login_failed'
+    """'members_world' (free account on a members world), 'world_select' (the world list),
+    'login_message' (a message with an Ok button, e.g. disconnected), 'login_failed'
     ('Failed to login. Please try again.', i.e. no connection), 'welcome', 'login',
     'logout_panel' (in game, logout tab open), 'in_game' or 'unknown'."""
     for state, image, (left, top, right, bottom) in _STATE_IMAGES:
@@ -677,7 +680,7 @@ def ensure_logged_in():
             hwait(1.0, 0.5, lo=0.4, hi=4.0)
             move_mouse(*TRY_AGAIN_SPOT, click=True)
             wait_for(lambda: game_state() == 'login', timeout=6, poll=(0.4, 0.8))
-        if game_state() in ('login', 'welcome') and login():
+        if game_state() in ('login', 'welcome', 'members_world', 'world_select') and login():
             hwait(1.0, 0.4, lo=0.5, hi=3.0)
             return None
     _save_unknown_screen('could_not_log_in')
@@ -794,6 +797,52 @@ def open_inventory():
     say('Opened the inventory (F1, then Escape)')
 
 
+SWITCH_WORLD_SPOT = (360, 472, 292, 318)     # "Switch World" on the members-world message
+# World list (measured on your screenshot): two columns of 21 rows, 19px apart from y=87.
+# Free worlds have a silver number badge, members worlds a gold one.
+WORLD_ROWS_Y0, WORLD_ROW_H, WORLD_ROWS = 87, 19, 21
+WORLD_COLS = [  # (badge x1, badge x2, click x1, click x2) per column
+    (38, 62, 130, 290),
+    (317, 341, 405, 570),
+]
+
+
+def free_world_rows():
+    """Clickable spots (x1, x2, y1, y2) of the free worlds showing in the world list."""
+    shot = np.array(pyautogui.screenshot(region=(0, 0, 600, WORLD_ROWS_Y0 + WORLD_ROW_H * WORLD_ROWS)).convert('RGB')).astype(int)
+    spots = []
+    for bx1, bx2, cx1, cx2 in WORLD_COLS:
+        for k in range(WORLD_ROWS):
+            y = WORLD_ROWS_Y0 + WORLD_ROW_H * k
+            badge = shot[y - 5:y + 5, bx1:bx2]
+            colour = (badge.max(axis=2) - badge.min(axis=2)).mean()   # gold ~40, silver ~0
+            if colour < 15 and badge.mean() > 50:
+                spots.append((cx1, cx2, y - 5, y + 5))
+    return spots
+
+
+def switch_to_free_world():
+    """Free account on a members world: 'Switch World', pick a free world from the list.
+    Returns True once back on the login screen."""
+    say('Members world with a free account - switching to a free world')
+    log_event('members_world')
+    hwait(1.0, 0.5, lo=0.4, hi=3.0)                     # read the message
+    move_mouse(*SWITCH_WORLD_SPOT, click=True)
+    if not wait_for(lambda: game_state() == 'world_select', timeout=6, poll=(0.4, 0.7)):
+        say('World list did not open')
+        return False
+    hwait(1.2, 0.5, lo=0.5, hi=4.0)                     # look over the list
+    spots = free_world_rows()
+    if not spots:
+        say('No free worlds on this page of the list')
+        _save_unknown_screen('no_free_world')
+        return False
+    spot = random.choice(spots)
+    move_mouse(*spot, click=True)
+    log_event('free_world_picked', detail=str(spot))
+    return wait_for(lambda: game_state() in ('login', 'welcome'), timeout=8, poll=(0.4, 0.7))
+
+
 def login():
     """From the login screen: 'Play Now', then 'CLICK HERE TO PLAY'. Returns True once
     back in the game."""
@@ -803,13 +852,24 @@ def login():
             return True
         if state in ('login_message', 'login_failed'):
             return False                              # ensure_logged_in() deals with messages
+        if state in ('members_world', 'world_select'):
+            if state == 'world_select' or switch_to_free_world():
+                if game_state() == 'world_select':      # e.g. opened by hand: pick a free world
+                    spots = free_world_rows()
+                    if spots:
+                        move_mouse(*random.choice(spots), click=True)
+                        wait_for(lambda: game_state() in ('login', 'welcome'), timeout=8, poll=(0.4, 0.7))
+            continue
         if state == 'login':
             say('Logging in (Play Now)')
             move_mouse(*PLAY_NOW_SPOT, click=True)
-            if not wait_for(lambda: game_state() in ('welcome', 'in_game'), timeout=25, poll=(0.5, 1.0)):
+            if not wait_for(lambda: game_state() in ('welcome', 'in_game', 'members_world'),
+                            timeout=25, poll=(0.5, 1.0)):
                 say('Welcome screen did not appear - trying again')
                 continue
             state = game_state()
+            if state == 'members_world':
+                continue                              # handled at the top of the loop
         if state == 'welcome':
             hwait(1.2, 0.5, lo=0.5, hi=4.0)          # glance at the welcome screen
             move_mouse(*CLICK_TO_PLAY_SPOT, click=True)
