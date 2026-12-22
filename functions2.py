@@ -2153,30 +2153,37 @@ def bank_is_open():
     return False
 
 
-def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
+def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
     """Click the banker (by habit 1-4 times, rarely missing first) and wait until the
-    bank is open. Returns False if it never opens."""
+    bank is open. If it isn't open after all that (or it looked open and then wasn't),
+    click the banker again, like a person would - up to `attempts` rounds. Returns False
+    only if it never opens."""
     if bank_is_open():
         return True                                  # already open
     say('Opening bank')
-    failsafe = 0
-    click_object(bank_bgr, region, spam=True, miss=True, label='banker')
-    while not bank_is_open() and failsafe < 20:
-        hwait(1.0, 0.3, lo=0.6, hi=2.0)             # poll while walking to the bank
-        failsafe += 1
-        if failsafe == 10:
-            say('Bank still closed after ~10s, clicking banker again')
-            click_object(bank_bgr, region, spam=True, label='banker retry')
-    hwait(0.6, 0.35, lo=0.3, hi=2.0)                # react to the bank opening
-    # A few looks, not one: a single unlucky reading shouldn't end the run
-    opened = wait_for(bank_is_open, timeout=3, poll=(0.4, 0.7))
-    if opened:
-        say('Bank open')
-    else:
-        path = _save_unknown_screen('bank_failed')
-        scores = ', '.join(f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None)
-        log_event('bank_failed', detail=f'{scores}; {path}')
-    return opened
+    for attempt in range(attempts):
+        if attempt:
+            say(f'Bank still not open - clicking the banker again ({attempt + 1}/{attempts})')
+            log_event('bank_reopen_try', attempt + 1, ', '.join(
+                f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None))
+            hwait(0.8, 0.4, lo=0.3, hi=2.5)
+        failsafe = 0
+        click_object(bank_bgr, region, spam=True, miss=(attempt == 0), label='banker')
+        while not bank_is_open() and failsafe < 20:
+            hwait(1.0, 0.3, lo=0.6, hi=2.0)         # poll while walking to the bank
+            failsafe += 1
+            if failsafe == 10:
+                say('Bank still closed after ~10s, clicking banker again')
+                click_object(bank_bgr, region, spam=True, label='banker retry')
+        hwait(0.6, 0.35, lo=0.3, hi=2.0)            # react to the bank opening
+        # A few looks, not one: a single unlucky reading shouldn't end the run
+        if wait_for(bank_is_open, timeout=3, poll=(0.4, 0.7)):
+            say('Bank open')
+            return True
+    path = _save_unknown_screen('bank_failed')
+    scores = ', '.join(f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None)
+    log_event('bank_failed', detail=f'{scores}; {path}')
+    return False
 
 
 def _inventory_shot():
