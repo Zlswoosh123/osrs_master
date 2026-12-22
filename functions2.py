@@ -1792,23 +1792,63 @@ HOVER_ONTO_CHANCE = {'focused': 0.7, 'distracted': 0.2}   # pre-move right onto 
 REFOCUS_CLICK_CHANCE = 0.4                       # after the other screen, click a blank inventory gap
 
 
+SLOT_CHANGE_SHARE = 0.12     # share of the slot's pixels that must change clearly (12%)
+SLOT_CHANGE_PIXEL = 40       # how much a pixel must change (0-255) to count
+_slot_debug_saved = [0]
+
+
 def slot_watch(slot):
     """
-    Returns a check that becomes True once inventory `slot` looks different from now.
+    Returns a check that becomes True once inventory `slot` clearly looks different.
     The game works through items in inventory order, so when the LAST slot of a batch
-    changes (item used up or turned into the product), the batch is finished.
+    changes (item used up, or turned into the product), the batch is finished.
+
+    Made robust against false alarms and misses:
+      - compares colour, not just brightness (raw -> cooked often keeps the brightness)
+      - counts how many pixels clearly changed, instead of an average that a small
+        change can't move much
+      - ignores checks while the mouse is on or next to that slot (hover effects)
+      - takes its 'before' picture only once the mouse is away from the slot
+      - needs the change on two checks in a row
     """
     x1, x2, y1, y2 = inventory_spots[slot]
     box = (int(x1), int(y1), int(x2 - x1), int(y2 - y1))
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    state = {'before': None, 'streak': 0, 'last_share': 0.0}
 
     def grab():
-        return np.array(pyautogui.screenshot(region=box).convert('L'), dtype=np.int16)
+        return np.array(pyautogui.screenshot(region=box).convert('RGB'), dtype=np.int16)
 
-    before = grab()
+    def mouse_near():
+        mx, my = pyautogui.position()
+        return abs(mx - cx) < 45 and abs(my - cy) < 40
 
     def changed():
-        return float(np.abs(grab() - before).mean()) > 18
+        if mouse_near():
+            state['streak'] = 0
+            return False
+        now = grab()
+        if state['before'] is None:
+            state['before'] = now
+            return False
+        share = float((np.abs(now - state['before']).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
+        state['last_share'] = share
+        state['streak'] = state['streak'] + 1 if share > SLOT_CHANGE_SHARE else 0
+        if state['streak'] >= 2:
+            if _slot_debug_saved[0] < 5:          # keep a few before/after pictures to check
+                _slot_debug_saved[0] += 1
+                os.makedirs('logs', exist_ok=True)
+                stamp = time.strftime('%H%M%S')
+                Image.fromarray(state['before'].astype(np.uint8)).resize((box[2] * 4, box[3] * 4)).save(
+                    f'logs/slot{slot}_{stamp}_before.png')
+                Image.fromarray(now.astype(np.uint8)).resize((box[2] * 4, box[3] * 4)).save(
+                    f'logs/slot{slot}_{stamp}_after.png')
+            log_event('slot_changed', round(share, 2), f'slot {slot}')
+            return True
+        return False
 
+    say(f'Watching inventory slot {slot} for the batch to finish')
+    changed()                                     # take the 'before' picture now if we can
     return changed
 
 
