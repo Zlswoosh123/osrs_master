@@ -2457,7 +2457,8 @@ def inv_change_watch(slots, need='all'):
     whatever order the game does them in). need='any': True once any slot changed.
     A slot counts as changed after two checks in a row show it; a changed slot stays
     changed. Slots under the mouse pointer are skipped (the VM screenshot shows the
-    pointer). check.changed is the set of slots seen changing so far.
+    pointer). check.changed is the set of slots seen changing so far, check.last_change
+    when the latest one was first seen, check.shares the last measured change per slot.
     """
     slots = list(dict.fromkeys(s_ for s_ in slots if 0 <= s_ < len(inventory_spots)))
     before, streak, changed = {}, {}, set()
@@ -2484,11 +2485,17 @@ def inv_change_watch(slots, need='all'):
                 continue
             share = float((np.abs(now - before[slot]).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
             streak[slot] = streak.get(slot, 0) + 1 if share > SLOT_CHANGE_SHARE else 0
+            check.shares[slot] = round(share, 3)
             if streak[slot] >= 2:
                 changed.add(slot)
+                check.last_change = time.time()
         return bool(changed) if need == 'any' else len(changed) == len(slots)
 
     check.changed = changed
+    check.last_change = None
+    check.shares = {}
+    check.before = before
+    check.slots = slots
     check()                                       # 'before' pictures
     return check
 
