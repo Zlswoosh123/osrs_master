@@ -99,6 +99,8 @@ def salvage_until_full():
         if now < st['next']:
             return False
         st['next'] = now + random.uniform(1.5, 3.0)       # don't stare: look every couple of seconds
+        if not f2.inventory_tab_open():
+            f2.ensure_inventory()
         count = len(f2.occupied_slots())
         if count != st['count']:
             st['count'], st['changed'] = count, now
@@ -200,6 +202,7 @@ def save_unchanged(watch, left):
 def sort_inventory():
     """Sort all salvage at the station. Returns (result, slots, how many got sorted):
     result is 'done', 'not_started', 'nothing' or 'no_station'."""
+    f2.ensure_inventory()
     slots = salvage_slots()
     if not slots:
         return 'nothing', [], 0
@@ -349,6 +352,9 @@ if __name__ == "__main__":
                 reason = problem
                 break
 
+            if not f2.ensure_inventory():           # e.g. the world list after a hop
+                reason = 'could not get the inventory to show'
+                break
             occupied = f2.occupied_slots()
             if keep_start is None:
                 keep_start = [k for k in KEEP if k in occupied]
@@ -386,7 +392,7 @@ if __name__ == "__main__":
                 world = f2.hop_worlds(world)
                 hops_in_row += 1
                 f2.hwait(6, 0.25, lo=4, hi=11)            # loading
-                f2.open_inventory()                       # hopping leaves the world list showing
+                f2.ensure_inventory()                     # hopping leaves the world list showing
                 if f2.wait_for(wreck_visible, timeout=random.uniform(3, 6), poll=(0.4, 0.9)):
                     hops_in_row = 0
                     reclicks = 0

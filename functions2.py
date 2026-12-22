@@ -701,6 +701,38 @@ def logout():
     return False
 
 
+INV_TAB_AREA = (691, 747, 720, 776)   # the backpack tab button (left, top, right, bottom)
+
+
+def inventory_tab_open():
+    """True if the inventory tab is the one showing: its button gets a dark red
+    background when selected. Measured on 6 of your screenshots: 115-265 red pixels
+    when selected, 0 when another panel (e.g. the world list after a hop) is open."""
+    left, top, right, bottom = INV_TAB_AREA
+    x0, y0 = get_client_origin()
+    shot = pyautogui.screenshot(region=(int(x0 + left), int(y0 + top), right - left, bottom - top))
+    px = np.array(shot.convert('RGB')).astype(int)
+    r, g, b = px[..., 0], px[..., 1], px[..., 2]
+    return int(((r >= 50) & (r > 2 * g) & (r > 2 * b) & (g < 55)).sum()) >= 40
+
+
+def ensure_inventory(tries=3):
+    """Make sure the inventory is showing (hopping opens the world list, for one).
+    Escape is your inventory key; F1 first if Escape alone didn't do it. Returns True
+    once it's showing."""
+    for attempt in range(tries):
+        if inventory_tab_open():
+            return True
+        say('Inventory not showing - opening it')
+        log_event('inventory_hidden', attempt + 1)
+        if attempt == 0:
+            pyautogui.press('escape')
+            time.sleep(human_wait(0.5, 0.3, lo=0.3, hi=1.2, mood=False))
+        else:
+            open_inventory()
+    return inventory_tab_open()
+
+
 def open_inventory():
     """The inventory is closed after logging in. Your keybinds: F1 opens another tab, then
     Escape opens the inventory. Pressing F1 first means Escape can't accidentally close an
@@ -2565,6 +2597,10 @@ def shift_drop(keep=()):
     was skipped or missed (up to 2 more passes). Returns the slots it couldn't drop.
     """
     keep = set(keep)
+    if not ensure_inventory():
+        say('Inventory is not showing - not dropping anything')
+        log_event('drop_blocked')
+        return [s_ for s_ in occupied_slots() if s_ not in keep]
     targets = [s_ for s_ in occupied_slots() if s_ not in keep]
     if not targets:
         return []
@@ -2575,6 +2611,8 @@ def shift_drop(keep=()):
     left = targets
     for _ in range(2):
         hwait(0.7, 0.3, lo=0.4, hi=1.6)                  # items vanish on the next tick
+        if not ensure_inventory():
+            return [s_ for s_ in targets]
         left = [s_ for s_ in occupied_slots() if s_ in set(targets)]
         if not left:
             return []
