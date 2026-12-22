@@ -1403,7 +1403,7 @@ def expanding_color_search(color=BLUE_BGR, min_clicks = 1, max_clicks = 3):
 
 # =====================================================================
 #  SHARED SCRIPT HELPERS (banking, inventory slots, processing waits)
-#  Used by AIO_Crafting.py and AIO_Processing.py
+#  Used by AIO_Crafting.py and AIO_processing.py
 # =====================================================================
 
 TICK = 0.6  # seconds per game tick
@@ -1717,11 +1717,11 @@ def use_item_on_item(slots_a, slots_b, label=''):
     # 2. use it on B
     for attempt in range(3):
         move_mouse(*inventory_spots[b], click=True)
-        if _wait_selected(None, want=False):
+        if _wait_selected(a, want=False):
             bx, by = pyautogui.position()
             say(f'{label}: used slot {a} on slot {b} (clicked at {bx},{by})')
             return a, b
-        say(f'{label}: click on slot {b} did not take (slot {a} still selected) - clicking again')
+        say(f'{label}: click on slot {b} did not take (slot {a} still looks selected) - clicking again')
         log_event('use_retry', b, label)
         time.sleep(human_wait(0.3, 0.3, lo=0.15, hi=0.8, mood=False))
     say(f'{label}: could not use slot {a} on slot {b}')
@@ -1826,9 +1826,16 @@ def occupied_slots():
 def selected_slots():
     """Inventory slots whose item is selected ("Use"): the game draws a white outline
     around it. Unselected items have no pure-white pixels (checked on your screenshots:
-    0 in every slot), so a slot with a white outline stands out clearly."""
+    0 in every slot), so a slot with a white outline stands out clearly.
+    The mouse pointer is white too, and in the VM it shows up in screenshots, so the
+    area under the pointer is ignored (otherwise the item you just clicked looks
+    'selected' because the pointer is sitting on it)."""
     img, left, top = _inventory_shot()
-    return _slots_with(img.min(axis=2) >= 235, left, top, 15)
+    white = img.min(axis=2) >= 235
+    mx, my = pyautogui.position()
+    px, py = int(mx) - left, int(my) - top
+    white[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False   # pointer: hotspot, down-right
+    return _slots_with(white, left, top, 15)
 
 
 def clear_selection(tries=2):
@@ -1850,11 +1857,13 @@ def clear_selection(tries=2):
     return not selected_slots()
 
 
-def _wait_selected(slot, want=True, timeout=0.9):
-    """Wait until `slot` is (want=True) or nothing is (want=False) selected."""
+def _wait_selected(slot, want=True, timeout=1.6):
+    """Wait until `slot` is (want=True) or is no longer (want=False) selected.
+    Starts checking after ~0.25s and allows for the game's up-to-0.6s tick delay."""
+    time.sleep(random.uniform(0.22, 0.3))
     if want:
         return wait_for(lambda: slot in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
-    return wait_for(lambda: not selected_slots(), timeout=timeout, poll=(0.12, 0.2))
+    return wait_for(lambda: slot not in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
 
 
 def deposit_all(max_tries=3):
