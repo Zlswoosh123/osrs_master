@@ -1244,16 +1244,18 @@ def hwait(median=0.9, sigma=0.35, lo=0.05, hi=8.0):
 def Image_count(object, image='inventshot.png', threshold=0.8,
                 left=624, top=465, right=814, bottom=737,
                 retries=5, retry_sleep=0.05, pad=2):
-
-    screen_Image(left, top, right, bottom, image)
-
-    # Minimal retry (not safe_open, just basic robustness)
+    """How many times images/<object> appears in a screen area.
+    The screenshot is used straight from memory. It used to be saved to images/<image>
+    and read back, and that read sometimes failed or got a stale file (a run died with
+    the bank open while this said 'closed'). <image> is now only kept for old callers."""
     img_rgb = None
     for _ in range(retries):
-        img_rgb = cv2.imread('images/' + image)
-        if img_rgb is not None:
+        try:
+            shot = ImageGrab.grab(bbox=(left, top, right, bottom))
+            img_rgb = cv2.cvtColor(np.asarray(shot.convert('RGB')), cv2.COLOR_RGB2BGR)
             break
-        time.sleep(retry_sleep)
+        except Exception:
+            time.sleep(retry_sleep)
     if img_rgb is None:
         return 0
 
@@ -2166,7 +2168,8 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION):
             say('Bank still closed after ~10s, clicking banker again')
             click_object(bank_bgr, region, spam=True, label='banker retry')
     hwait(0.6, 0.35, lo=0.3, hi=2.0)                # react to the bank opening
-    opened = bank_is_open()
+    # A few looks, not one: a single unlucky reading shouldn't end the run
+    opened = wait_for(bank_is_open, timeout=3, poll=(0.4, 0.7))
     if opened:
         say('Bank open')
     else:
