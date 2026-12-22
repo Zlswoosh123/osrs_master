@@ -2754,9 +2754,26 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
     return hit['dialog']
 
 
+def _wait_until_quiet(action_secs, max_wait=60):
+    """Wait until no inventory slot changes for about 1.5 actions. Returns how many
+    times it caught the inventory still changing (0 = it really was finished)."""
+    still_going = 0
+    end = time.time() + max_wait
+    while time.time() < end:
+        watch = inv_change_watch(occupied_slots(), 'any')
+        if not idle_wait(action_secs * 1.5 + 0.6, done_check=watch, poll=(0.25, 0.45), mode='still'):
+            break                                    # quiet: really finished
+        still_going += 1
+        if still_going == 1:
+            say('Inventory is still changing - not finished yet, waiting')
+            log_event('finish_not_quiet')
+    return still_going
+
+
 def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
                     resume=None, max_resumes=3, finish_slot=None,
-                    start_slots=None, restart=None, action_secs=None, start_watch=None):
+                    start_slots=None, restart=None, action_secs=None, start_watch=None,
+                    confirm_quiet=True):
     """
     Wait out a processing action like a person: jittered length, idle fidgets,
     optional drift toward drift_bgr near the end, and an occasional distracted pause.
@@ -2774,6 +2791,9 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
     (e.g. a click didn't register), so we redo the action with restart(), like a person
     noticing nothing happened. Up to 2 redos; then returns 'not_started' right away.
     start_watch (optional): makes the start check instead of started_watch(start_slots).
+    confirm_quiet: when the batch looks finished early, first make sure the inventory has
+    stopped changing (nothing processed for ~1.5 actions) before moving on, so a wrong
+    'finished' reading can't send us to the bank in the middle of a batch.
     Otherwise returns 'done'.
     """
     if finish_slot is not None:
@@ -2822,6 +2842,8 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
         resume()
 
     if done_check is not None and done_check():
+        if confirm_quiet and action_secs:
+            _wait_until_quiet(action_secs)
         log_event('finished_early')
         say('Batch finished early (the inventory shows it is done)')
     if random.random() < 0.04:                       # occasionally "distracted"

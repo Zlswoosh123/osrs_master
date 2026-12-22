@@ -237,7 +237,8 @@ def sort_inventory():
     result = f2.wait_processing(expected, done_check=sorting_stopped, slack=3 + 0.08 * expected,
                                 resume=resume_sort, start_slots=slots, restart=resume_sort,
                                 action_secs=per + 2 * f2.TICK,   # + a couple of ticks to walk over
-                                start_watch=lambda sl: f2.inv_change_watch(sl, 'any'))
+                                start_watch=lambda sl: f2.inv_change_watch(sl, 'any'),
+                                confirm_quiet=False)    # sorting_stopped already waits for quiet
     nothing_left = SORT['nothing_left']
     if result == 'done' and not done() and not nothing_left:
         # Sorting stopped (or the timer ran out) but some slots never looked different.
