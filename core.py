@@ -58,7 +58,9 @@ def findWindow(data):  # find window name returns PID of the window
     
 def getWindow(data):  # find window name returns PID of the window
     global hwnd
-    hwnd = win32gui.FindWindow(None, data)
+    import os
+    # With several clients open, the rotation runner says which one (OSRS_CLIENT_HWND)
+    hwnd = int(os.environ.get('OSRS_CLIENT_HWND') or 0) or win32gui.FindWindow(None, data)
     # hwnd = win32gui.GetForegroundWindow()860
     #print('findWindow:', hwnd)
     win32gui.SetActiveWindow(hwnd)

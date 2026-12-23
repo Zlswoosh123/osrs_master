@@ -1,0 +1,318 @@
+"""
+Account rotation: keep 2-3 RuneLite clients open (one per account, from the Jagex
+launcher) and let them take turns. Only one is ever logged in.
+
+    python rotate.py setup    # once per VM: name each client window, pick script + preset
+    python rotate.py          # run the rotation
+
+Each session: bring that account's client to the front (others minimized), run its
+script with its preset (no settings window), the script logs in, plays its session and
+logs out, then the next account in a fixed order. Clients are told apart by the account
+name on the welcome screen ("Play Now / <name>").
+
+Per account per day: at most DAILY_HOURS online (breaks included; the scripts' own
+real-time cap is lowered to what's left). An account whose session ends with a problem
+(not "run time reached" and the like) sits out the rest of the day.
+Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
+"""
+import csv
+import datetime
+import glob
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+
+import cv2
+import numpy as np
+import pyautogui
+import win32con
+import win32gui
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, 'rotation.json')
+STATE = os.path.join(HERE, 'rotation_state.json')
+ACCOUNTS_DIR = os.path.join(HERE, 'accounts')
+LOG_DIR = os.path.join(HERE, 'logs')
+NAME_AREA = (312, 296, 520, 318)        # the account name under "Play Now" (screen coords)
+NAME_MATCH = 0.9                        # same name ~1.0, different names <= 0.3 (measured)
+DAILY_HOURS = 10
+GAP_SECONDS = (20, 90)                  # short pause between sessions
+SCRIPTS = {                             # script -> its presets file
+    'AIO_Crafting.py': 'presets.json',
+    'AIO_Processing.py': 'processing_presets.json',
+    'salvaging.py': 'salvaging_presets.json',
+    'AIO_Gathering.py': 'gathering_presets.json',
+}
+GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
+
+
+def say(text):
+    print(f"[{time.strftime('%H:%M:%S')}] [rotation] {text}", flush=True)
+
+
+def rotation_log(event, account='', detail=''):
+    os.makedirs(LOG_DIR, exist_ok=True)
+    path = os.path.join(LOG_DIR, f"rotation_{datetime.date.today().isoformat()}.csv")
+    with open(path, 'a', newline='') as f:
+        csv.writer(f).writerow([time.strftime('%H:%M:%S'), event, account, detail])
+
+
+# ------------------------------------------------------------------ windows
+def runelite_windows():
+    """Top-level RuneLite client windows (not the launcher)."""
+    found = []
+
+    def handler(h, _):
+        title = win32gui.GetWindowText(h)
+        if win32gui.IsWindowVisible(h) and title.startswith('RuneLite') and 'Launcher' not in title:
+            found.append(h)
+    win32gui.EnumWindows(handler, None)
+    return sorted(found)
+
+
+def bring_to_front(hwnd, others=()):
+    """Show this client at 0,0 (the size the scripts use) and minimize the others."""
+    for h in others:
+        if h != hwnd and win32gui.IsWindow(h):
+            win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
+    win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
+    try:
+        pyautogui.press('alt')                  # lets Windows hand focus to another window
+        win32gui.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    time.sleep(1.5)                             # let it redraw
+
+
+def read_name_area():
+    left, top, right, bottom = NAME_AREA
+    shot = pyautogui.screenshot(region=(left, top, right - left, bottom - top))
+    return cv2.cvtColor(np.array(shot.convert('RGB')), cv2.COLOR_RGB2GRAY)
+
+
+def which_account(names):
+    """Name of the account on the welcome screen in front, or None."""
+    crop = read_name_area()
+    best, best_score = None, 0.0
+    for name in names:
+        t = cv2.imread(os.path.join(ACCOUNTS_DIR, f'{name}.png'), cv2.IMREAD_GRAYSCALE)
+        if t is None or t.shape != crop.shape:
+            continue
+        score = float(cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED)[0][0])
+        if score > best_score:
+            best, best_score = name, score
+    return best if best_score >= NAME_MATCH else None
+
+
+def to_welcome_screen(hwnd):
+    """Make sure this client is logged out (welcome / login screen). Returns the state."""
+    import functions2 as f2
+    f2.CLIENT_HWND = hwnd
+    state = f2.game_state()
+    if state in ('in_game', 'logout_panel'):
+        say('This client is logged in - logging it out first')
+        f2.logout()
+        state = f2.game_state()
+    return state
+
+
+def identify(names):
+    """{account name: window} for every open client showing a known name."""
+    mapping = {}
+    windows = runelite_windows()
+    for h in windows:
+        bring_to_front(h, windows)
+        to_welcome_screen(h)
+        name = which_account(names)
+        if name:
+            mapping[name] = h
+            say(f'Window {h} is {name}')
+        else:
+            say(f'Window {h}: no known account name on screen')
+    return mapping
+
+
+# ------------------------------------------------------------------ setup
+def choose(prompt, options):
+    for i, option in enumerate(options, 1):
+        print(f'  {i}. {option}')
+    while True:
+        answer = input(f'{prompt} (1-{len(options)}): ').strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1]
+
+
+def setup():
+    os.makedirs(ACCOUNTS_DIR, exist_ok=True)
+    windows = runelite_windows()
+    if not windows:
+        print('No RuneLite windows open. Open each account from the Jagex launcher first.')
+        return
+    print(f'Found {len(windows)} RuneLite window(s). Each one will come to the front in turn;')
+    print('it should be on the welcome screen (Play Now + account name).\n')
+    accounts = []
+    for h in windows:
+        bring_to_front(h, windows)
+        state = to_welcome_screen(h)
+        if state != 'welcome':
+            print(f'Window {h} is not on the welcome screen ({state}) - skipping it.')
+            continue
+        name = input('Account name shown under "Play Now" (blank = skip this window): ').strip()
+        if not name:
+            continue
+        cv2.imwrite(os.path.join(ACCOUNTS_DIR, f'{name}.png'), read_name_area())
+        print(f'Which script should {name} run?')
+        script = choose('Script', list(SCRIPTS))
+        try:
+            with open(os.path.join(HERE, SCRIPTS[script])) as f:
+                presets = sorted(json.load(f).get('presets', {}))
+        except Exception:
+            presets = []
+        if not presets:
+            print(f'No presets saved for {script} yet - run it by hand once, save a preset, then setup again.')
+            continue
+        preset = choose('Preset', presets)
+        accounts.append({'name': name, 'script': script, 'preset': preset})
+        print(f'  -> {name}: {script}, preset "{preset}"\n')
+    if not accounts:
+        print('Nothing set up.')
+        return
+    with open(CONFIG, 'w') as f:
+        json.dump({'accounts': accounts, 'daily_hours': DAILY_HOURS}, f, indent=2)
+    print(f'Saved {CONFIG}: rotation order is {", ".join(a["name"] for a in accounts)}.')
+    print('Edit that file to change the order, scripts, presets or daily_hours.')
+
+
+# ------------------------------------------------------------------ run
+def load_state(names):
+    today = datetime.date.today().isoformat()
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except Exception:
+        state = {}
+    if state.get('date') != today:              # new day: fresh hours, nobody benched
+        state = {'date': today, 'hours': {}, 'benched': {}, 'next': state.get('next', 0)}
+    for n in names:
+        state['hours'].setdefault(n, 0.0)
+    return state
+
+
+def save_state(state):
+    with open(STATE, 'w') as f:
+        json.dump(state, f, indent=2)
+
+
+def session_result(since):
+    """The stop reason from the newest session log written since `since`."""
+    logs = [p for p in glob.glob(os.path.join(LOG_DIR, '*.csv'))
+            if not os.path.basename(p).startswith('rotation_') and os.path.getmtime(p) >= since]
+    if not logs:
+        return None
+    path = max(logs, key=os.path.getmtime)
+    reason = None
+    with open(path, newline='') as f:
+        for row in csv.reader(f):
+            if len(row) >= 7 and row[4] == 'stop':
+                reason = row[6]
+    return reason
+
+
+def run_session(account, hwnd, hours_left):
+    env = dict(os.environ, OSRS_PRESET=account['preset'], OSRS_CLIENT_HWND=str(hwnd),
+               OSRS_MAX_HOURS=f'{hours_left:.2f}')
+    started = time.time()
+    say(f"Session: {account['name']} - {account['script']} \"{account['preset']}\" "
+        f"(up to {hours_left:.1f}h left today)")
+    rotation_log('session_start', account['name'], f"{account['script']} {account['preset']}")
+    code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env)
+    hours = (time.time() - started) / 3600
+    reason = session_result(started) or f'script exited with code {code}'
+    rotation_log('session_end', account['name'], f'{hours:.2f}h; {reason}')
+    say(f"{account['name']} done after {hours:.2f}h: {reason}")
+    return hours, reason
+
+
+def run():
+    try:
+        with open(CONFIG) as f:
+            config = json.load(f)
+    except Exception:
+        print('No rotation.json yet - run "python rotate.py setup" first.')
+        return
+    accounts = config['accounts']
+    names = [a['name'] for a in accounts]
+    cap = float(config.get('daily_hours', DAILY_HOURS))
+    say(f"Rotating {', '.join(names)} (fixed order, max {cap:g}h each per day)")
+    windows = identify(names)
+    missing = [n for n in names if n not in windows]
+    if missing:
+        say(f"Can't find a client for {', '.join(missing)} - they'll be skipped until found")
+
+    while True:
+        state = load_state(names)
+        ready = [a for a in accounts
+                 if a['name'] not in state['benched'] and cap - state['hours'][a['name']] >= 0.25]
+        if not ready:
+            tomorrow = datetime.datetime.combine(datetime.date.today() + datetime.timedelta(days=1),
+                                                 datetime.time(0, 5))
+            say(f'Every account is done for today - waiting until {tomorrow:%a %H:%M}')
+            rotation_log('all_done_today')
+            time.sleep(max(60, (tomorrow - datetime.datetime.now()).total_seconds()))
+            continue
+        # next in fixed order, skipping accounts that are done for the day
+        for step in range(len(accounts)):
+            account = accounts[(state['next'] + step) % len(accounts)]
+            if account in ready:
+                state['next'] = (accounts.index(account) + 1) % len(accounts)
+                break
+        save_state(state)                            # remember whose turn is next
+        name = account['name']
+        hwnd = windows.get(name)
+        if not hwnd or not win32gui.IsWindow(hwnd):
+            windows = identify(names)                # a client was reopened, or the handle changed
+            hwnd = windows.get(name)
+        if not hwnd:
+            say(f'No client found for {name} - skipping it today')
+            state['benched'][name] = 'client not found'
+            save_state(state)
+            continue
+
+        bring_to_front(hwnd, runelite_windows())
+        screen = to_welcome_screen(hwnd)
+        if screen == 'welcome' and which_account([name]) != name:
+            say(f'Window {hwnd} no longer shows {name} - looking again')
+            windows = identify(names)
+            continue
+
+        hours, reason = run_session(account, hwnd, cap - state['hours'][name])
+        state = load_state(names)
+        state['hours'][name] += hours
+        if reason.startswith('stopped by you'):
+            save_state(state)
+            say('Stopped by you - ending the rotation')
+            return
+        if not reason.startswith(GOOD_ENDINGS):
+            state['benched'][name] = reason
+            say(f'{name} sits out the rest of today ({reason})')
+        save_state(state)
+
+        if to_welcome_screen(hwnd) in ('in_game', 'logout_panel'):
+            say(f'{name} is still logged in - logging out')
+        gap = random.uniform(*GAP_SECONDS)
+        say(f'Next session in {gap:.0f}s')
+        time.sleep(gap)
+
+
+if __name__ == '__main__':
+    try:
+        if len(sys.argv) > 1 and sys.argv[1] == 'setup':
+            setup()
+        else:
+            run()
+    except KeyboardInterrupt:
+        say('Stopped by you (Ctrl+C)')

@@ -4,3 +4,7 @@
 venv/
 __pycache__/
 logs/
+# Per-VM account rotation (rotate.py)
+rotation.json
+rotation_state.json
+accounts/

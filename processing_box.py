@@ -276,6 +276,24 @@ def get_user_inputs():
     window.geometry(f"{width}x{height}+{x}+{y}")
 
     total_entry.focus_set()
+    # Started by the rotation runner: load the named preset and go, no window
+    auto_preset = os.environ.get("OSRS_PRESET")
+    if auto_preset:
+        if auto_preset not in presets:
+            print(f'Preset "{auto_preset}" not found in {PRESETS_FILE}')
+            window.destroy()
+            sys.exit(2)
+        apply_values(presets[auto_preset])
+        try:
+            result.update(parse_form())
+        except ValueError as error:
+            print(f'Preset "{auto_preset}" is not valid: {error}')
+            window.destroy()
+            sys.exit(2)
+        window.destroy()
+        print(f'Using preset "{auto_preset}"')
+        return result
+
     window.mainloop()
 
     # Window closed without pressing Start: stop instead of crashing later.

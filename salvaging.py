@@ -20,7 +20,7 @@ import salvaging_box as m   # shows the settings window when imported
 
 def gfindWindow(data):  # find window name returns PID of the window
     global hwnd
-    hwnd = win32gui.FindWindow(None, data)
+    hwnd = f2.client_window()      # the window the rotation runner picked, else by title
     win32gui.SetActiveWindow(hwnd)
     win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
 

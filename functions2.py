@@ -113,12 +113,23 @@ inv_region = (620, 460, 814, 737)
 
 # Shared window variables
 hwnd = None
+# With several RuneLite clients open (all titled "RuneLite"), the rotation runner tells
+# each script which window to drive. Unset = find the window by its title as before.
+CLIENT_HWND = int(os.environ.get('OSRS_CLIENT_HWND') or 0) or None
+
+
+def client_window(title=None):
+    """The game window to drive: the one the rotation runner picked, else by title."""
+    if CLIENT_HWND and win32gui.IsWindow(CLIENT_HWND):
+        return CLIENT_HWND
+    return win32gui.FindWindow(None, title or data[0]['Config']['client_title'])
+
 x_win, y_win, w_win, h_win = None, None, None, None
 
 def gfindWindow(data):
     global hwnd
 
-    hwnd = win32gui.FindWindow(None, data)
+    hwnd = client_window(data)
 
     if not hwnd:
         raise RuntimeError(f"Window not found: {data}")
@@ -198,7 +209,7 @@ except BaseException:
 def ensure_client_foreground():
     """Bring the client window to the front (best-effort; safe if it fails)."""
     try:
-        window = win32gui.FindWindow(None, data[0]['Config']['client_title'])
+        window = client_window()
         win32gui.ShowWindow(window, 5)
         win32gui.SetForegroundWindow(window)
         win32gui.SetActiveWindow(window)
@@ -215,7 +226,10 @@ def focus_game():
         title = data[0]['Config']['client_title'].lower()
 
         def game_has_focus():
-            return title in win32gui.GetWindowText(win32gui.GetForegroundWindow()).lower()
+            front = win32gui.GetForegroundWindow()
+            if CLIENT_HWND:
+                return front == CLIENT_HWND
+            return title in win32gui.GetWindowText(front).lower()
 
         if game_has_focus():
             return True
@@ -250,7 +264,7 @@ def get_client_origin():
         except Exception:
             # Win32 fallback
             try:
-                hwnd_local = win32gui.FindWindow(None, data[0]['Config']['client_title'])
+                hwnd_local = client_window()
                 l, t, r, b = win32gui.GetWindowRect(hwnd_local)
                 x_win, y_win, w_win, h_win = l, t, r - l, b - t
                 x0, y0 = x_win, y_win
@@ -426,6 +440,8 @@ def _move_off_client():
 # "Run duration" counts active time (long breaks push the end back). This is a hard stop
 # on real clock time, breaks included, because the game logs you out after 6 hours.
 MAX_REAL_HOURS = 5.5
+if os.environ.get('OSRS_MAX_HOURS'):          # the rotation runner's daily cap for this account
+    MAX_REAL_HOURS = min(MAX_REAL_HOURS, max(0.1, float(os.environ['OSRS_MAX_HOURS'])))
 RUN_STARTED = None
 
 
