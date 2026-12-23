@@ -2005,9 +2005,9 @@ def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label
                  stop_when=None):
     """
     Find a highlighted object, move to it and click it.
-    spam: click 1-4 times by habit.  miss: sometimes land beside it first, notice, then
-    re-find it and click it properly. The miss is a hover, not a click: beside a banker
-    there can be a GE clerk or another NPC, and clicking one opened the wrong window.
+    spam: click 1-4 times by habit.  miss: sometimes click the floor just beside it
+    first (you may take a step), then re-find it and click it properly. Beside a banker
+    that can hit a GE clerk: open_bank closes the GE window if that happens.
     dark_ok: also match darker shades (overlapping highlights).
     Returns False if the object wasn't found.
     """
@@ -2019,7 +2019,8 @@ def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label
     if miss and 'bbox' in info and random.random() < MISCLICK_RATE:
         mx, my = _point_outside_bbox(info['bbox'], region, x0, y0)
         human_move(mx, my)
-        log_event('near_miss', detail=f'{label} (landed beside it)')
+        human_click()
+        log_event('misclick', detail=f'{label} (floor beside it)')
         _notice_miss()
         ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
         if not ok or 'click_x' not in info:
@@ -2282,6 +2283,22 @@ def bank_is_open():
     return False
 
 
+def close_ge_window():
+    """If the Grand Exchange window is open (e.g. a misclick hit the GE clerk beside the
+    banker), close it with Escape. Only when it's really open: Escape with no window
+    open would close your inventory. Returns True if it closed one."""
+    if not ge_open():
+        return False
+    say('Grand Exchange window is open - closing it')
+    log_event('ge_window_closed')
+    hwait(0.6, 0.4, lo=0.25, hi=2.0)                # "oops"
+    focus_game()
+    pyautogui.press('escape')
+    wait_for(lambda: not ge_open(), timeout=2.5, poll=(0.3, 0.5))
+    hwait(0.4, 0.35, lo=0.2, hi=1.2)
+    return True
+
+
 def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
     """Click the banker (by habit 1-4 times, rarely missing first) and wait until the
     bank is open. If it isn't open after all that (or it looked open and then wasn't),
@@ -2293,11 +2310,7 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
     for attempt in range(attempts):
         if attempt:
             say(f'Bank still not open - clicking the banker again ({attempt + 1}/{attempts})')
-            # Something else may be open instead (e.g. the GE clerk's window): Escape closes
-            # it; with nothing open it just shows the inventory
-            focus_game()
-            pyautogui.press('escape')
-            hwait(0.5, 0.3, lo=0.3, hi=1.2)
+            close_ge_window()
             log_event('bank_reopen_try', attempt + 1, ', '.join(
                 f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None))
             hwait(0.8, 0.4, lo=0.3, hi=2.5)
@@ -2307,6 +2320,9 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
         while not bank_is_open() and failsafe < 20:
             hwait(1.0, 0.3, lo=0.6, hi=2.0)         # poll while walking to the bank
             failsafe += 1
+            if close_ge_window():                    # a misclick hit the GE clerk next door
+                click_object(bank_bgr, region, spam=True, label='banker', stop_when=bank_window_up)
+                continue
             if failsafe == 10:
                 say('Bank still closed after ~10s, clicking banker again')
                 click_object(bank_bgr, region, spam=True, label='banker retry', stop_when=bank_window_up)
