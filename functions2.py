@@ -3276,6 +3276,8 @@ class SessionLog:
             t = sorted(self.trip_times)
             lines.append(f'Trip time: avg {sum(t) / len(t):.1f}s, min {t[0]:.1f}s, max {t[-1]:.1f}s')
         lines.append(f"Short breaks: {c[('short_break', '')]} ({self.totals['short_break'] / 60:.1f} min total)")
+        if c[('pause', '')]:
+            lines.append(f"Paused by you: {c[('pause', '')]} times ({self.totals['resume'] / 60:.1f} min total)")
         lines.append(f"Long breaks: {c[('long_break', '')]} ({self.totals['long_break'] / 60:.1f} min total)")
         lines.append(f"Distracted pauses: {c[('distracted', '')]}, drifts toward target: {c[('drift', '')]}, "
                      f"trips to other screen: {c[('away', '')]}")
@@ -3339,7 +3341,74 @@ def start_session_log(script):
     """Call once at the start of a script. Everything after this gets logged."""
     global LOG
     LOG = SessionLog(script)
+    start_pause_hotkey()
     return LOG
+
+
+# ---------------------------------------------------------------- pause / take over
+# Ctrl+Shift+P asks the script to pause at its next safe point (between trips /
+# inventories, or while it's just waiting), so you can take over - trade items, move
+# things - without killing the run. Ctrl+Shift+P again resumes. Pressed before the
+# pause starts, it cancels the request. Paused time doesn't count toward the run time.
+PAUSE_HOTKEY = '<ctrl>+<shift>+p'
+_PAUSE = {'state': 'running'}           # running / requested / paused
+
+
+def _toggle_pause():
+    if _PAUSE['state'] == 'running':
+        _PAUSE['state'] = 'requested'
+        print(f"[{time.strftime('%H:%M:%S')}] Pause requested - pausing at the next safe point "
+              f"(Ctrl+Shift+P again to cancel)", flush=True)
+    elif _PAUSE['state'] == 'requested':
+        _PAUSE['state'] = 'running'
+        print(f"[{time.strftime('%H:%M:%S')}] Pause cancelled", flush=True)
+    else:
+        _PAUSE['state'] = 'running'          # pause_point() sees this and carries on
+
+
+def start_pause_hotkey():
+    try:
+        from pynput import keyboard
+        listener = keyboard.GlobalHotKeys({PAUSE_HOTKEY: _toggle_pause})
+        listener.daemon = True
+        listener.start()
+        print('Pause / take over: Ctrl+Shift+P (again to resume)')
+    except Exception as error:
+        print(f'Pause hotkey not available ({error!r}) - pip install pynput to enable it')
+
+
+def pause_requested():
+    return _PAUSE['state'] == 'requested'
+
+
+def pause_point():
+    """Call at safe points. If a pause was asked for, wait here until resumed.
+    Returns the seconds spent paused (0 if no pause)."""
+    if _PAUSE['state'] != 'requested':
+        return 0.0
+    _PAUSE['state'] = 'paused'
+    try:
+        pyautogui.keyUp('shift')                    # never leave a key held for you
+    except Exception:
+        pass
+    say('PAUSED - the game is yours. Press Ctrl+Shift+P to resume.')
+    log_event('pause')
+    try:
+        import winsound
+        winsound.MessageBeep()
+    except Exception:
+        pass
+    started = time.time()
+    while _PAUSE['state'] == 'paused':
+        time.sleep(0.3)
+    paused = time.time() - started
+    say(f'Resuming after {paused / 60:.1f} min - taking a fresh look first')
+    log_event('resume', round(paused))
+    global START_TAB
+    START_TAB = None                               # you may have changed bank tabs
+    focus_game()
+    hwait(1.0, 0.4, lo=0.4, hi=2.5)
+    return paused
 
 
 VERBOSE = True   # status lines while the script runs; set False for a quiet console

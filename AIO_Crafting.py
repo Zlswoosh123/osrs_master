@@ -117,6 +117,9 @@ if __name__ == "__main__":
 
     try:
         while True:
+            paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
+            if paused:
+                t_end += paused
             if trips <= 0:
                 reason = 'all trips done'
                 break

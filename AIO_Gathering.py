@@ -132,6 +132,9 @@ def gather():
 
     def check():
         now = time.time()
+        if f2.pause_requested():                          # pause now, not after the whole inventory
+            st['result'] = 'paused'
+            return True
         if now < st['next']:
             return False
         st['next'] = now + random.uniform(1.2, 2.5)       # look every couple of seconds
@@ -407,6 +410,11 @@ if __name__ == "__main__":
         if f2.in_game():
             f2.open_inventory()
         while True:
+            paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
+            if paused:
+                t_end += paused
+                keep_start = None                 # you may have moved things
+                run['container_used'] = False
             if time.time() >= t_end:
                 reason = 'run time reached'
                 break
@@ -523,4 +531,5 @@ if __name__ == "__main__":
                     f2.logout()
             except Exception as error:
                 print(f'Could not log out: {error!r}')
+        log.event('total', run['items'], 'items gathered')
         log.close(reason)

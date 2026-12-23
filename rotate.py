@@ -214,18 +214,81 @@ def save_state(state):
 
 
 def session_result(since):
-    """The stop reason from the newest session log written since `since`."""
+    """(stop reason, stats) from the newest session log written since `since`."""
     logs = [p for p in glob.glob(os.path.join(LOG_DIR, '*.csv'))
             if not os.path.basename(p).startswith('rotation_') and os.path.getmtime(p) >= since]
     if not logs:
-        return None
+        return None, {}
     path = max(logs, key=os.path.getmtime)
     reason = None
+    stats = {'trips': 0, 'break_s': 0.0, 'paused_s': 0.0, 'hops': 0, 'totals': {}}
     with open(path, newline='') as f:
-        for row in csv.reader(f):
-            if len(row) >= 7 and row[4] == 'stop':
-                reason = row[6]
-    return reason
+        for row in csv.DictReader(f):
+            event, value = row.get('event'), row.get('value') or ''
+            number = float(value) if value.replace('.', '', 1).isdigit() else 0.0
+            if event == 'stop':
+                reason = row.get('detail')
+            elif event == 'trip_end':
+                stats['trips'] += 1
+            elif event in ('short_break', 'long_break'):
+                stats['break_s'] += number
+            elif event == 'resume':
+                stats['paused_s'] += number
+            elif event == 'hop':
+                stats['hops'] += 1
+            elif event == 'total':
+                unit = row.get('detail') or 'done'
+                stats['totals'][unit] = stats['totals'].get(unit, 0) + number
+    return reason, stats
+
+
+class Totals:
+    """Everything the rotation has done since it started, per account and overall."""
+
+    def __init__(self):
+        self.started = time.time()
+        self.per = {}
+
+    def add(self, name, hours, reason, stats, good):
+        t = self.per.setdefault(name, {'sessions': 0, 'hours': 0.0, 'break_h': 0.0, 'paused_h': 0.0,
+                                       'trips': 0, 'hops': 0, 'problems': [], 'totals': {}})
+        t['sessions'] += 1
+        t['hours'] += hours
+        t['break_h'] += stats.get('break_s', 0) / 3600
+        t['paused_h'] += stats.get('paused_s', 0) / 3600
+        t['trips'] += stats.get('trips', 0)
+        t['hops'] += stats.get('hops', 0)
+        for unit, n in stats.get('totals', {}).items():
+            t['totals'][unit] = t['totals'].get(unit, 0) + n
+        if not good:
+            t['problems'].append(f"{time.strftime('%H:%M')} {reason}")
+
+    def lines(self):
+        span = (time.time() - self.started) / 3600
+        out = ['=' * 52, f'Rotation totals - {span:.1f}h since the rotation started']
+        all_ = {'sessions': 0, 'hours': 0.0, 'break_h': 0.0, 'paused_h': 0.0, 'trips': 0}
+        for name, t in self.per.items():
+            active = t['hours'] - t['break_h'] - t['paused_h']
+            made = ', '.join(f'{n:g} {u}' for u, n in t['totals'].items())
+            out.append(f"{name}: {t['sessions']} session(s), {t['hours']:.1f}h online "
+                       f"({active:.1f}h playing, {t['break_h']:.1f}h breaks"
+                       + (f", {t['paused_h']:.1f}h paused by you" if t['paused_h'] else '') + ')')
+            out.append(f"    {t['trips']} trips" + (f', {made}' if made else '')
+                       + (f", {t['hops']} world hops" if t['hops'] else ''))
+            for problem in t['problems']:
+                out.append(f'    stopped early: {problem}')
+            for k in all_:
+                all_[k] += t[k]
+        if len(self.per) > 1:
+            out.append(f"All accounts: {all_['sessions']} sessions, {all_['hours']:.1f}h online, "
+                       f"{all_['hours'] - all_['break_h'] - all_['paused_h']:.1f}h playing, "
+                       f"{all_['trips']} trips")
+        out.append('=' * 52)
+        return out
+
+    def show(self):
+        for line in self.lines():
+            print(line, flush=True)
 
 
 def run_session(account, hwnd, hours_left):
@@ -238,10 +301,14 @@ def run_session(account, hwnd, hours_left):
     rotation_log('session_start', account['name'], f"{account['script']} {account['preset']}")
     code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env)
     hours = (time.time() - started) / 3600
-    reason = session_result(started) or f'script exited with code {code}'
+    reason, stats = session_result(started)
+    reason = reason or f'script exited with code {code}'
     rotation_log('session_end', account['name'], f'{hours:.2f}h; {reason}')
     say(f"{account['name']} done after {hours:.2f}h: {reason}")
-    return hours, reason
+    return hours, reason, stats
+
+
+TOTALS = Totals()
 
 
 def run():
@@ -296,7 +363,9 @@ def run():
             windows = identify(names)
             continue
 
-        hours, reason = run_session(account, hwnd, cap - state['hours'][name])
+        hours, reason, stats = run_session(account, hwnd, cap - state['hours'][name])
+        TOTALS.add(name, hours, reason, stats, reason.startswith(GOOD_ENDINGS))
+        TOTALS.show()
         state = load_state(names)
         state['hours'][name] += hours
         if reason.startswith('stopped by you'):
@@ -323,3 +392,6 @@ if __name__ == '__main__':
             run()
     except KeyboardInterrupt:
         say('Stopped by you (Ctrl+C)')
+    finally:
+        if TOTALS.per:
+            TOTALS.show()
