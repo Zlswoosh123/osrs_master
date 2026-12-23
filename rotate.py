@@ -203,8 +203,16 @@ def load_state(names):
             state = json.load(f)
     except Exception:
         state = {}
-    if state.get('date') != today:              # new day: fresh hours, nobody benched
-        state = {'date': today, 'hours': {}, 'benched': {}, 'next': state.get('next', 0)}
+    if not isinstance(state, dict) or state.get('date') != today:   # new day: fresh hours, nobody benched
+        state = {'date': today, 'hours': {}, 'benched': {},
+                 'next': state.get('next', 0) if isinstance(state, dict) else 0}
+    # a hand-edited file may be missing parts: fill them in instead of crashing
+    if not isinstance(state.get('hours'), dict):
+        state['hours'] = {}
+    if not isinstance(state.get('benched'), dict):
+        state['benched'] = {}
+    if not isinstance(state.get('next'), int):
+        state['next'] = 0
     for n in names:
         state['hours'].setdefault(n, 0.0)
     return state
@@ -393,7 +401,7 @@ def reset(everything=False):
     except Exception:
         print('Nothing to reset (no rotation_state.json yet).')
         return
-    benched = state.get('benched', {})
+    benched = state.get('benched') if isinstance(state.get('benched'), dict) else {}
     for name, why in benched.items():
         print(f'  {name} can play again (had stopped: {why})')
     state['benched'] = {}
