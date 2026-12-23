@@ -2584,6 +2584,108 @@ def withdraw(bank_slot_list, allow_misses=True):
     return missed
 
 
+# ---------------------------------------------------------------- Withdraw-X
+# Measured on your bank screenshots. The X quantity button is red when selected (~590
+# red pixels; 0 for the others). The right-click menu's "Withdraw-X" line is found by its
+# white/yellow text (the item name is orange), "Enter amount:" by its text.
+BANK_X_BUTTON = (264, 297, 606, 635)
+BANK_X_SPOT = (268, 293, 610, 630)
+MENU_WITHDRAW_X_IMAGE = 'menu_withdraw_x.png'     # mask of "aw-X" (1.0 on the line, <=0.78 others)
+ENTER_AMOUNT_IMAGE = 'enter_amount.png'
+NEED_WITHDRAW_X = [True]        # set X on the first withdraw of a run and after a pause
+
+
+def bank_x_mode():
+    x1, x2, y1, y2 = BANK_X_BUTTON
+    px = np.array(pyautogui.screenshot(region=(x1, y1, x2 - x1, y2 - y1)).convert('RGB')).astype(int)
+    return int(((px[..., 0] > 110) & (px[..., 1] < 60) & (px[..., 2] < 60)).sum()) >= 200
+
+
+def ensure_x_mode():
+    """Make sure the bank's quantity is X (1 / 5 / 10 / All would withdraw the wrong amount)."""
+    if bank_x_mode():
+        return True
+    say('Bank quantity is not X - clicking X')
+    log_event('bank_x_mode')
+    move_mouse(*BANK_X_SPOT, click=True)
+    return wait_for(bank_x_mode, timeout=2.5, poll=(0.3, 0.5))
+
+
+def enter_amount_prompt():
+    score = _template_score(ENTER_AMOUNT_IMAGE, CHATBOX_REGION)
+    return score is not None and score >= 0.85
+
+
+def _menu_withdraw_x_point():
+    """Screen point on the 'Withdraw-X' line of an open right-click menu, or None."""
+    t = _TEMPLATES.get('menu_x')
+    if t is None:
+        t = cv2.imread('images/' + MENU_WITHDRAW_X_IMAGE, cv2.IMREAD_GRAYSCALE)
+        if t is None:
+            return None
+        _TEMPLATES['menu_x'] = t = t.astype(np.float32)
+    mx, my = pyautogui.position()
+    left, top = max(0, int(mx) - 260), max(0, int(my) - 20)
+    right, bottom = min(865, int(mx) + 260), min(830, int(my) + 280)
+    px = np.array(pyautogui.screenshot(region=(left, top, right - left, bottom - top)).convert('RGB')).astype(int)
+    text = (((px[..., 0] > 180) & (px[..., 1] > 180)) * 255).astype(np.float32)
+    if text.shape[0] < t.shape[0] or text.shape[1] < t.shape[1]:
+        return None
+    res = cv2.matchTemplate(text, t, cv2.TM_CCOEFF_NORMED)
+    _, best, _, (bx, by) = cv2.minMaxLoc(res)
+    if best < 0.9:
+        return None
+    # template covers the end of "Withdraw-X"; aim at the word itself
+    return left + bx - random.uniform(18, 42), top + by + t.shape[0] / 2 + random.uniform(-1.5, 1.5)
+
+
+def set_withdraw_x(slot, amount):
+    """Right-click a bank slot, choose Withdraw-X, type the amount, Enter. That withdraws
+    `amount` of that item and makes left-clicks withdraw that many from now on.
+    Types only when the 'Enter amount:' prompt is showing and the game has keyboard focus,
+    so digits can't end up in chat. Returns True if it worked."""
+    for attempt in range(2):
+        x1, x2, y1, y2 = bank_spots[slot]
+        human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2))
+        time.sleep(human_wait(0.12, 0.4, lo=0.04, hi=0.4, mood=False))
+        pyautogui.mouseDown(button='right', _pause=False)
+        time.sleep(human_wait(0.09, 0.3, lo=0.05, hi=0.15, mood=False))
+        pyautogui.mouseUp(button='right', _pause=False)
+        time.sleep(human_wait(0.35, 0.35, lo=0.2, hi=0.9, mood=False))       # read the menu
+        point = _menu_withdraw_x_point()
+        if point is None:
+            say('Withdraw-X not found in the menu - moving off it')
+            log_event('withdraw_x_menu_missing', attempt + 1)
+            mx, my = pyautogui.position()
+            human_move(mx + random.choice([-1, 1]) * random.uniform(280, 330), my + random.uniform(-40, 40))
+            hwait(0.5, 0.3, lo=0.3, hi=1.2)
+            continue
+        human_move(*point, .15, .35)
+        human_click()
+        if not wait_for(enter_amount_prompt, timeout=2.5, poll=(0.25, 0.4)):
+            say('No "Enter amount" prompt - not typing')
+            log_event('withdraw_x_no_prompt', attempt + 1)
+            continue
+        hwait(0.5, 0.4, lo=0.2, hi=1.5)
+        for digit in str(amount):
+            focus_game()
+            if not _game_has_keyboard() or not enter_amount_prompt():
+                say('Stopped typing the amount (focus lost or prompt closed)')
+                log_event('withdraw_x_aborted')
+                return False
+            pyautogui.press(digit, _pause=False)
+            time.sleep(human_wait(0.14, 0.35, lo=0.06, hi=0.45, mood=False))
+        if not _game_has_keyboard() or not enter_amount_prompt():
+            return False
+        pyautogui.press('enter', _pause=False)
+        say(f'Set Withdraw-X to {amount}')
+        log_event('withdraw_x_set', amount)
+        NEED_WITHDRAW_X[0] = False
+        hwait(0.4, 0.4, lo=0.15, hi=1.2)
+        return True
+    return False
+
+
 EXPECTED_ITEMS = None   # learned on the first good trip: how many slots a withdraw fills
 
 
@@ -2596,7 +2698,7 @@ def _inventory_ok():
     return ok, count
 
 
-def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
+def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
     - Some but fewer than a normal trip: deposit everything and withdraw again once
@@ -2617,7 +2719,16 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8):
         path = _save_unknown_screen('bank_tab')
         close_bank(habit_rate)
         return f'{problem} - see {path}'
-    missed = withdraw(bank_slot_list)
+    if x_amount:                          # quantity X, and X = the amount (first trip / after a pause)
+        if not ensure_x_mode():
+            close_bank(habit_rate)
+            return 'could not switch the bank quantity to X'
+        if NEED_WITHDRAW_X[0] and bank_slot_list and set_withdraw_x(bank_slot_list[0], x_amount):
+            missed = withdraw(bank_slot_list[1:]) if len(bank_slot_list) > 1 else []
+        else:
+            missed = withdraw(bank_slot_list)
+    else:
+        missed = withdraw(bank_slot_list)
     if not missed:
         ok, count = _inventory_ok()
         if count == 0:
@@ -3406,6 +3517,7 @@ def pause_point():
     log_event('resume', round(paused))
     global START_TAB
     START_TAB = None                               # you may have changed bank tabs
+    NEED_WITHDRAW_X[0] = True                      # ...or the Withdraw-X amount
     focus_game()
     hwait(1.0, 0.4, lo=0.4, hi=2.5)
     return paused

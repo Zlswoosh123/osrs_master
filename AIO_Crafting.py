@@ -152,7 +152,8 @@ if __name__ == "__main__":
                             continue
                         reason = 'could not empty the inventory'
                         break
-                problem = f2.withdraw_and_close(m.bank_slots, BANK_BGR)
+                problem = f2.withdraw_and_close(m.bank_slots, BANK_BGR,
+                                                x_amount=m.steps[0]['actions'])   # X = items per slot
                 if problem:
                     if not f2.in_game():
                         continue
