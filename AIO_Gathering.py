@@ -38,6 +38,7 @@ except BaseException:
     core.printWindows()
 
 s = m.settings
+f2.CAMERA_ZOOM = s['camera_zoom']
 RESOURCE_BGR = getattr(f2, f"{s['resource_color']}_BGR")
 BANKER_BGR = getattr(f2, f"{s['banker_color']}_BGR")
 PATH_BGR = getattr(f2, f"{s['path_color']}_BGR") if s.get('path_color') else None
@@ -409,6 +410,7 @@ if __name__ == "__main__":
     try:
         if f2.in_game():
             f2.open_inventory()
+            f2.reset_camera()                     # north, top-down, set zoom (if set)
         while True:
             paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
             if paused:

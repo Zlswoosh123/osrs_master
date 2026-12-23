@@ -35,6 +35,7 @@ except BaseException:
     core.printWindows()
 
 s = m.settings
+f2.CAMERA_ZOOM = s['camera_zoom']
 WRECK_BGR = getattr(f2, f"{s['wreck_color']}_BGR")
 HOOK_BGR = getattr(f2, f"{s['hook_color']}_BGR")
 STATION_BGR = getattr(f2, f"{s['station_color']}_BGR")
@@ -341,6 +342,7 @@ if __name__ == "__main__":
     try:
         if f2.in_game():
             f2.open_inventory()
+            f2.reset_camera()                     # north, top-down, set zoom (if set)
         while True:
             paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
             if paused:

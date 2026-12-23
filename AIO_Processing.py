@@ -31,6 +31,7 @@ except BaseException:
     core.printWindows()
 
 s = m.settings
+f2.CAMERA_ZOOM = s['camera_zoom']
 PROCESSOR_BGR = getattr(f2, f"{s['processor_color']}_BGR")
 SAFETY_BGR = getattr(f2, f"{s['safety_color']}_BGR") if s['safety_color'] else None
 f2.set_ge_color(s['ge_color'])           # GE checks during breaks (None = off)
@@ -77,6 +78,8 @@ if __name__ == "__main__":
     done_check = None          # batches end early via the last-slot watch (finish_early)
 
     log = f2.start_session_log('AIO_processing')
+    if f2.CAMERA_ZOOM is not None and f2.in_game():
+        f2.reset_camera()                     # north, top-down, set zoom
     print(f"Running for {s['run_hours']} hours, {s['total_actions']} actions this run")
     print(f"This session's habits: {f2.describe_habits()}")
     if SAFETY_BGR is None:

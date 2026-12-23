@@ -7,7 +7,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from ui_common import (load_presets, parse_count, parse_hours, parse_minutes_range, parse_slots,
+from ui_common import (load_presets, parse_count, parse_hours, parse_zoom, parse_minutes_range, parse_slots,
                        save_presets)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,6 +52,7 @@ DEFAULTS = {
     "break_every": "10",
     "long_break_every": "25-70",
     "long_break_length": "5-13",
+    "camera_zoom": "",
 }
 
 
@@ -176,6 +177,7 @@ def get_user_inputs():
             banker_color=form["banker_color"].get(),
             total_items=total,
             run_hours=run_hours,
+            camera_zoom=parse_zoom(form["camera_zoom"].get()),
             break_every=to_int("break_every", "Break chance", 1),
             long_break_every=break_every_min,
             long_break_length=break_length_min,
@@ -337,6 +339,7 @@ def get_user_inputs():
     add_row(run, 2, "Break chance (1 in N per inventory):", form["break_every"])
     add_row(run, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
     add_row(run, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
+    add_row(run, 5, "Camera zoom (notches out from fully in; blank = leave it):", form["camera_zoom"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 

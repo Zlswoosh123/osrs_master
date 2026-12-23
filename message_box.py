@@ -3,7 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from ui_common import (load_presets, parse_count, parse_hours, parse_minutes_range, parse_slots,
+from ui_common import (load_presets, parse_count, parse_hours, parse_zoom, parse_minutes_range, parse_slots,
                        save_presets)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
@@ -40,6 +40,7 @@ DEFAULTS = {
     "ge_color": "BLUE",
     "long_break_every": "25-70",
     "long_break_length": "5-13",
+    "camera_zoom": "",
 }
 
 
@@ -103,6 +104,7 @@ def get_user_inputs():
         "ge_color": tk.StringVar(),
         "long_break_every": tk.StringVar(),
         "long_break_length": tk.StringVar(),
+        "camera_zoom": tk.StringVar(),
     }
     step_rows = []  # each row: {"a": StringVar, "b": ..., "actions": ..., "ticks": ...}
     preset_var = tk.StringVar()
@@ -241,6 +243,7 @@ def get_user_inputs():
             "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
             "long_break_every": break_every_min,
             "long_break_length": break_length_min,
+            "camera_zoom": parse_zoom(form["camera_zoom"].get()),
         }
 
     # --------------------------------------------------------------- actions
@@ -380,6 +383,7 @@ def get_user_inputs():
     add_row(run_frame, 2, "Run duration (hours, or range 1-5.5):", form["run_hours"])
     add_row(run_frame, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
     add_row(run_frame, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
+    add_row(run_frame, 5, "Camera zoom (notches out from fully in; blank = leave it):", form["camera_zoom"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 
@@ -437,6 +441,7 @@ safety_color = settings["safety_color"]
 ge_color = settings["ge_color"]          # None = no GE checks
 long_break_every = settings["long_break_every"]
 long_break_length = settings["long_break_length"]
+camera_zoom = settings["camera_zoom"]    # None = leave the camera alone
 
 for key, value in settings.items():
     print(f"{key}: {value}")

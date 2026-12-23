@@ -9,6 +9,7 @@ global hwnd
 import functions2 as f2
 import runtime_vars as v
 import message_box as m
+f2.CAMERA_ZOOM = m.camera_zoom
 
 
 def gfindWindow(data):  # find window name returns PID of the window
@@ -105,6 +106,8 @@ if __name__ == "__main__":
         print(f"Step {i}: {step['a']} on {step['b']}, {step['actions']} x {step['ticks']} ticks")
 
     log = f2.start_session_log('AIO_Crafting')
+    if f2.CAMERA_ZOOM is not None and f2.in_game():
+        f2.reset_camera()                     # north, top-down, set zoom
     log.event('settings', detail=f"run_hours={m.run_hours} steps={len(m.steps)} "
                                  f"bank_slots={m.bank_slots} habits: {f2.describe_habits()}")
 

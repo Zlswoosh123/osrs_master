@@ -44,6 +44,20 @@ def parse_count(text, label):
     return value
 
 
+def parse_zoom(text):
+    """Camera zoom setting: blank = leave the camera alone, else 0-80 notches."""
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        value = int(text)
+    except ValueError:
+        raise ValueError("Camera zoom must be a whole number of notches (like 18), or blank.")
+    if not 0 <= value <= 80:
+        raise ValueError("Camera zoom must be between 0 and 80 notches.")
+    return value
+
+
 def parse_hours(text):
     """'3' -> 3.0 (fixed), '1-5.5' -> random value in that range, rounded to 2 decimals."""
     text = text.replace(" ", "")

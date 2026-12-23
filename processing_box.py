@@ -3,7 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from ui_common import (load_presets, parse_count, parse_hours, parse_minutes_range, parse_slots,
+from ui_common import (load_presets, parse_count, parse_hours, parse_zoom, parse_minutes_range, parse_slots,
                        save_presets)
 
 # Presets live in their own JSON file so they don't mix with AIO_Crafting's presets.
@@ -35,6 +35,7 @@ DEFAULTS = {
     "break_every": "100",
     "long_break_every": "25-70",
     "long_break_length": "5-13",
+    "camera_zoom": "",
 }
 
 
@@ -121,6 +122,7 @@ def get_user_inputs():
             "finish_early": form["finish_early"].get(),
             "total_actions": parse_count(form["total_actions"].get(), "Total actions"),
             "run_hours": run_hours,
+            "camera_zoom": parse_zoom(form["camera_zoom"].get()),
             "break_every": to_int("break_every", "Break every", 1),
             "long_break_every": break_every_min,
             "long_break_length": break_length_min,
@@ -257,6 +259,7 @@ def get_user_inputs():
     add_row(run_frame, 2, "Break chance (1 in N per roll):", form["break_every"])
     add_row(run_frame, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
     add_row(run_frame, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
+    add_row(run_frame, 5, "Camera zoom (notches out from fully in; blank = leave it):", form["camera_zoom"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 

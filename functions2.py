@@ -895,6 +895,7 @@ def login():
                 open_inventory()
                 say('Logged in')
                 log_event('login')
+                reset_camera()                       # same view every login (if a zoom is set)
                 return True
             say('Game did not load after the welcome screen - trying again')
             continue
@@ -2395,6 +2396,52 @@ def enter_bank_pin():
     return False
 
 
+# ---------------------------------------------------------------- camera
+# North-facing, top-down, fixed zoom - the view the highlights and spots were set up in.
+# CAMERA_ZOOM = notches scrolled out after zooming fully in; None leaves the camera alone.
+CAMERA_ZOOM = None
+COMPASS_SPOT = (657, 669, 46, 58)       # the compass above the minimap: click = face north
+
+
+def reset_camera(zoom_out=None):
+    """Face north, tilt to top-down, then zoom fully in and back out `zoom_out` notches
+    (default CAMERA_ZOOM). Does nothing when no zoom is set."""
+    zoom_out = CAMERA_ZOOM if zoom_out is None else zoom_out
+    if zoom_out is None:
+        return False
+    say(f'Setting up the camera (north, top-down, {zoom_out} notches out)')
+    focus_game()
+    if bank_is_open():                       # scrolling over the bank would scroll the bank
+        close_bank()
+        wait_for(lambda: not bank_is_open(), timeout=2.5, poll=(0.3, 0.5))
+    move_mouse(*COMPASS_SPOT, click=True)                      # face north
+    hwait(0.4, 0.3, lo=0.2, hi=1.0)
+    pyautogui.keyDown('up', _pause=False)                      # tilt all the way up
+    time.sleep(random.uniform(1.6, 2.3))
+    pyautogui.keyUp('up', _pause=False)
+    hwait(0.3, 0.3, lo=0.15, hi=0.8)
+    human_move(random.uniform(180, 420), random.uniform(220, 420))   # over the game view
+    hwait(0.2, 0.3, lo=0.1, hi=0.6)
+    left = random.randint(45, 55)                              # all the way in, in bursts
+    while left > 0:
+        burst = min(left, random.randint(5, 10))
+        pyautogui.scroll(burst, _pause=False)
+        left -= burst
+        time.sleep(human_wait(0.15, 0.4, lo=0.05, hi=0.4, mood=False))
+    hwait(0.4, 0.3, lo=0.2, hi=1.0)
+    left = zoom_out                                            # then out to the set zoom
+    while left > 0:
+        burst = min(left, random.randint(3, 7))
+        for _ in range(burst):                                 # one notch at a time, like a wheel
+            pyautogui.scroll(-1, _pause=False)
+            time.sleep(random.uniform(0.02, 0.06))
+        left -= burst
+        time.sleep(human_wait(0.18, 0.4, lo=0.06, hi=0.5, mood=False))
+    log_event('camera_reset', zoom_out)
+    hwait(0.5, 0.3, lo=0.25, hi=1.2)
+    return True
+
+
 def close_ge_window():
     """If the Grand Exchange window is open (e.g. a misclick hit the GE clerk beside the
     banker), close it with Escape. Only when it's really open: Escape with no window
@@ -2423,6 +2470,7 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
         if attempt:
             say(f'Bank still not open - clicking the banker again ({attempt + 1}/{attempts})')
             close_ge_window()
+            reset_camera()                           # maybe the view changed (zoom / angle)
             log_event('bank_reopen_try', attempt + 1, ', '.join(
                 f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None))
             hwait(0.8, 0.4, lo=0.3, hi=2.5)
