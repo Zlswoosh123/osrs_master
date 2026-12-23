@@ -59,7 +59,8 @@ if s['hop_list']:
     f2.worlds = list(s['hop_list'])              # hop only between these worlds
 f2.set_ge_color(None)
 
-run = {'items': 0, 'container_used': False, 'trip_open': False, 'spec_due': time.time(), 'soft_fails': 0}
+run = {'items': 0, 'container_used': False, 'trip_open': False, 'spec_due': time.time(), 'soft_fails': 0,
+       'paused': 0.0, 'recheck_keep': False}
 SOFT = 'soft:'        # prefix for problems worth one more try (a missed drop, processing not starting)
 
 
@@ -318,11 +319,41 @@ def full_process():
     return None
 
 
+def full_manual():
+    """Pop up and wait while you bank by hand, like amethyst_mining did. Resume carries on
+    gathering; Stop ends the run (and logs out as usual)."""
+    import pyautogui
+    f2.say('Inventory full - waiting for you to bank (see the popup)')
+    f2.log_event('manual_bank_wait')
+    try:
+        import winsound
+        winsound.MessageBeep()
+    except Exception:
+        pass
+    started = time.time()
+    choice = pyautogui.confirm(
+        text="Inventory full.\n\nBank by hand now, come back to the gathering spot, then:\n"
+             "- Resume: carry on gathering\n- Stop: end the run",
+        title='AIO Gathering - bank now', buttons=['Resume', 'Stop'])
+    waited = time.time() - started
+    run['paused'] += waited                             # doesn't count toward the run time
+    f2.log_event('manual_bank_done', round(waited), str(choice))
+    if choice != 'Resume':
+        return 'stopped at the manual-banking popup'
+    f2.say(f'Resuming after {waited / 60:.1f} min of manual banking')
+    run['container_used'] = False                       # you emptied it at the bank
+    run['recheck_keep'] = True                          # you may have moved things around
+    f2.focus_game()
+    f2.hwait(0.8, 0.4, lo=0.3, hi=2.0)
+    return None
+
+
 FULL_ACTIONS = {                 # add new full-inventory actions here
     'Drop': full_drop,
     'Bank nearby': full_bank_nearby,
     'Teleport bank': full_teleport_bank,
     'Process in inventory': full_process,
+    'Pause for manual banking': full_manual,
 }
 
 
@@ -409,6 +440,11 @@ if __name__ == "__main__":
                 if problem:
                     reason = problem
                     break
+                t_end += run['paused']                    # manual banking time doesn't count
+                run['paused'] = 0.0
+                if run['recheck_keep']:
+                    run['recheck_keep'] = False
+                    keep_start = None                     # take a fresh look at the keep slots
                 t_end += long_breaks.maybe_break()
                 continue
 

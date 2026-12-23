@@ -19,7 +19,7 @@ MIN_WINDOW_WIDTH = 440
 
 # Names must match the *_BGR constants in functions2.py
 COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
-FULL_ACTIONS = ["Drop", "Bank nearby", "Teleport bank", "Process in inventory"]
+FULL_ACTIONS = ["Drop", "Bank nearby", "Teleport bank", "Process in inventory", "Pause for manual banking"]
 
 # Raw form values (strings for text fields, bools for checkboxes).
 DEFAULTS = {
@@ -306,6 +306,13 @@ def get_user_inputs():
     add_check(f, 2, "Press space after (make menu)", form["process_space"])
     add_row(f, 3, "Ticks per item processed:", form["process_ticks"])
     action_frames["Process in inventory"] = f
+
+    f = make_section("Pause for manual banking", full, pack=False)
+    ttk.Label(f, text="A popup appears (with a beep) when the inventory is full. Bank by hand,\n"
+                      "come back to the spot, then press Resume - or Stop to end the run.\n"
+                      "Time spent banking doesn't count toward the run duration.").grid(
+        row=0, column=0, columnspan=2, sticky="w")
+    action_frames["Pause for manual banking"] = f
 
     ttk.Label(full, text="Drop: shift-drops everything except keep slots.").grid(
         row=2, column=0, columnspan=2, sticky="w")
