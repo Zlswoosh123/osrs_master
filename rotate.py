@@ -108,11 +108,17 @@ def which_account(names):
     return best if best_score >= NAME_MATCH else None
 
 
-def to_welcome_screen(hwnd):
-    """Make sure this client is logged out (welcome / login screen). Returns the state."""
+def to_login_screen(hwnd):
+    """Make sure this client is logged out, on the 'Play Now + account name' screen
+    (game_state calls that 'login'; its 'welcome' is the CLICK HERE TO PLAY screen you
+    get after logging in). Returns the state."""
     import functions2 as f2
     f2.CLIENT_HWND = hwnd
     state = f2.game_state()
+    if state == 'welcome':                       # logged in, not entered yet: enter, then log out
+        f2.move_mouse(*f2.CLICK_TO_PLAY_SPOT, click=True)
+        f2.wait_for(f2.in_game, timeout=10, poll=(0.5, 1.0))
+        state = f2.game_state()
     if state in ('in_game', 'logout_panel'):
         say('This client is logged in - logging it out first')
         f2.logout()
@@ -126,7 +132,7 @@ def identify(names):
     windows = runelite_windows()
     for h in windows:
         bring_to_front(h, windows)
-        to_welcome_screen(h)
+        to_login_screen(h)
         name = which_account(names)
         if name:
             mapping[name] = h
@@ -153,13 +159,13 @@ def setup():
         print('No RuneLite windows open. Open each account from the Jagex launcher first.')
         return
     print(f'Found {len(windows)} RuneLite window(s). Each one will come to the front in turn;')
-    print('it should be on the welcome screen (Play Now + account name).\n')
+    print('it should be on the Play Now screen (Play Now + account name).\n')
     accounts = []
     for h in windows:
         bring_to_front(h, windows)
-        state = to_welcome_screen(h)
-        if state != 'welcome':
-            print(f'Window {h} is not on the welcome screen ({state}) - skipping it.')
+        state = to_login_screen(h)
+        if state != 'login':
+            print(f'Window {h} is not on the Play Now screen ({state}) - skipping it.')
             continue
         name = input('Account name shown under "Play Now" (blank = skip this window): ').strip()
         if not name:
@@ -283,8 +289,8 @@ def run():
             continue
 
         bring_to_front(hwnd, runelite_windows())
-        screen = to_welcome_screen(hwnd)
-        if screen == 'welcome' and which_account([name]) != name:
+        screen = to_login_screen(hwnd)
+        if screen == 'login' and which_account([name]) != name:
             say(f'Window {hwnd} no longer shows {name} - looking again')
             windows = identify(names)
             continue
@@ -301,7 +307,7 @@ def run():
             say(f'{name} sits out the rest of today ({reason})')
         save_state(state)
 
-        if to_welcome_screen(hwnd) in ('in_game', 'logout_panel'):
+        if to_login_screen(hwnd) in ('in_game', 'logout_panel'):
             say(f'{name} is still logged in - logging out')
         gap = random.uniform(*GAP_SECONDS)
         say(f'Next session in {gap:.0f}s')
