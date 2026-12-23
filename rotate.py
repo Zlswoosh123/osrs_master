@@ -230,6 +230,7 @@ def session_result(since):
 
 def run_session(account, hwnd, hours_left):
     env = dict(os.environ, OSRS_PRESET=account['preset'], OSRS_CLIENT_HWND=str(hwnd),
+               OSRS_ACCOUNT=account['name'],
                OSRS_MAX_HOURS=f'{hours_left:.2f}')
     started = time.time()
     say(f"Session: {account['name']} - {account['script']} \"{account['preset']}\" "

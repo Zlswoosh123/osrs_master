@@ -2299,6 +2299,68 @@ def bank_is_open():
     return False
 
 
+# ---------------------------------------------------------------- bank PIN
+# Typed with RuneLite's keyboard bank-PIN option. The PIN comes from Windows Credential
+# Manager (bank_pin.py), is only typed when the PIN screen is showing AND the game window
+# has keyboard focus (so digits can never land in chat or another program), is never
+# printed or logged, and after a wrong PIN is never tried again in that run (no lockouts).
+BANK_PIN_IMAGE = 'bank_pin_screen.png'        # "Please enter your PIN using the buttons below."
+BANK_PIN_AREA = (130, 210, 490, 260)
+_PIN_TRIED = [False]
+
+
+def bank_pin_screen():
+    score = _template_score(BANK_PIN_IMAGE, BANK_PIN_AREA)
+    return score is not None and score >= 0.85
+
+
+def _game_has_keyboard():
+    try:
+        front = win32gui.GetForegroundWindow()
+        return front == client_window()
+    except Exception:
+        return False
+
+
+def enter_bank_pin():
+    """Type the bank PIN if the PIN screen is up. Returns True once it's accepted."""
+    if not bank_pin_screen():
+        return True
+    if _PIN_TRIED[0]:
+        say('Bank PIN screen again after a try this session - not typing it again')
+        return False
+    try:
+        import bank_pin
+        names = bank_pin.stored_accounts()
+        account = os.environ.get('OSRS_ACCOUNT') or (names[0] if len(names) == 1 else None)
+        pin = bank_pin.get_pin(account) if account else None
+    except SystemExit:
+        pin = None
+    if not pin:
+        say('Bank PIN screen, but no PIN stored for this account (python bank_pin.py set <account>)')
+        log_event('bank_pin_missing')
+        return False
+    _PIN_TRIED[0] = True
+    say('Entering the bank PIN')
+    log_event('bank_pin')
+    hwait(0.8, 0.4, lo=0.3, hi=2.0)
+    for i, digit in enumerate(pin):
+        focus_game()
+        if not _game_has_keyboard() or not bank_pin_screen():
+            say('Stopped typing the PIN (game lost focus or the PIN screen closed)')
+            log_event('bank_pin_aborted', i)
+            return False
+        pyautogui.press(digit, _pause=False)
+        time.sleep(human_wait(0.45, 0.35, lo=0.2, hi=1.2, mood=False))   # screen updates per digit
+    if wait_for(lambda: not bank_pin_screen(), timeout=4, poll=(0.4, 0.6)):
+        say('Bank PIN accepted')
+        _PIN_TRIED[0] = False                     # a later login (after a break) may ask again
+        return True
+    say('Bank PIN not accepted - not trying again (avoids a lockout)')
+    log_event('bank_pin_rejected')
+    return False
+
+
 def close_ge_window():
     """If the Grand Exchange window is open (e.g. a misclick hit the GE clerk beside the
     banker), close it with Escape. Only when it's really open: Escape with no window
@@ -2338,6 +2400,11 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
             failsafe += 1
             if close_ge_window():                    # a misclick hit the GE clerk next door
                 click_object(bank_bgr, region, spam=True, label='banker', stop_when=bank_window_up)
+                continue
+            if bank_pin_screen():                    # first bank of the session
+                if not enter_bank_pin():
+                    break
+                failsafe = 0
                 continue
             if failsafe == 10:
                 say('Bank still closed after ~10s, clicking banker again')
