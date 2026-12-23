@@ -2405,10 +2405,11 @@ def _wait_selected(slot, want=True, timeout=1.6):
     return wait_for(lambda: slot not in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
 
 
-def deposit_all(max_tries=3):
+def deposit_all(max_tries=3, keep=()):
     """Bank must be open. Clicks deposit-all (by habit 1-4 times), then makes sure the
     inventory really is empty, clicking again if not (e.g. after a missed click).
-    Returns False if it still isn't empty after max_tries.
+    Returns False if it still isn't empty after max_tries. keep: slots that stay put
+    (locked inventory slots, which deposit-all skips) - they don't count as "not empty".
     Sometimes misclicks first, but only inside DEPOSIT_MISS_ZONES (measured safe spots,
     never the deposit-worn-items button)."""
     for attempt in range(max_tries):
@@ -2420,9 +2421,9 @@ def deposit_all(max_tries=3):
             if not open_bank():
                 break
         _deposit_click(allow_miss=attempt == 0)
-        if wait_for(lambda: not occupied_slots(), timeout=2.5, poll=(0.25, 0.45)):
+        if wait_for(lambda: not [x for x in occupied_slots() if x not in keep], timeout=2.5, poll=(0.25, 0.45)):
             return True
-        left = len(occupied_slots())
+        left = len([x for x in occupied_slots() if x not in keep])
         if attempt < max_tries - 1:
             say(f'Inventory not empty after deposit-all ({left} items left) - clicking it again')
             log_event('deposit_retry', left)
@@ -2819,6 +2820,13 @@ def _drop_pass(slots, order_name):
     return clicked
 
 
+def drop_slots(slots):
+    """Shift-drop just these slots (e.g. gems while mining), in this session's order."""
+    if not slots or not ensure_inventory():
+        return
+    _drop_pass(slots, _DROP_HABIT)
+
+
 def shift_drop(keep=()):
     """
     Drop everything in the inventory except the `keep` slots (needs the game's
@@ -2925,6 +2933,67 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
     else:
         idle_wait(left(), done_check=check, mode=mood)
     return hit['dialog']
+
+
+# ---------------------------------------------------------------- RuneLite skill box
+# The Woodcutting / Fishing / Mining plugins draw a box top-left whose title is pure green
+# (0,255,0) while you're gathering and pure red (255,0,0) ("NOT woodcutting") when you've
+# stopped. Several boxes can stack, so the area is tall. Only text-shaped pixels count:
+# a row of small letter-sized blobs, so a green or red highlight passing behind the boxes
+# (an outline is one long thin blob) doesn't fool it.
+SKILL_BOX_AREA = (5, 35, 205, 420)     # left, top, right, bottom (screen)
+
+
+def _title_rows(mask):
+    """How many rows of letter-shaped blobs (a title) are in a True/False mask."""
+    n, _, stats, cents = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    letters = [(cents[i][1], stats[i][0], stats[i][0] + stats[i][2])
+               for i in range(1, n)
+               if 4 <= stats[i][3] <= 13 and stats[i][2] <= 12 and stats[i][4] >= 3]
+    letters.sort()
+    rows, i = 0, 0
+    while i < len(letters):
+        j = i
+        while j + 1 < len(letters) and letters[j + 1][0] - letters[i][0] <= 4:
+            j += 1
+        group = letters[i:j + 1]
+        if len(group) >= 4 and max(g[2] for g in group) - min(g[1] for g in group) >= 20:
+            rows += 1
+        i = j + 1
+    return rows
+
+
+def skill_box_state():
+    """'active' if any skill box title is green, 'idle' if titles are only red,
+    None if no box is showing (plugin off, or timed out)."""
+    left, top, right, bottom = SKILL_BOX_AREA
+    px = np.array(pyautogui.screenshot(region=(left, top, right - left, bottom - top)).convert('RGB'))
+    r, g, b = px[..., 0], px[..., 1], px[..., 2]
+    if _title_rows((r == 0) & (g == 255) & (b == 0)):
+        return 'active'
+    if _title_rows((r == 255) & (g == 0) & (b == 0)):
+        return 'idle'
+    return None
+
+
+def find_item_slots(template_names, threshold=0.8):
+    """Inventory slots showing any of the given item images (e.g. uncut gems)."""
+    img, left, top = _inventory_shot()
+    gray = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_RGB2GRAY)
+    found = set()
+    for name in template_names:
+        if name not in _TEMPLATES:
+            _TEMPLATES[name] = cv2.imread('images/' + name, cv2.IMREAD_GRAYSCALE)
+        t = _TEMPLATES[name]
+        if t is None or gray.shape[0] < t.shape[0] or gray.shape[1] < t.shape[1]:
+            continue
+        res = cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED)
+        for y, x in zip(*np.where(res >= threshold)):
+            cx, cy = x + left + t.shape[1] / 2, y + top + t.shape[0] / 2
+            for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
+                if x1 - 6 <= cx <= x2 + 6 and y1 - 6 <= cy <= y2 + 6:
+                    found.add(i)
+    return sorted(found)
 
 
 def _wait_until_quiet(action_secs, max_wait=60):
@@ -3128,7 +3197,8 @@ class SessionLog:
             lines.append(f"Bank closed with Escape: {c[('close_bank', 'escape')]}, X button: {c[('close_bank', 'x')]}")
         hops = sum(n for (e, _), n in c.items() if e == 'hop')
         if hops:
-            lines.append(f"World hops: {hops}, wreck found right after a hop: {c[('wreck_found', '')]}")
+            found = sum(n for (e, _), n in c.items() if e in ('wreck_found', 'resource_found'))
+            lines.append(f"World hops: {hops}, found something right after a hop: {found}")
         sorts = sum(n for (e, _), n in c.items() if e == 'sort')
         if sorts:
             lines.append(f"Inventories sorted: {sorts} ({self.totals['sort']} salvage), "

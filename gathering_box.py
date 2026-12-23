@@ -1,174 +1,188 @@
-"""Settings window for AIO_gathering.
+"""Settings window for AIO_Gathering (woodcutting, mining, fishing, amethyst...).
 
-Call get_settings() to show the window. It returns a dict with the general
-settings plus the settings for the chosen activity, or exits if the window is
-closed without pressing Start.
+Importing this module shows the window; the chosen settings end up in `settings`.
 """
-import json
 import os
 import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-# Presets live in a small JSON file next to this script (easy to edit by hand).
-PRESETS_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "gathering_presets.json"
-)
+from ui_common import (load_presets, parse_count, parse_hours, parse_minutes_range, parse_slots,
+                       save_presets)
 
-# Window placement: distance from the right / top edge of the screen, in pixels.
-WINDOW_WIDTH = 420
+HERE = os.path.dirname(os.path.abspath(__file__))
+PRESETS_FILE = os.path.join(HERE, "gathering_presets.json")
+MAX_BREAK_MIN = 14  # in-game logout timer is 15 min; long breaks stay under it
+
 SCREEN_MARGIN = 40
-SCREEN_TOP = 80
+MIN_WINDOW_WIDTH = 440
 
-# To add an activity: add its name here, give it a section in the layout below,
-# add its fields to DEFAULTS, and handle it in parse_form().
-ACTIVITY_NAMES = ("Woodcutting", "Fishing")
-FISHING_ACTIONS = ("drop", "bank", "eel")
+# Names must match the *_BGR constants in functions2.py
+COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
+FULL_ACTIONS = ["Drop", "Bank nearby", "Teleport bank", "Process in inventory"]
 
 # Raw form values (strings for text fields, bools for checkboxes).
-# These match the defaults that used to live in runtime_vars.py.
 DEFAULTS = {
-    "activity": "Woodcutting",
-    "run_duration_hours": "3",
-    "exclude": "0-9",
-    # Woodcutting
-    "log_basket": True,
-    "chop_delay": "100",
-    "wc_spec": True,
-    # Fishing
-    "fish_barrel": False,
-    "fishing_action": "drop",
+    # Resource
+    "resource_color": "BLUE",
+    "use_skill_box": True,
+    "stall_secs": "60",
+    "respawn_wait": "20",
+    "max_hops": "15",
+    "hop_list": "",
+    # Inventory
+    "keep_slots": "0",
+    "container_slot": "",
+    "use_spec": False,
+    "drop_gems": False,
+    # Full inventory
+    "full_action": "Drop",
+    "banker_color": "PINK",
+    "tele_out_slot": "27",
+    "tele_back_slot": "26",
+    "tele_wait": "5",
+    "path_color": "(none)",
+    "process_a": "0",
+    "process_b": "1",
+    "process_space": True,
+    "process_ticks": "2",
+    # Run
+    "total_items": "",
+    "run_hours": "1-5.5",
+    "break_every": "10",
+    "long_break_every": "25-70",
+    "long_break_length": "5-13",
 }
 
 
-# ---------------------------------------------------------------- presets I/O
-def load_presets():
-    """Return (presets_dict, last_used_name). Never raises on a bad file."""
-    try:
-        with open(PRESETS_FILE, "r", encoding="utf-8") as file:
-            data = json.load(file)
-        presets = data.get("presets", {})
-        last_used = data.get("last_used", "")
-        if not isinstance(presets, dict):
-            return {}, ""
-        return presets, last_used
-    except (OSError, ValueError, AttributeError):
-        return {}, ""
-
-
-def save_presets(presets, last_used=""):
-    try:
-        with open(PRESETS_FILE, "w", encoding="utf-8") as file:
-            json.dump({"presets": presets, "last_used": last_used}, file, indent=4)
-    except OSError as error:
-        messagebox.showerror("Could not save presets", str(error))
-
-
-# ---------------------------------------------------------------- validation
-def parse_slots(text):
-    """'0-9, 27' -> [0, 1, ..., 9, 27]. Raises ValueError on bad input."""
-    slots = set()
-    for token in text.replace(" ", "").split(","):
-        if not token:
-            continue
-        try:
-            if "-" in token:
-                start, end = (int(part) for part in token.split("-", 1))
-                if start > end:
-                    raise ValueError
-                values = range(start, end + 1)
-            else:
-                values = [int(token)]
-        except ValueError:
-            raise ValueError(
-                f'"{token}" is not a valid slot or range (use something like 0-9, 27).'
-            )
-        for slot in values:
-            if not 0 <= slot <= 27:
-                raise ValueError("Protected slots must be between 0 and 27.")
-            slots.add(slot)
-    return sorted(slots)
-
-
-# ------------------------------------------------------------------------ UI
-def get_settings():
+def get_user_inputs():
     result = {}
-    presets, last_used = load_presets()
+    presets, last_used = load_presets(PRESETS_FILE)
 
     window = tk.Tk()
     window.title("Gathering Settings")
     window.resizable(False, False)
 
-    # One Tk variable per field so presets can read/write them all at once.
-    form = {
-        "activity": tk.StringVar(),
-        "run_duration_hours": tk.StringVar(),
-        "exclude": tk.StringVar(),
-        "log_basket": tk.BooleanVar(),
-        "chop_delay": tk.StringVar(),
-        "wc_spec": tk.BooleanVar(),
-        "fish_barrel": tk.BooleanVar(),
-        "fishing_action": tk.StringVar(),
-    }
+    form = {key: (tk.BooleanVar() if isinstance(value, bool) else tk.StringVar())
+            for key, value in DEFAULTS.items()}
     preset_var = tk.StringVar()
-
-    def snapshot():
-        return {key: var.get() for key, var in form.items()}
 
     def apply_values(values):
         for key, var in form.items():
             var.set(values.get(key, DEFAULTS[key]))
-        show_activity()
+        show_action_frame()
 
+    def snapshot():
+        return {key: var.get() for key, var in form.items()}
+
+    # ------------------------------------------------------------ validation
     def parse_form():
-        """Validate the form and return the cleaned settings dict for the
-        chosen activity. Raises ValueError with a friendly message."""
-        activity = form["activity"].get()
-        if activity not in ACTIVITY_NAMES:
-            raise ValueError("Choose an activity.")
-
-        try:
-            hours = float(form["run_duration_hours"].get().strip())
-        except ValueError:
-            raise ValueError("Run duration must be a number of hours.")
-        if hours <= 0:
-            raise ValueError("Run duration must be greater than 0.")
-
-        settings = {
-            "activity": activity,
-            "run_duration_hours": hours,
-            "exclude": parse_slots(form["exclude"].get()),
-        }
-
-        if activity == "Woodcutting":
+        def to_int(key, label, lo=None, hi=None):
             try:
-                chop_delay = int(form["chop_delay"].get().strip())
+                value = int(form[key].get().strip())
             except ValueError:
-                raise ValueError("Chop delay must be a whole number of seconds.")
-            if chop_delay <= 0:
-                raise ValueError("Chop delay must be greater than 0.")
-            settings["log_basket"] = form["log_basket"].get()
-            settings["chop_delay"] = chop_delay
-            settings["wc_spec"] = form["wc_spec"].get()
+                raise ValueError(f"{label} must be a whole number.")
+            if lo is not None and value < lo:
+                raise ValueError(f"{label} must be at least {lo}.")
+            if hi is not None and value > hi:
+                raise ValueError(f"{label} must be at most {hi}.")
+            return value
 
-        elif activity == "Fishing":
-            action = form["fishing_action"].get()
-            if action not in FISHING_ACTIONS:
-                raise ValueError("Choose a fishing action.")
-            settings["fish_barrel"] = form["fish_barrel"].get()
-            settings["fishing_action"] = action
+        def one_slot(key, label):
+            value = to_int(key, label, 0, 27)
+            return value
 
-        return settings
+        keep_text = form["keep_slots"].get().strip()
+        try:
+            keep = parse_slots(keep_text) if keep_text else []
+        except ValueError:
+            raise ValueError("Keep slots must be numbers 0-27, like 0 or 0-2,27 (or blank).")
+
+        container_text = form["container_slot"].get().strip()
+        container = one_slot("container_slot", "Container slot") if container_text else None
+
+        hop_text = form["hop_list"].get().strip()
+        hop_list = []
+        if hop_text:
+            try:
+                hop_list = [int(w) for w in hop_text.replace(" ", "").split(",") if w]
+            except ValueError:
+                raise ValueError("Hop worlds must be world numbers separated by commas, like 301,308,316.")
+            if any(w < 300 or w > 700 for w in hop_list) or len(hop_list) < 2:
+                raise ValueError("Hop worlds: give at least two world numbers (300-700).")
+
+        action = form["full_action"].get()
+        extra = {}
+        colors = {"resource": form["resource_color"].get()}
+        if action in ("Bank nearby", "Teleport bank"):
+            colors["banker"] = form["banker_color"].get()
+        if action == "Teleport bank":
+            extra["tele_out_slot"] = one_slot("tele_out_slot", "Teleport-to-bank slot")
+            extra["tele_back_slot"] = one_slot("tele_back_slot", "Teleport-back slot")
+            if extra["tele_out_slot"] == extra["tele_back_slot"]:
+                raise ValueError("The two teleport slots must be different.")
+            try:
+                extra["tele_wait"] = float(form["tele_wait"].get())
+            except ValueError:
+                raise ValueError("Teleport wait must be a number of seconds, like 5.")
+            path = form["path_color"].get()
+            extra["path_color"] = None if path == "(none)" else path
+            if extra["path_color"]:
+                colors["path"] = extra["path_color"]
+        if action == "Process in inventory":
+            extra["process_a"] = one_slot("process_a", "Process: tool slot (A)")
+            extra["process_b"] = one_slot("process_b", "Process: item slot (B)")
+            if extra["process_a"] == extra["process_b"]:
+                raise ValueError("Process slots A and B must be different.")
+            extra["process_space"] = form["process_space"].get()
+            extra["process_ticks"] = to_int("process_ticks", "Ticks per item processed", 1, 20)
+
+        if form["use_skill_box"].get():
+            box_clash = [k for k, c in colors.items() if c in ("GREEN", "RED")]
+            if box_clash:
+                raise ValueError(f"{', '.join(box_clash)}: GREEN and RED are the skill box's title colors, "
+                                 "so they'd be mistaken for each other. Pick another color, or turn off "
+                                 "the skill box option.")
+        names = list(colors.values())
+        clash = sorted({c for c in names if names.count(c) > 1})
+        if clash:
+            who = ", ".join(k for k, c in colors.items() if c in clash)
+            raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
+
+        total_text = form["total_items"].get().strip()
+        total = parse_count(total_text, "Items to gather") if total_text else None
+        try:
+            run_hours = parse_hours(form["run_hours"].get())
+        except ValueError:
+            raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
+        break_every_min = parse_minutes_range(form["long_break_every"].get(), "Long break every")
+        break_length_min = parse_minutes_range(form["long_break_length"].get(), "Long break length",
+                                               MAX_BREAK_MIN)
+        if (break_every_min is None) != (break_length_min is None):
+            raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+
+        return dict(
+            resource_color=form["resource_color"].get(),
+            use_skill_box=form["use_skill_box"].get(),
+            stall_secs=to_int("stall_secs", "Stall timeout", 10, 900),
+            respawn_wait=to_int("respawn_wait", "Wait for respawn", 0, 600),
+            max_hops=to_int("max_hops", "Max hops in a row", 1, 200),
+            hop_list=hop_list,
+            keep_slots=keep,
+            container_slot=container,
+            use_spec=form["use_spec"].get(),
+            drop_gems=form["drop_gems"].get(),
+            full_action=action,
+            banker_color=form["banker_color"].get(),
+            total_items=total,
+            run_hours=run_hours,
+            break_every=to_int("break_every", "Break chance", 1),
+            long_break_every=break_every_min,
+            long_break_length=break_length_min,
+            **extra,
+        )
 
     # --------------------------------------------------------------- actions
-    def show_activity(_event=None):
-        wc_frame.pack_forget()
-        fish_frame.pack_forget()
-        if form["activity"].get() == "Fishing":
-            fish_frame.pack(fill="x")
-        else:
-            wc_frame.pack(fill="x")
-
     def refresh_preset_list():
         preset_box["values"] = sorted(presets, key=str.lower)
 
@@ -179,32 +193,20 @@ def get_settings():
 
     def save_preset():
         try:
-            parse_form()  # don't save a preset that couldn't be run
+            parse_form()
         except ValueError as error:
             messagebox.showerror("Invalid input", str(error), parent=window)
             return
-
-        name = simpledialog.askstring(
-            "Save preset",
-            "Preset name:",
-            initialvalue=preset_var.get(),
-            parent=window,
-        )
-        if name is None:
+        name = simpledialog.askstring("Save preset", "Preset name:", initialvalue=preset_var.get(),
+                                      parent=window)
+        if name is None or not name.strip():
             return
         name = name.strip()
-        if not name:
-            return
-
         if name in presets and not messagebox.askyesno(
-            "Overwrite preset",
-            f'A preset named "{name}" already exists. Overwrite it?',
-            parent=window,
-        ):
+                "Overwrite preset", f'A preset named "{name}" already exists. Overwrite it?', parent=window):
             return
-
         presets[name] = snapshot()
-        save_presets(presets, name)
+        save_presets(PRESETS_FILE, presets, name)
         refresh_preset_list()
         preset_var.set(name)
 
@@ -212,12 +214,10 @@ def get_settings():
         name = preset_var.get()
         if name not in presets:
             return
-        if not messagebox.askyesno(
-            "Delete preset", f'Delete the preset "{name}"?', parent=window
-        ):
+        if not messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?', parent=window):
             return
         del presets[name]
-        save_presets(presets, "")
+        save_presets(PRESETS_FILE, presets, "")
         refresh_preset_list()
         preset_var.set("")
 
@@ -227,118 +227,134 @@ def get_settings():
         except ValueError as error:
             messagebox.showerror("Invalid input", str(error), parent=window)
             return
-
         name = preset_var.get()
-        save_presets(presets, name if name in presets else "")
+        save_presets(PRESETS_FILE, presets, name if name in presets else "")
         window.destroy()
 
     # ---------------------------------------------------------------- layout
     outer = ttk.Frame(window, padding=16)
     outer.pack(fill="both", expand=True)
 
-    def make_section(title, parent=None):
-        frame = ttk.LabelFrame(parent or outer, text=title, padding=12)
+    def make_section(title, parent=None, pack=True):
+        frame = ttk.LabelFrame(parent or outer, text=title, padding=10)
+        if pack:
+            frame.pack(fill="x", pady=(0, 8))
         frame.columnconfigure(0, weight=1)
         return frame
 
     def add_row(parent, row, label, var, width=10):
-        ttk.Label(parent, text=label).grid(
-            row=row, column=0, sticky="w", padx=(0, 16), pady=4
-        )
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 16), pady=3)
         entry = ttk.Entry(parent, textvariable=var, width=width)
-        entry.grid(row=row, column=1, sticky="e", pady=4)
+        entry.grid(row=row, column=1, sticky="e", pady=3)
         return entry
 
-    def add_check(parent, row, text, var):
-        ttk.Checkbutton(parent, text=text, variable=var).grid(
-            row=row, column=0, columnspan=2, sticky="w", pady=3
-        )
+    def add_combo(parent, row, label, var, values, width=10):
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 16), pady=3)
+        box = ttk.Combobox(parent, textvariable=var, values=values, state="readonly", width=width)
+        box.grid(row=row, column=1, sticky="e", pady=3)
+        return box
 
-    # Presets
+    def add_check(parent, row, label, var):
+        ttk.Checkbutton(parent, text=label, variable=var).grid(row=row, column=0, columnspan=2,
+                                                              sticky="w", pady=3)
+
     preset_frame = make_section("Presets")
-    preset_frame.pack(fill="x", pady=(0, 10))
     preset_box = ttk.Combobox(preset_frame, textvariable=preset_var, state="readonly")
     preset_box.grid(row=0, column=0, sticky="ew", padx=(0, 8))
     preset_box.bind("<<ComboboxSelected>>", on_preset_selected)
-    ttk.Button(preset_frame, text="Save...", command=save_preset, width=8).grid(
-        row=0, column=1, padx=(0, 6)
-    )
-    ttk.Button(preset_frame, text="Delete", command=delete_preset, width=8).grid(
-        row=0, column=2
-    )
+    ttk.Button(preset_frame, text="Save...", command=save_preset, width=8).grid(row=0, column=1, padx=(0, 6))
+    ttk.Button(preset_frame, text="Delete", command=delete_preset, width=8).grid(row=0, column=2)
     refresh_preset_list()
 
-    # Activity + general settings
-    general_frame = make_section("General")
-    general_frame.pack(fill="x", pady=(0, 10))
-    ttk.Label(general_frame, text="Activity:").grid(
-        row=0, column=0, sticky="w", padx=(0, 16), pady=4
-    )
-    activity_box = ttk.Combobox(
-        general_frame,
-        textvariable=form["activity"],
-        values=ACTIVITY_NAMES,
-        state="readonly",
-        width=14,
-    )
-    activity_box.grid(row=0, column=1, sticky="e", pady=4)
-    activity_box.bind("<<ComboboxSelected>>", show_activity)
-    duration_entry = add_row(
-        general_frame, 1, "Run duration (hours):", form["run_duration_hours"]
-    )
-    add_row(
-        general_frame, 2, "Protected slots (e.g. 0-9, 27):", form["exclude"], width=12
-    )
+    res = make_section("Resource (tree / rock / fishing spot)")
+    add_combo(res, 0, "Resource highlight color:", form["resource_color"], COLOR_OPTIONS)
+    add_check(res, 1, "Use the RuneLite skill box (green = gathering, red = stopped)", form["use_skill_box"])
+    add_row(res, 2, "Click again if no new item for (s):", form["stall_secs"])
+    add_row(res, 3, "None highlighted: wait for respawn (s), then hop:", form["respawn_wait"])
+    add_row(res, 4, "Stop after this many hops in a row with nothing:", form["max_hops"])
+    add_row(res, 5, "Hop worlds (blank = members list, or 301,308,...):", form["hop_list"], width=14)
 
-    # Activity-specific sections share one holder; only one is shown at a time.
-    holder = ttk.Frame(outer)
-    holder.pack(fill="x", pady=(0, 10))
+    inv = make_section("Inventory")
+    add_row(inv, 0, "Keep slots, never dropped/deposited (e.g. 0 or 0-2):", form["keep_slots"])
+    add_row(inv, 1, "Container slot (log basket, gem bag, fish barrel; blank = none):",
+            form["container_slot"])
+    add_check(inv, 2, "Use special attack (spec orb) every 5-6.5 min", form["use_spec"])
+    add_check(inv, 3, "Drop uncut gems while gathering (gem_icon*.png)", form["drop_gems"])
 
-    wc_frame = make_section("Woodcutting", holder)
-    add_check(wc_frame, 0, "Log basket / plank sack (inventory slot 1)", form["log_basket"])
-    add_check(wc_frame, 1, "Use special attack", form["wc_spec"])
-    add_row(wc_frame, 2, "Chop delay (seconds):", form["chop_delay"])
+    full = make_section("When the inventory is full")
+    action_box = add_combo(full, 0, "Do this:", form["full_action"], FULL_ACTIONS, width=18)
+    action_frames = {}
 
-    fish_frame = make_section("Fishing", holder)
-    ttk.Label(fish_frame, text="When inventory is full:").grid(
-        row=0, column=0, sticky="w", padx=(0, 16), pady=4
-    )
-    ttk.Combobox(
-        fish_frame,
-        textvariable=form["fishing_action"],
-        values=FISHING_ACTIONS,
-        state="readonly",
-        width=8,
-    ).grid(row=0, column=1, sticky="e", pady=4)
-    add_check(fish_frame, 1, "Fish barrel (inventory slot 1)", form["fish_barrel"])
+    f = make_section("Bank nearby", full, pack=False)
+    add_combo(f, 0, "Banker / booth highlight color:", form["banker_color"], COLOR_OPTIONS)
+    ttk.Label(f, text="Deposits all (locked/keep slots stay), empties the container,\n"
+                      "closes the bank, then clicks the resource again.").grid(row=1, column=0, columnspan=2, sticky="w")
+    action_frames["Bank nearby"] = f
 
-    # Start
+    f = make_section("Teleport bank", full, pack=False)
+    add_combo(f, 0, "Banker / booth highlight color:", form["banker_color"], COLOR_OPTIONS)
+    add_row(f, 1, "Teleport-to-bank item slot:", form["tele_out_slot"])
+    add_row(f, 2, "Teleport-back item slot:", form["tele_back_slot"])
+    add_row(f, 3, "Wait after a teleport (s):", form["tele_wait"])
+    add_combo(f, 4, "Path color to click until the resource shows:", form["path_color"],
+              ["(none)"] + COLOR_OPTIONS)
+    action_frames["Teleport bank"] = f
+
+    f = make_section("Process in inventory", full, pack=False)
+    add_row(f, 0, "Tool slot (A), e.g. chisel / hammer:", form["process_a"])
+    add_row(f, 1, "Item slot (B), first resource:", form["process_b"])
+    add_check(f, 2, "Press space after (make menu)", form["process_space"])
+    add_row(f, 3, "Ticks per item processed:", form["process_ticks"])
+    action_frames["Process in inventory"] = f
+
+    ttk.Label(full, text="Drop: shift-drops everything except keep slots.").grid(
+        row=2, column=0, columnspan=2, sticky="w")
+    drop_note = full.grid_slaves(row=2, column=0)[0]
+
+    def show_action_frame(_event=None):
+        for name, frame in action_frames.items():
+            frame.grid_forget()
+        drop_note.grid_forget()
+        chosen = form["full_action"].get()
+        if chosen in action_frames:
+            action_frames[chosen].grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        else:
+            drop_note.grid(row=2, column=0, columnspan=2, sticky="w")
+        window.update_idletasks()
+
+    action_box.bind("<<ComboboxSelected>>", show_action_frame)
+
+    run = make_section("Run settings")
+    total_entry = add_row(run, 0, "Items to gather (number, range 1600-2400, or blank):", form["total_items"])
+    add_row(run, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
+    add_row(run, 2, "Break chance (1 in N per inventory):", form["break_every"])
+    add_row(run, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
+    add_row(run, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
+
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 
-    # ----------------------------------------------------------- initial state
     apply_values(DEFAULTS)
     if last_used in presets:
         preset_var.set(last_used)
         apply_values(presets[last_used])
 
     window.bind("<Return>", submit)
-
-    # Width stays fixed; height follows whichever activity section is showing.
     window.update_idletasks()
-    width = max(window.winfo_reqwidth(), WINDOW_WIDTH)
-    window.minsize(width, 0)
+    width = max(window.winfo_reqwidth(), MIN_WINDOW_WIDTH)
+    height = window.winfo_reqheight()
     x = window.winfo_screenwidth() - width - SCREEN_MARGIN
-    window.geometry(f"+{x}+{SCREEN_TOP}")
+    y = max((window.winfo_screenheight() - height) // 2, 0)
+    window.geometry(f"+{x}+{y}")
 
-    duration_entry.focus_set()
+    total_entry.focus_set()
     window.mainloop()
 
-    # Window closed without pressing Start: stop instead of crashing later.
     if not result:
         sys.exit(0)
-
     return result
 
 
-if __name__ == "__main__":
-    print(get_settings())
+settings = get_user_inputs()
+
+for key, value in settings.items():
+    print(f"{key}: {value}")
