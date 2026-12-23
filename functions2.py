@@ -877,6 +877,7 @@ def login():
                         wait_for(lambda: game_state() in ('login', 'welcome'), timeout=8, poll=(0.4, 0.7))
             continue
         if state == 'login':
+            remember_account()                       # whose bank PIN to use later
             say('Logging in (Play Now)')
             move_mouse(*PLAY_NOW_SPOT, click=True)
             if not wait_for(lambda: game_state() in ('welcome', 'in_game', 'members_world'),
@@ -2314,6 +2315,34 @@ def bank_pin_screen():
     return score is not None and score >= 0.85
 
 
+SEEN_ACCOUNT = [None]
+ACCOUNT_NAME_AREA = (312, 296, 520, 318)     # the name under "Play Now" (same as rotate.py)
+
+
+def remember_account():
+    """On the Play Now screen: read the account name (matched against accounts/<name>.png,
+    which 'python rotate.py setup' saves) so a standalone run knows whose PIN to use."""
+    try:
+        import glob as _glob
+        left, top, right, bottom = ACCOUNT_NAME_AREA
+        crop = cv2.cvtColor(np.array(pyautogui.screenshot(
+            region=(left, top, right - left, bottom - top)).convert('RGB')), cv2.COLOR_RGB2GRAY)
+        best, best_score = None, 0.0
+        for path in _glob.glob(os.path.join('accounts', '*.png')):
+            t = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+            if t is None or t.shape != crop.shape:
+                continue
+            score = float(cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED)[0][0])
+            if score > best_score:
+                best, best_score = os.path.splitext(os.path.basename(path))[0], score
+        if best and best_score >= 0.9:
+            if SEEN_ACCOUNT[0] != best:
+                say(f'Account: {best}')
+            SEEN_ACCOUNT[0] = best
+    except Exception:
+        pass
+
+
 def _game_has_keyboard():
     try:
         front = win32gui.GetForegroundWindow()
@@ -2332,7 +2361,12 @@ def enter_bank_pin():
     try:
         import bank_pin
         names = bank_pin.stored_accounts()
-        account = os.environ.get('OSRS_ACCOUNT') or (names[0] if len(names) == 1 else None)
+        account = (os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0]
+                   or (names[0] if len(names) == 1 else None))
+        if not account and len(names) > 1:
+            say('Several bank PINs are stored on this PC and I do not know which account this is - '
+                'start the script from the login screen (with accounts/<name>.png saved by '
+                '"python rotate.py setup") so I can read the name')
         pin = bank_pin.get_pin(account) if account else None
     except SystemExit:
         pin = None
