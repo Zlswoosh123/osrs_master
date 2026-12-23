@@ -4,6 +4,8 @@ launcher) and let them take turns. Only one is ever logged in.
 
     python rotate.py setup    # once per VM: name each client window, pick script + preset
     python rotate.py          # run the rotation
+    python rotate.py reset    # let accounts that stopped early today play again
+    python rotate.py reset all   # ...and also forget today's hours
 
 Each session: bring that account's client to the front (others minimized), run its
 script with its preset (no settings window), the script logs in, plays its session and
@@ -384,9 +386,29 @@ def run():
         time.sleep(gap)
 
 
+def reset(everything=False):
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except Exception:
+        print('Nothing to reset (no rotation_state.json yet).')
+        return
+    benched = state.get('benched', {})
+    for name, why in benched.items():
+        print(f'  {name} can play again (had stopped: {why})')
+    state['benched'] = {}
+    if everything:
+        state['hours'] = {}
+        print("  Today's hours cleared for every account")
+    save_state(state)
+    print('Done.' if benched or everything else 'No account was sitting out.')
+
+
 if __name__ == '__main__':
     try:
-        if len(sys.argv) > 1 and sys.argv[1] == 'setup':
+        if len(sys.argv) > 1 and sys.argv[1] == 'reset':
+            reset(everything=len(sys.argv) > 2 and sys.argv[2] == 'all')
+        elif len(sys.argv) > 1 and sys.argv[1] == 'setup':
             setup()
         else:
             run()
