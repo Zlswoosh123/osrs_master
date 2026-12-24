@@ -157,18 +157,25 @@ def nearest(what, img):
     return found[0] if found else None
 
 
-# Structures only the temple has. Not the guardian outlines: a stray green/red in an
-# altar room (the earth altar showed one) mustn't make it look like the temple.
-TEMPLE_ONLY = ('great_guardian', 'pool', 'cell_table', 'shortcut_temple', 'shortcut_remains', 'door')
+# Structures only the temple has. Not the guardian outlines (a stray green/red in an
+# altar room - the earth altar showed one) and not the door (its dark purple can turn up
+# in dark rooms like cosmic's).
+TEMPLE_ONLY = ('great_guardian', 'pool', 'cell_table', 'shortcut_temple', 'shortcut_remains')
+
+
+def temple_score(img):
+    """How sure we are this is the temple: the Great Guardian counts 2, each other
+    landmark 1. The temple scores 3+ from anywhere; an altar room 0 (one stray match = 1)."""
+    return sum((2 if what == 'great_guardian' else 1) for what in TEMPLE_ONLY if find(what, img))
 
 
 def in_altar_room(img):
-    """The altar's yellow with none of the temple's own landmarks around it."""
-    return bool(find('altar', img)) and not any(find(what, img) for what in TEMPLE_ONLY)
+    """The altar's yellow, and the temple's own landmarks (all but maybe a stray) absent."""
+    return bool(find('altar', img)) and temple_score(img) < 2
 
 
 def in_temple(img):
-    return any(find(what, img) for what in TEMPLE_ONLY)
+    return temple_score(img) >= 2
 
 
 def shortcut_side(img):
@@ -511,7 +518,7 @@ def in_huge_area(img):
 
 
 def where_am_i(img, startup=False):
-    if gv.read_ui(img)['phase'] == 'outside' and find('door', img) and not in_temple(img):
+    if gv.read_ui(img)['phase'] == 'outside' and find('door', img) and temple_score(img) == 0:
         return 'outside'
     if (R['side'] == 'altar' or startup) and in_altar_room(img):
         looks = 0
@@ -813,6 +820,7 @@ def altar_trip():
     go_temple()
     entered = None
     tried = None
+    last_choice = None
     clicks = 0
     give_up = time.time() + 60
     while time.time() < give_up and clicks < 6:
@@ -826,10 +834,15 @@ def altar_trip():
                 time.sleep(random.uniform(0.5, 0.9))    # loading screen / arriving: look again
                 continue
             f2.say(f"Waiting for the altars to switch ({choice[1]}s)")
-            wait_until(lambda img2, ui2: ui2['timer'] is not None and ui2['timer'] > choice[1] + 1,
-                       timeout=choice[1] + 6)
+            wait_until(lambda img2, ui2: in_altar_room(img2) or
+                       (ui2['timer'] is not None and ui2['timer'] > choice[1] + 1), timeout=choice[1] + 6)
+            if in_altar_room(look()[0]):
+                entered = tried or last_choice
+                if entered:
+                    break
             continue
         _, kind, name, blob = choice
+        last_choice = (kind, name)
         f2.say(f'Going to the {name} altar ({gv.TIER_NAMES[gv.RUNES[name][3]]})')
         if not click_target(kind, label=f'{name} guardian'):
             continue
