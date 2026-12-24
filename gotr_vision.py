@@ -405,13 +405,13 @@ def read_ui(img):
     elif elem == 'unknown' and cata == 'unknown' and timer is None:
         phase = 'outside'
     elif won:
-        phase = 'ended'
-    elif elem == 'inactive' and timer is not None:
-        phase = 'opening'
-    elif timer is not None:
-        phase = 'active'
+        phase = 'ended'                       # the cyan bar: the game was won
+    elif 'inactive' in (elem, cata):
+        phase = 'opening'                     # grey icons only show before the first altars open
     else:
-        phase = 'ended'
+        # Rune icons: a game on. A timer we couldn't read (timer None) doesn't end it -
+        # between games the Helper box says "Time to start" instead.
+        phase = 'active'
     return dict(phase=phase, power=pct, won=won, elemental=elem, catalytic=cata, timer=timer,
                 portal=portal_open, portal_secs=portal_secs, mining=mining_state(img))
 

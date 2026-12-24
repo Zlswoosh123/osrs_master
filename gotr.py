@@ -137,10 +137,29 @@ def look(game_check=True):
     else:
         R['outside_since'] = None
         R['last_phase'] = ui['phase']
+    if ui['timer'] is None and ui['phase'] in ('opening', 'active') and not ui.get('blip'):
+        save_timer_crop(img)
     if game_check and R['game_open'] and ui['phase'] in ('lobby', 'ended', 'outside'):
         if not (ui['phase'] == 'outside' and R['side'] == 'huge'):   # the box may hide out there
             raise GameEnded(ui['phase'])
     return img, ui
+
+
+def save_timer_crop(img):
+    """Keep a picture of an altar timer we couldn't read (at most one a minute), so the
+    digit it tripped on can be added to the font."""
+    if time.time() - R.get('timer_crop_at', 0) < 60:
+        return
+    R['timer_crop_at'] = time.time()
+    try:
+        import cv2
+        os.makedirs('logs', exist_ok=True)
+        l, t, r, b = gv.TIMER_AREA
+        path = f"logs/gotr_timer_{time.strftime('%H%M%S')}.png"
+        cv2.imwrite(path, cv2.cvtColor(img[t - 4:b + 4, l - 4:r + 4], cv2.COLOR_RGB2BGR))
+        f2.say(f'Could not read the altar timer - saved {path}')
+    except Exception:
+        pass
 
 
 def find(what, img):
@@ -1030,6 +1049,11 @@ def portal_ok(ui):
 
 def opening(ui):
     """0 - 85s: mine the large remains."""
+    if ui['timer'] is None:                         # couldn't read it this time: look again
+        time.sleep(random.uniform(0.4, 0.8))
+        ui = look()[1]
+        if ui['timer'] is None:
+            ui = dict(ui, timer=OPEN_AT - s['mine_until'])   # assume it's time to craft
     elapsed = OPEN_AT - (ui['timer'] or 0)
     if need_cells() and elapsed < s['mine_until'] - 25:
         take_cells()
@@ -1037,7 +1061,7 @@ def opening(ui):
     if elapsed < s['mine_until'] - 3:
         f2.say(f"Opening: mining until {s['mine_until']}s into the game (now {elapsed}s)")
         mine_large(lambda img, ui2: ui2['phase'] != 'opening'
-                   or OPEN_AT - (ui2['timer'] or 0) >= s['mine_until'] + random.uniform(-2, 3))
+                   or (ui2['timer'] is not None and OPEN_AT - ui2['timer'] >= s['mine_until'] + random.uniform(-2, 3)))
         go_temple()
         make_essence()
         return
