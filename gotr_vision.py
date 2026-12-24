@@ -266,17 +266,12 @@ def mining_state(img):
 
 
 # ------------------------------------------------------------------ highlights
-def color_mask(img, rgb, tol=20):
-    """Pixels close to a highlight colour (same HSV test as functions2's colour finder)."""
-    hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV)
-    target = cv2.cvtColor(np.uint8([[list(rgb)]]), cv2.COLOR_RGB2HSV)[0, 0].astype(int)
-    h, s, v = target
-    s_lo, s_hi = max(0, s - tol), min(255, s + tol)
-    v_lo, v_hi = max(0, v - tol), min(255, v + tol)
-    hh = hsv[..., 0].astype(int)
-    dh = np.minimum(np.abs(hh - h), 180 - np.abs(hh - h))
-    return ((dh <= 10) & (hsv[..., 1] >= s_lo) & (hsv[..., 1] <= s_hi)
-            & (hsv[..., 2] >= v_lo) & (hsv[..., 2] <= v_hi))
+def color_mask(img, rgb, tol=12):
+    """Pixels of one highlight colour. RuneLite draws outlines in the exact colour you
+    pick (outline feather 0), so a tight match keeps scenery out - the temple's yellow
+    crystals come close to DARK_YELLOW, for one."""
+    diff = np.abs(img.astype(np.int16) - np.array(rgb, np.int16)).max(axis=2)
+    return diff <= tol
 
 
 def blobs(img, rgb, min_pixels=12, outlines_only=False):

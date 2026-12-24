@@ -21,15 +21,15 @@ SETUP (RuneLite) - highlight colours, names as in functions2.py:
       cell table outlines OFF
   Object markers:
       Great Guardian TEAL          Workbench YELLOW        Deposit pool BLUE
-      Shortcut, temple side ORANGE Shortcut, remains side DARK_YELLOW (#8F8F04)
-      Large remains PINK           Huge remains PINK       Door out PURPLE
-      Huge-remains portal (each spot it opens) DARK_BLUE (#0000B5)
-      Way back from the huge remains VIOLET (#8000FF)
+      Shortcut, temple side ORANGE Shortcut, remains side VIOLET (#8000FF)
+      Large remains PINK           Huge remains PINK       Door PURPLE
+      Huge-remains portal (each spot it opens) and the way back: DARK_YELLOW (#8F8F04)
       Inside every altar room: altar YELLOW, exit portal TEAL
-  Menu Entry Swapper: shift-click on the pouch = Empty
+  Pouch: left-click fills an empty pouch and empties a full one (or set shift-click = Empty
+      in Menu Entry Swapper and pick that in the settings)
   NPC Contact: left-click = Dark Mage (if pouch repair is on)
   Mining plugin box on (the "Mining" / "NOT mining" box) - used to notice mining stopped
-Start inside the temple with only the keep items + pouches in the inventory.
+Start inside the temple (or just outside the door) with only the keep items + pouches.
 """
 import os
 import random
@@ -78,11 +78,11 @@ COLORS = {
     'workbench':        _rgb(f2.YELLOW_BGR),
     'pool':             _rgb(f2.BLUE_BGR),
     'shortcut_temple':  _rgb(f2.ORANGE_BGR),
-    'shortcut_remains': _rgb(f2.DARK_YELLOW_BGR),
+    'shortcut_remains': _rgb(f2.VIOLET_BGR),
     'remains':          _rgb(f2.PINK_BGR),
-    'portal':           _rgb(f2.DARK_BLUE_BGR),
+    'portal':           _rgb(f2.DARK_YELLOW_BGR),
     'huge_remains':     _rgb(f2.PINK_BGR),
-    'huge_exit':        _rgb(f2.VIOLET_BGR),
+    'huge_exit':        _rgb(f2.DARK_YELLOW_BGR),
     'door':             _rgb(f2.PURPLE_BGR),
     'altar':            _rgb(f2.YELLOW_BGR),
     'altar_exit':       _rgb(f2.TEAL_BGR),
@@ -92,6 +92,7 @@ FULL = len(f2.inventory_spots)  # 28
 OPEN_AT = 120                  # the first altars open 2:00 into the game
 
 POUCHES = s['pouches']                         # [(slot, name, capacity)]
+SHIFT_EMPTY = s.get('pouch_click') == 'shift'   # else left-click: fills when empty, empties when not
 POUCH_SLOTS = [p[0] for p in POUCHES]
 KEEP = set(s['keep_slots']) | set(POUCH_SLOTS)
 
@@ -118,7 +119,8 @@ def look(game_check=True):
     img = shot()
     ui = gv.read_ui(img)
     if game_check and R['game_open'] and ui['phase'] in ('lobby', 'ended', 'outside'):
-        raise GameEnded(ui['phase'])
+        if not (ui['phase'] == 'outside' and R['side'] == 'huge'):   # the box may hide out there
+            raise GameEnded(ui['phase'])
     return img, ui
 
 
@@ -183,7 +185,13 @@ def have_frags(occ=None):
 
 
 def pouch_room():
-    return sum(cap for slot, _, cap in POUCHES) - sum(R['stored'].values())
+    """Essence the pouches can still take right now. Left-click pouches only fill when
+    empty, so a part-filled one counts as full."""
+    room = 0
+    for slot, _, cap in POUCHES:
+        if SHIFT_EMPTY or R['stored'][slot] == 0:
+            room += max(0, cap - R['stored'][slot])
+    return room
 
 
 def stored():
@@ -354,8 +362,6 @@ def go_temple():
     """Back to the main temple floor from wherever we are."""
     if R['side'] == 'altar' and not in_altar_room(shot()):
         R['side'] = 'temple'                        # the game ended and put us out
-    if R['side'] == 'huge' and in_temple(shot()) and (nearest('huge_exit', shot()) or {}).get('dist', 999) > 250:
-        R['side'] = 'temple'
     if current_side() == 'remains':
         cross('temple')
     elif R['side'] == 'altar':
@@ -375,13 +381,33 @@ def leave_altar():
     raise Stuck('could not leave the altar room')
 
 
+def _gg_spot(img):
+    gg = find('great_guardian', img)
+    return (gg[0]['cx'], gg[0]['cy']) if gg else None
+
+
+def wait_teleport(timeout):
+    """True once the scene jumps (a portal took us somewhere): the Great Guardian leaps
+    across the screen, or appears / disappears. Walking only slides it a little."""
+    last = _gg_spot(look()[0])
+    end = time.time() + timeout
+    while time.time() < end:
+        time.sleep(random.uniform(0.25, 0.45))
+        now = _gg_spot(look()[0])
+        if (last is None) != (now is None):
+            return True
+        if last and now and np.hypot(now[0] - last[0], now[1] - last[1]) > 120:
+            return True
+        last = now
+    return False
+
+
 def leave_huge():
     for attempt in range(3):
         if click_target('huge_exit', label='way back from the huge remains'):
-            if wait_until(lambda img, ui: in_temple(img) and (nearest('huge_exit', img) is None
-                                                              or nearest('huge_exit', img)['dist'] > 250),
-                          timeout=14):
+            if wait_teleport(16):
                 R['side'] = 'temple'
+                react()
                 return
         f2.hwait(1.0, 0.3, lo=0.5, hi=2)
     save_screen('leave_huge')
@@ -389,6 +415,8 @@ def leave_huge():
 
 
 def where_am_i(img):
+    if gv.read_ui(img)['phase'] == 'outside' and find('door', img) and not in_temple(img):
+        return 'outside'
     if in_altar_room(img):
         return 'altar'
     side = shortcut_side(img)
@@ -457,31 +485,42 @@ def mine_large(until, label='large remains'):
 # ------------------------------------------------------------------ pouches
 def fill_pouches():
     """Put inventory essence into the pouches. Spots a pouch that took less than it
-    should (degraded) for repair."""
+    should (degraded) for repair. With left-click pouches (fill when empty, empty when
+    not) only an empty pouch can be filled."""
     for slot, name, cap in POUCHES:
         room = cap - R['stored'][slot]
-        if room <= 0:
+        if room <= 0 or (not SHIFT_EMPTY and R['stored'][slot] > 0):
             continue
-        before = len(occupied())
-        essence = len(free_items())
-        if essence <= 0:
+        for attempt in range(2):
+            before = len(occupied())
+            essence = len(free_items())
+            if essence <= 0:
+                return
+            react()
+            click_slot(slot, f'{name} pouch (fill)')
+            now = count_change(before, timeout=2.5)
+            if now is not None and now > before:
+                # It emptied instead: it still had essence we didn't know about
+                f2.say(f'{name} pouch had essence in it - it emptied, filling again')
+                f2.log_event('pouch_had_essence', now - before, name)
+                R['stored'][slot] = 0
+                if now >= FULL:
+                    return                          # craft these first
+                continue
+            took = 0 if now is None else before - now
+            R['stored'][slot] += took
+            expect = min(room, essence)
+            if took < expect - 1:
+                R['needs_repair'] = True
+                f2.say(f'{name} pouch took {took}, expected {expect} - it has degraded, will repair')
+                f2.log_event('pouch_degraded', took, f'{name} expected {expect}')
+                R['stored'][slot] = cap                # treat it as full for now
             break
-        react()
-        click_slot(slot, f'{name} pouch (fill)')
-        now = count_change(before, timeout=2.5, direction=-1)
-        took = 0 if now is None else before - now
-        R['stored'][slot] += took
-        expect = min(room, essence)
-        if took < expect - 1:
-            R['needs_repair'] = True
-            f2.say(f'{name} pouch took {took}, expected {expect} - it has degraded, will repair')
-            f2.log_event('pouch_degraded', took, f'{name} expected {expect}')
-            R['stored'][slot] = cap                # treat it as full for now
 
 
 def empty_pouches():
-    """Shift-click (Menu Entry Swapper: Empty) the pouches that hold essence. Returns how
-    much essence came out."""
+    """Empty the pouches that hold essence (left-click, or shift-click with the Menu Entry
+    Swapper setting). Returns how much essence came out."""
     total = 0
     for slot, name, cap in POUCHES:
         if R['stored'][slot] <= 0:
@@ -490,11 +529,11 @@ def empty_pouches():
         if before >= FULL:
             break
         react()
-        click_slot(slot, f'{name} pouch (empty)', shift=True)
+        click_slot(slot, f'{name} pouch (empty)', shift=SHIFT_EMPTY)
         now = count_change(before, timeout=2.5, direction=1)
         got = 0 if now is None else now - before
         if got <= 0:
-            f2.say(f'{name} pouch gave nothing - is shift-click set to Empty? Counting it as empty')
+            f2.say(f'{name} pouch gave nothing - counting it as empty')
             f2.log_event('pouch_empty_failed', name)
             R['stored'][slot] = 0
             continue
@@ -705,12 +744,17 @@ def huge_trip():
     go_temple()
     if not click_target('portal', label='huge remains portal'):
         return False
-    if not wait_until(lambda img, ui: (nearest('huge_exit', img) or {}).get('dist', 999) < 220, timeout=16):
+    if not wait_teleport(18):
         save_screen('huge_entry')
         f2.log_event('huge_entry_failed')
         return False
     R['side'] = 'huge'
     react()
+    remains = nearest('huge_remains', shot())
+    if remains is None or remains['dist'] > 260:
+        save_screen('huge_remains_far')
+        leave_huge()
+        raise Stuck('went through the portal but the huge remains are not next to us')
     for round_ in range(1 + len(POUCHES) * 2):
         mine('huge', lambda img, ui: len(occupied()) >= FULL, 'huge remains')
         R['inv'] = 'essence'
@@ -900,10 +944,19 @@ if __name__ == "__main__":
                     break
                 if phase == 'outside':
                     stuck_in_row += 1
-                    if stuck_in_row > 20:
+                    if stuck_in_row > 6:
                         save_screen('outside')
-                        reason = 'the GOTR box is not showing - not in the temple?'
+                        reason = 'the GOTR box is not showing and the door did not get us in'
                         break
+                    try:
+                        if not R['game_open'] and click_target('door', label='door (going in)', allow_miss=False):
+                            if wait_until(lambda img2, ui2: ui2['phase'] != 'outside', timeout=15):
+                                f2.say('In the temple')
+                                R['side'] = 'temple'
+                                stuck_in_row = 0
+                                continue
+                    except (Stuck, GameEnded):
+                        pass
                     f2.hwait(2, 0.3, lo=1, hi=4)
                     continue
                 if phase == 'ended':

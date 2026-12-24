@@ -16,6 +16,7 @@ SCREEN_MARGIN = 40
 MIN_WINDOW_WIDTH = 460
 
 POUCH_TYPES = ["Colossal", "Small to giant", "None"]
+POUCH_CLICKS = ["Left-click (fills empty / empties full)", "Shift-click empties"]
 REGULAR_POUCHES = [("small", 1, 3), ("medium", 25, 6), ("large", 50, 9), ("giant", 75, 12)]  # name, level, holds
 QUESTS = [("lost_city", "Lost City (cosmic)"), ("troll_stronghold", "Troll Stronghold (law)"),
           ("mournings_end_2", "Mourning's End Part II (death)"),
@@ -43,6 +44,7 @@ DEFAULTS = {
     # Pouches
     "pouch_type": "Colossal",
     "pouch_slots": "0",
+    "pouch_click": "Left-click (fills empty / empties full)",
     "small": True,
     "medium": True,
     "large": True,
@@ -165,6 +167,7 @@ def get_user_inputs():
             rc_level=level,
             quests=quests,
             pouches=pouches,
+            pouch_click="shift" if form["pouch_click"].get().startswith("Shift") else "left",
             repair=form["repair"].get() and bool(pouches),
             repair_every=to_int("repair_every", "Repair every (games)", 0, 50),
             keep_slots=keep,
@@ -276,13 +279,15 @@ def get_user_inputs():
     for i, (name, need, holds) in enumerate(REGULAR_POUCHES):
         ttk.Checkbutton(regular, text=f"{name} ({holds})", variable=form[name]).grid(row=0, column=i, sticky="w",
                                                                                      padx=(0, 10))
-    add_check(pouch_detail, 2, "Repair pouches with NPC Contact (Lunar spellbook, rune pouch)", form["repair"])
-    add_row(pouch_detail, 3, "...also repair every N games (0 = only when one degrades):", form["repair_every"])
+    ttk.Label(pouch_detail, text="Emptying:").grid(row=2, column=0, sticky="w", pady=3)
+    ttk.Combobox(pouch_detail, textvariable=form["pouch_click"], values=POUCH_CLICKS, state="readonly",
+                 width=34).grid(row=2, column=1, sticky="e", pady=3)
+    add_check(pouch_detail, 3, "Repair pouches with NPC Contact (Lunar spellbook, rune pouch)", form["repair"])
+    add_row(pouch_detail, 4, "...also repair every N games (0 = only when one degrades):", form["repair_every"])
     ttk.Label(pouch_detail, justify="left", foreground="#555",
-              text="Set up in RuneLite first:\n"
-                   " - Menu Entry Swapper: shift-click on the pouch = Empty (left-click stays Fill)\n"
-                   " - NPC Contact's left-click = Dark Mage (the script just left-clicks the spell)").grid(
-        row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+              text="Set NPC Contact's left-click to Dark Mage in RuneLite first -\n"
+                   "the script just left-clicks the spell.").grid(
+        row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
     def show_pouch_frame(_event=None):
         kind = form["pouch_type"].get()
