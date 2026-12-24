@@ -53,6 +53,7 @@ DEFAULTS = {
     "repair_every": "3",
     "keep_slots": "26,27",
     # Game plan
+    "use_cells": True,
     "mine_until": "85",
     "skip_altar_secs": "5",
     "use_portal": True,
@@ -171,6 +172,7 @@ def get_user_inputs():
             repair=form["repair"].get() and bool(pouches),
             repair_every=to_int("repair_every", "Repair every (games)", 0, 50),
             keep_slots=keep,
+            use_cells=form["use_cells"].get(),
             mine_until=to_int("mine_until", "Stop opening mining at (s)", 20, 115),
             skip_altar_secs=to_int("skip_altar_secs", "Skip an altar closing within (s)", 0, 15),
             use_portal=form["use_portal"].get(),
@@ -307,11 +309,12 @@ def get_user_inputs():
     add_row(inv, 0, "Other slots to leave alone (chisel, rune pouch, cells...):", form["keep_slots"])
 
     plan = make_section("Game plan (mass world)")
-    add_row(plan, 0, "Opening: stop mining at (s into the game):", form["mine_until"])
-    add_row(plan, 1, "Skip an altar that switches within (s):", form["skip_altar_secs"])
-    add_check(plan, 2, "Use the huge remains portal when it opens", form["use_portal"])
-    add_row(plan, 3, "...unless it closes within (s):", form["portal_min_secs"])
-    add_row(plan, 4, "Out of fragments, no portal: mine the large remains for (s):", form["mine_more_secs"])
+    add_check(plan, 0, "Cells: take uncharged cells, place charged ones on the cell tiles", form["use_cells"])
+    add_row(plan, 1, "Opening: stop mining at (s into the game):", form["mine_until"])
+    add_row(plan, 2, "Skip an altar that switches within (s):", form["skip_altar_secs"])
+    add_check(plan, 3, "Use the huge remains portal when it opens", form["use_portal"])
+    add_row(plan, 4, "...unless it closes within (s):", form["portal_min_secs"])
+    add_row(plan, 5, "Out of fragments, no portal: mine the large remains for (s):", form["mine_more_secs"])
 
     run = make_section("Run settings")
     games_entry = add_row(run, 0, "Games to play (number, range 20-30, or blank):", form["games"])

@@ -25,6 +25,9 @@ SETUP (RuneLite) - highlight colours, names as in functions2.py:
       Large remains PINK           Huge remains PINK       Door PURPLE
       Huge-remains portal (each spot it opens) and the way back: DARK_YELLOW (#8F8F04)
       Inside every altar room: altar YELLOW, exit portal TEAL
+      Uncharged cells table DARK_PINK (#A20199)
+  GOTR Helper cell tiles: outline on for every tier, location Closest, and all four tier
+      colours (weak/medium/strong/overcharged) DARK_BLUE #FF0000B5
   Pouch: left-click fills an empty pouch and empties a full one (or set shift-click = Empty
       in Menu Entry Swapper and pick that in the settings)
   NPC Contact: left-click = Dark Mage (if pouch repair is on)
@@ -86,6 +89,8 @@ COLORS = {
     'door':             _rgb(f2.PURPLE_BGR),
     'altar':            _rgb(f2.YELLOW_BGR),
     'altar_exit':       _rgb(f2.TEAL_BGR),
+    'cell_table':       _rgb(f2.DARK_PINK),
+    'cell_tile':        _rgb(f2.DARK_BLUE_BGR),
 }
 GG_MIN_PIXELS = 250            # the Great Guardian's outline is big; an altar room's exit ring is tiny
 FULL = len(f2.inventory_spots)  # 28
@@ -96,7 +101,7 @@ SHIFT_EMPTY = s.get('pouch_click') == 'shift'   # else left-click: fills when em
 POUCH_SLOTS = [p[0] for p in POUCHES]
 KEEP = set(s['keep_slots']) | set(POUCH_SLOTS)
 
-R = dict(side='temple', frag_slot=None, inv='unknown', stored={p[0]: 0 for p in POUCHES},
+R = dict(side='temple', frag_slot=None, cell_slot=None, charged_slot=None, charging=False, cell_fails=0, inv='unknown', stored={p[0]: 0 for p in POUCHES},
          needs_repair=False, games=0, games_since_repair=0, game_open=False,
          energy={'elemental': 0, 'catalytic': 0}, essence_crafted=0, total_energy=0,
          trips=0, problems=0)
@@ -172,10 +177,13 @@ def occupied():
 
 
 def free_items(occ=None):
+    """Slots holding essence / runes / stones: everything but the keep items, the
+    fragment stack and the cells."""
     occ = occupied() if occ is None else occ
     skip = set(KEEP)
-    if R['frag_slot'] is not None:
-        skip.add(R['frag_slot'])
+    for key in ('frag_slot', 'cell_slot', 'charged_slot'):
+        if R[key] is not None:
+            skip.add(R[key])
     return sorted(occ - skip)
 
 
@@ -422,8 +430,10 @@ def where_am_i(img):
     side = shortcut_side(img)
     if side:
         return side
-    exit_ = nearest('huge_exit', img)
-    if exit_ and exit_['dist'] < 200 and not in_temple(img):
+    exit_, remains = nearest('huge_exit', img), nearest('huge_remains', img)
+    ends = [b for b in (nearest('shortcut_temple', img), nearest('shortcut_remains', img)) if b]
+    if exit_ and exit_['dist'] < 200 and remains and remains['dist'] < 260 \
+            and not any(b['dist'] < 200 for b in ends):
         return 'huge'
     return 'temple'
 
@@ -590,6 +600,70 @@ def repair_pouches():
     return True
 
 
+# ------------------------------------------------------------------ cells
+def need_cells(occ=None):
+    """No uncharged cells in the inventory (and cells are on)."""
+    if not s['use_cells'] or R['cell_fails'] >= 3:
+        return False
+    occ = occupied() if occ is None else occ
+    if R['cell_slot'] is not None and R['cell_slot'] not in occ:
+        R['cell_slot'] = None                       # used them all
+    return R['cell_slot'] is None
+
+
+def take_cells():
+    """Uncharged cells from the table (up to 10). Learns which slot they're in: a new
+    slot, or an existing stack whose number changed."""
+    go_temple()
+    before = occupied()
+    if len(before) >= FULL:
+        return False
+    watch = f2.inv_change_watch(sorted(before - KEEP), 'any')
+    for attempt in range(2):
+        react()
+        if not click_target('cell_table', label='uncharged cells table'):
+            break
+        got = wait_until(lambda img, ui: sorted(occupied() - before - KEEP) or
+                         (sorted(watch.changed) if watch() else None), timeout=12)
+        if got:
+            R['cell_slot'] = got[0]
+            R['cell_fails'] = 0
+            f2.say(f'Took uncharged cells (slot {got[0]})')
+            f2.log_event('cells_taken', got[0])
+            return True
+    R['cell_fails'] += 1
+    f2.say(f"Could not take cells ({R['cell_fails']}/3" + (' - going on without cells)' if R['cell_fails'] >= 3
+                                                           else ')'))
+    f2.log_event('cells_failed', R['cell_fails'])
+    save_screen('cells')
+    return False
+
+
+def place_cell():
+    """Charged cell onto the cell tile the GOTR Helper outlines (it only shows one while
+    you hold a charged cell)."""
+    if not s['use_cells']:
+        return False
+    occ = occupied()
+    if R['charged_slot'] is not None and R['charged_slot'] not in occ:
+        R['charged_slot'] = None
+    if not R['charging'] and R['charged_slot'] is None:
+        return False
+    if nearest('cell_tile', shot()) is None:
+        return False
+    before = len(occ)
+    react()
+    if not click_target('cell_tile', label='cell tile (charged cell)'):
+        return False
+    if count_change(before, timeout=12, direction=-1) is not None:
+        R['charging'] = False
+        R['charged_slot'] = None
+        f2.say('Placed the charged cell')
+        f2.log_event('cell_placed')
+        return True
+    return False
+
+
 # ------------------------------------------------------------------ workbench / altars / guardian
 def make_essence():
     """Workbench: essence until the inventory is full or the fragments run out, filling
@@ -678,6 +752,8 @@ def altar_trip():
         raise Stuck('could not get into an altar')
     R['side'] = 'altar'
     kind, name = entered
+    # Uncharged cells in the inventory and no charged one held: crafting charges one
+    R['charging'] = s['use_cells'] and R['cell_slot'] is not None and R['charged_slot'] is None
     react()
     crafted = 0
     essence = len(free_items())                     # all essence on the way in
@@ -726,6 +802,7 @@ def power_up_and_deposit():
                 break
             f2.log_event('power_up_retry', attempt + 1)
         react()
+    place_cell()
     left = free_items()
     if left:
         before = len(occupied())
@@ -736,7 +813,12 @@ def power_up_and_deposit():
                 break
             f2.log_event('deposit_retry', attempt + 1)
         react()
-    R['inv'] = 'essence' if free_items() else 'empty'
+    left = free_items()
+    if left and R['charging'] and len(left) == 1:
+        R['charged_slot'] = left[0]                 # the cell tile wasn't there: keep it for later
+        R['charging'] = False
+        left = []
+    R['inv'] = 'essence' if left else 'empty'
 
 
 def huge_trip():
@@ -769,6 +851,11 @@ def huge_trip():
 # ------------------------------------------------------------------ one step mid-game
 def play_step(img, ui):
     occ = occupied()
+    if R['charged_slot'] is not None and R['side'] == 'temple' and place_cell():
+        return
+    if need_cells(occ) and len(occ) < FULL and not free_items(occ):
+        take_cells()
+        return
     items = free_items(occ)
     if items and R['inv'] in ('loot', 'unknown'):
         power_up_and_deposit()
@@ -816,6 +903,9 @@ def portal_ok(ui):
 def opening(ui):
     """0 - 85s: mine the large remains."""
     elapsed = OPEN_AT - (ui['timer'] or 0)
+    if need_cells() and elapsed < s['mine_until'] - 25:
+        take_cells()
+        elapsed = OPEN_AT - (look()[1]['timer'] or 0)
     if elapsed < s['mine_until'] - 3:
         f2.say(f"Opening: mining until {s['mine_until']}s into the game (now {elapsed}s)")
         mine_large(lambda img, ui2: ui2['phase'] != 'opening'
@@ -843,6 +933,7 @@ def game_over(log, reason):
     R['inv'] = 'loot' if R['inv'] == 'loot' else 'unknown'   # leftovers get sorted out next game
     R['stored'] = {slot: 0 for slot in R['stored']}
     R['frag_slot'] = None                        # relearned when mining
+    R['charging'] = False
 
 
 def long_break(breaks):
@@ -885,6 +976,8 @@ def lobby(img, ui, breaks):
     left = time_to_start(img)
     if current_side() != 'remains' and (left is None or left <= random.uniform(18, 40)):
         go_temple()
+        if need_cells():
+            take_cells()
         cross('remains')
     else:
         moods = f2.IDLE_MOODS[f2.attention()]
