@@ -10,3 +10,5 @@ rotation_state.json
 accounts/
 # GOTR: altar icons the script hasn't seen before (rename the ones you want to keep)
 images/gotr/new_icons/
+# Which mouse-wheel method zooms RuneLite on this VM (wheel_test.py)
+wheel_method.txt

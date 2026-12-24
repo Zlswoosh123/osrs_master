@@ -2405,14 +2405,68 @@ CAMERA_ZOOM = None
 COMPASS_SPOT = (657, 669, 46, 58)       # the compass above the minimap: click = face north
 
 
-# One mouse-wheel notch. On Windows pyautogui.scroll() sends raw wheel units and a real
-# notch is 120 of them (scroll(1) is 1/120 of a notch, which RuneLite ignores).
-WHEEL_NOTCH = 120 if sys.platform.startswith('win') else 1
+# Mouse wheel. Windows has several ways to send a wheel turn and some games only react to
+# some of them, so wheel_test.py tries each one, asks you which zoomed, and saves the
+# answer in wheel_method.txt. A real notch is 120 wheel units.
+WHEEL_DELTA = 120
+WHEEL_METHODS = ['mouse_event', 'sendinput', 'pynput', 'postmessage']
+WHEEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_method.txt')
 
 
-def wheel(notches):
-    """Turn the mouse wheel: + zooms in, - zooms out (over the game view)."""
-    pyautogui.scroll(int(notches) * WHEEL_NOTCH, _pause=False)
+def wheel_method():
+    try:
+        with open(WHEEL_FILE, encoding='utf-8') as f:
+            name = f.read().strip()
+        if name in WHEEL_METHODS:
+            return name
+    except OSError:
+        pass
+    return 'mouse_event'
+
+
+def _wheel_once(up, method):
+    delta = WHEEL_DELTA if up else -WHEEL_DELTA
+    if not sys.platform.startswith('win'):
+        pyautogui.scroll(1 if up else -1, _pause=False)
+        return
+    if method == 'mouse_event':
+        import win32api
+        import win32con
+        win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
+    elif method == 'sendinput':
+        import ctypes
+        from ctypes import wintypes
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [('dx', wintypes.LONG), ('dy', wintypes.LONG), ('mouseData', wintypes.DWORD),
+                        ('dwFlags', wintypes.DWORD), ('time', wintypes.DWORD),
+                        ('dwExtraInfo', ctypes.POINTER(ctypes.c_ulong))]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [('type', wintypes.DWORD), ('mi', MOUSEINPUT)]   # mouse input is the largest member
+
+        inp = INPUT(type=0, mi=MOUSEINPUT(0, 0, ctypes.c_uint32(delta).value, 0x0800, 0, None))
+        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    elif method == 'pynput':
+        from pynput.mouse import Controller
+        Controller().scroll(0, 1 if up else -1)
+    elif method == 'postmessage':
+        import win32api
+        import win32gui
+        x, y = pyautogui.position()
+        hwnd = win32gui.WindowFromPoint((x, y))
+        wparam = (delta & 0xFFFF) << 16
+        lparam = ((y & 0xFFFF) << 16) | (x & 0xFFFF)
+        win32api.PostMessage(hwnd, 0x020A, wparam, lparam)          # WM_MOUSEWHEEL
+
+
+def wheel(notches, method=None):
+    """Turn the mouse wheel: + zooms in, - zooms out (the mouse must be over the game).
+    One notch at a time with a short human gap."""
+    method = method or wheel_method()
+    for i in range(abs(int(notches))):
+        _wheel_once(notches > 0, method)
+        time.sleep(random.uniform(0.05, 0.12))
 
 
 def reset_camera(zoom_out=None):
@@ -2437,18 +2491,14 @@ def reset_camera(zoom_out=None):
     left = random.randint(45, 55)                              # all the way in, in bursts
     while left > 0:
         burst = min(left, random.randint(5, 10))
-        for _ in range(burst):
-            wheel(1)
-            time.sleep(random.uniform(0.01, 0.04))
+        wheel(burst)
         left -= burst
         time.sleep(human_wait(0.15, 0.4, lo=0.05, hi=0.4, mood=False))
     hwait(0.4, 0.3, lo=0.2, hi=1.0)
     left = zoom_out                                            # then out to the set zoom
     while left > 0:
         burst = min(left, random.randint(3, 7))
-        for _ in range(burst):                                 # one notch at a time, like a wheel
-            wheel(-1)
-            time.sleep(random.uniform(0.02, 0.06))
+        wheel(-burst)                                          # one notch at a time, like a wheel
         left -= burst
         time.sleep(human_wait(0.18, 0.4, lo=0.06, hi=0.5, mood=False))
     log_event('camera_reset', zoom_out)
