@@ -155,20 +155,36 @@ def nearest(what, img):
     return found[0] if found else None
 
 
+# Structures only the temple has. Not the guardian outlines: a stray green/red in an
+# altar room (the earth altar showed one) mustn't make it look like the temple.
+TEMPLE_ONLY = ('great_guardian', 'pool', 'cell_table', 'shortcut_temple', 'shortcut_remains', 'door')
+
+
 def in_altar_room(img):
-    return bool(find('altar', img)) and not find('elemental', img) and not find('catalytic', img) \
-        and not find('great_guardian', img)
+    """The altar's yellow with none of the temple's own landmarks around it."""
+    return bool(find('altar', img)) and not any(find(what, img) for what in TEMPLE_ONLY)
 
 
 def in_temple(img):
-    return bool(find('great_guardian', img) or find('elemental', img) or find('catalytic', img))
+    return any(find(what, img) for what in TEMPLE_ONLY)
 
 
 def shortcut_side(img):
-    """'temple' / 'remains' by which end of the shortcut you're nearer, else None."""
+    """'temple' / 'remains' from where you stand along the shortcut's own direction (from
+    its temple end to its remains end): past the remains end = remains side. Works from
+    anywhere on screen, unlike 'which end is nearer'. None while on it / can't tell."""
     a, b = nearest('shortcut_temple', img), nearest('shortcut_remains', img)
-    if a and b and abs(a['dist'] - b['dist']) >= 6:
-        return 'remains' if b['dist'] < a['dist'] else 'temple'
+    if not a or not b:
+        return None
+    ax, ay = b['cx'] - a['cx'], b['cy'] - a['cy']
+    length2 = ax * ax + ay * ay
+    if length2 < 25:
+        return None
+    t = ((gv.PLAYER[0] - a['cx']) * ax + (gv.PLAYER[1] - a['cy']) * ay) / length2
+    if t > 0.7:
+        return 'remains'
+    if t < 0.3:
+        return 'temple'
     return None
 
 
@@ -421,23 +437,52 @@ def leave_altar():
     raise Stuck('could not leave the altar room')
 
 
-def _gg_spot(img):
-    gg = find('great_guardian', img)
-    return (gg[0]['cx'], gg[0]['cy']) if gg else None
+LANDMARKS = ('great_guardian', 'workbench', 'pool', 'remains', 'shortcut_temple', 'shortcut_remains',
+             'cell_table', 'door')
+
+
+def _landmarks(img):
+    out = []
+    for what in LANDMARKS:
+        out += [(what, b['cx'], b['cy']) for b in find(what, img)]
+    return out
+
+
+def _scene_shift(before, after):
+    """How far the scene moved between two looks: the median move of landmarks seen in
+    both. None if too few landmarks to say."""
+    moves = []
+    for what, x, y in before:
+        same = [(x2, y2) for w2, x2, y2 in after if w2 == what]
+        if same:
+            moves.append(min(np.hypot(x2 - x, y2 - y) for x2, y2 in same))
+    if len(moves) < 2:
+        return None
+    return float(np.median(moves))
 
 
 def wait_teleport(timeout):
-    """True once the scene jumps (a portal took us somewhere): the Great Guardian leaps
-    across the screen, or appears / disappears. Walking only slides it a little."""
-    last = _gg_spot(look()[0])
+    """True once a portal has taken us somewhere. Walking slides everything on screen a
+    little at a time; a teleport moves it all at once, or swaps it for a different
+    scene. One look isn't trusted: the jump has to still be there a moment later (a
+    landmark sliding under the minimap or a menu isn't a teleport)."""
+    img, ui = look()
+    last = _landmarks(img)
     end = time.time() + timeout
     while time.time() < end:
-        time.sleep(random.uniform(0.25, 0.45))
-        now = _gg_spot(look()[0])
-        if (last is None) != (now is None):
-            return True
-        if last and now and np.hypot(now[0] - last[0], now[1] - last[1]) > 120:
-            return True
+        time.sleep(random.uniform(0.25, 0.4))
+        img, ui = look()
+        now = _landmarks(img)
+        shift = _scene_shift(last, now)
+        jumped = (shift is not None and shift > 90) or (len(last) >= 3 and _scene_shift(last, now) is None
+                                                         and len(now) <= len(last) // 2)
+        if jumped:
+            time.sleep(random.uniform(0.3, 0.5))     # confirm: the new scene holds
+            again = _landmarks(look()[0])
+            back = _scene_shift(last, again)
+            if back is None or back > 90:
+                f2.say('Went through the portal')
+                return True
         last = now
     return False
 
@@ -454,20 +499,20 @@ def leave_huge():
     raise Stuck('could not get back from the huge remains')
 
 
+def in_huge_area(img):
+    """Next to the huge remains with a way-back portal close by."""
+    exit_, remains = nearest('huge_exit', img), nearest('huge_remains', img)
+    return bool(exit_ and exit_['dist'] < 200 and remains and remains['dist'] < 200)
+
+
 def where_am_i(img):
     if gv.read_ui(img)['phase'] == 'outside' and find('door', img) and not in_temple(img):
         return 'outside'
     if in_altar_room(img):
         return 'altar'
-    side = shortcut_side(img)
-    if side:
-        return side
-    exit_, remains = nearest('huge_exit', img), nearest('huge_remains', img)
-    ends = [b for b in (nearest('shortcut_temple', img), nearest('shortcut_remains', img)) if b]
-    if exit_ and exit_['dist'] < 200 and remains and remains['dist'] < 260 \
-            and not any(b['dist'] < 200 for b in ends):
+    if in_huge_area(img) and (R['side'] == 'huge' or shortcut_side(img) != 'remains'):
         return 'huge'
-    return 'temple'
+    return shortcut_side(img) or ('remains' if R['side'] == 'remains' else 'temple')
 
 
 # ------------------------------------------------------------------ mining
@@ -762,8 +807,12 @@ def altar_trip():
     """Into the best altar, craft everything (pouches too), back out."""
     go_temple()
     entered = None
+    tried = None
     for attempt in range(5):
         img, ui = look()
+        if tried and in_altar_room(img):            # got in after all (seen late)
+            entered = tried
+            break
         choice = guardian_choice(img, ui)
         if choice[0] == 'wait':
             if ui.get('blip') or ui['timer'] is None:
@@ -777,6 +826,7 @@ def altar_trip():
         f2.say(f'Going to the {name} altar ({gv.TIER_NAMES[gv.RUNES[name][3]]})')
         if not click_target(kind, label=f'{name} guardian'):
             continue
+        tried = (kind, name)
         pair = (ui['elemental'], ui['catalytic'])
         got = wait_until(lambda img2, ui2: 'in' if in_altar_room(img2)
                          else ('switched' if (ui2['elemental'], ui2['catalytic']) != pair else None),
@@ -871,10 +921,13 @@ def huge_trip():
         return False
     R['side'] = 'huge'
     react()
-    remains = nearest('huge_remains', shot())
-    if remains is None or remains['dist'] > 260:
+    img = shot()
+    if not in_huge_area(img):
+        remains = nearest('huge_remains', img)
         save_screen('huge_remains_far')
-        leave_huge()
+        f2.say(f"After the portal: huge remains {'not seen' if remains is None else 'at %dpx' % remains['dist']}, "
+               f"way back {'seen' if nearest('huge_exit', img) else 'not seen'}")
+        R['side'] = where_am_i(img)
         raise Stuck('went through the portal but the huge remains are not next to us')
     for round_ in range(1 + len(POUCHES) * 2):
         mine('huge', lambda img, ui: len(occupied()) >= FULL, 'huge remains')
