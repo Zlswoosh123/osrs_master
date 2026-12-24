@@ -45,14 +45,17 @@ def parse_count(text, label):
 
 
 def parse_zoom(text):
-    """Camera zoom setting: blank = leave the camera alone, else 0-80 notches."""
+    """Camera zoom setting: blank = leave the camera alone, "ctrl" = tap Ctrl (RuneLite
+    Camera plugin, Control Function = reset zoom), else 0-80 notches out from fully in."""
     text = text.strip()
     if not text:
         return None
+    if text.lower() == "ctrl":
+        return "ctrl"
     try:
         value = int(text)
     except ValueError:
-        raise ValueError("Camera zoom must be a whole number of notches (like 18), or blank.")
+        raise ValueError("Camera zoom must be ctrl, a whole number of notches (like 18), or blank.")
     if not 0 <= value <= 80:
         raise ValueError("Camera zoom must be between 0 and 80 notches.")
     return value

@@ -2400,7 +2400,8 @@ def enter_bank_pin():
 
 # ---------------------------------------------------------------- camera
 # North-facing, top-down, fixed zoom - the view the highlights and spots were set up in.
-# CAMERA_ZOOM = notches scrolled out after zooming fully in; None leaves the camera alone.
+# CAMERA_ZOOM = notches scrolled out after zooming fully in, or 'ctrl' to tap Ctrl (RuneLite
+# Camera plugin with Control Function = reset zoom, set to your zoom there); None = leave it.
 CAMERA_ZOOM = None
 COMPASS_SPOT = (657, 669, 46, 58)       # the compass above the minimap: click = face north
 
@@ -2470,12 +2471,14 @@ def wheel(notches, method=None, gap=(0.015, 0.035)):
 
 
 def reset_camera(zoom_out=None):
-    """Face north, tilt to top-down, then zoom fully in and back out `zoom_out` notches
-    (default CAMERA_ZOOM). Does nothing when no zoom is set."""
+    """Face north, tilt to top-down, then set the zoom: 'ctrl' taps Ctrl (Camera plugin
+    reset), a number zooms fully in and back out that many notches (default CAMERA_ZOOM).
+    Does nothing when no zoom is set."""
     zoom_out = CAMERA_ZOOM if zoom_out is None else zoom_out
     if zoom_out is None:
         return False
-    say(f'Setting up the camera (north, top-down, {zoom_out} notches out)')
+    say('Setting up the camera (north, top-down, ' +
+        ('Ctrl to reset the zoom)' if zoom_out == 'ctrl' else f'{zoom_out} notches out)'))
     focus_game()
     if bank_is_open():                       # scrolling over the bank would scroll the bank
         close_bank()
@@ -2488,6 +2491,13 @@ def reset_camera(zoom_out=None):
     hwait(0.3, 0.3, lo=0.15, hi=0.8)
     human_move(random.uniform(180, 420), random.uniform(220, 420))   # over the game view
     hwait(0.2, 0.3, lo=0.1, hi=0.6)
+    if zoom_out == 'ctrl':                                     # Camera plugin: Ctrl resets the zoom
+        pyautogui.keyDown('ctrl', _pause=False)
+        time.sleep(random.uniform(0.06, 0.14))
+        pyautogui.keyUp('ctrl', _pause=False)
+        log_event('camera_reset', 'ctrl')
+        hwait(0.5, 0.3, lo=0.25, hi=1.2)
+        return True
     left = random.randint(45, 55)                              # all the way in, in flicks
     while left > 0:
         flick = min(left, random.randint(7, 13))

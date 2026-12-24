@@ -339,7 +339,7 @@ def get_user_inputs():
     add_row(run, 2, "Break chance (1 in N per inventory):", form["break_every"])
     add_row(run, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
     add_row(run, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
-    add_row(run, 5, "Camera zoom (notches out from fully in; blank = leave it):", form["camera_zoom"])
+    add_row(run, 5, "Camera zoom (ctrl = Camera plugin reset, or notches out; blank = off):", form["camera_zoom"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 
