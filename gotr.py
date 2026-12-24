@@ -428,6 +428,9 @@ def _our_exit(found):
 
 def leave_altar():
     for attempt in range(3):
+        if not in_altar_room(shot()):               # the game ended and put us out already
+            R['side'] = 'temple'
+            return
         if click_target('altar_exit', label='exit portal', pick=_our_exit):
             if wait_until(lambda img, ui: in_temple(img), timeout=12):
                 R['side'] = 'temple'
@@ -678,44 +681,39 @@ def repair_pouches():
 
 
 # ------------------------------------------------------------------ cells
+CELL_IMAGE = 'gotr/uncharged_cell.png'     # the cell picture, below the stack number
+
+
+def find_cells():
+    """Slot holding the uncharged cells, from their picture (None if there are none)."""
+    f2.ensure_inventory()
+    found = f2.find_item_slots([CELL_IMAGE], threshold=0.85)
+    return found[0] if found else None
+
+
 def need_cells(occ=None):
     """No uncharged cells in the inventory (and cells are on)."""
     if not s['use_cells'] or R['cell_fails'] >= 3:
         return False
-    occ = occupied() if occ is None else occ
-    if R['cell_slot'] is not None and R['cell_slot'] not in occ:
-        R['cell_slot'] = None                       # used them all
+    R['cell_slot'] = find_cells()
     return R['cell_slot'] is None
 
 
 def take_cells():
-    """Uncharged cells from the table (up to 10). Learns which slot they're in: a new
-    slot, or an existing stack whose number changed."""
+    """Uncharged cells from the table (one click = 10)."""
     go_temple()
-    before = occupied()
-    if len(before) >= FULL:
+    if len(occupied()) >= FULL:
         return False
-    watch = f2.inv_change_watch(sorted(before - KEEP), 'any')
     for attempt in range(2):
         react()
         if not click_target('cell_table', label='uncharged cells table'):
             break
-        got = wait_until(lambda img, ui: sorted(occupied() - before - KEEP) or
-                         (sorted(watch.changed) if watch() else None), timeout=12)
-        if got:
-            R['cell_slot'] = got[0]
+        slot = find_cells() if wait_until(lambda img, ui: find_cells() is not None, timeout=12) else None
+        if slot is not None:
+            R['cell_slot'] = slot
             R['cell_fails'] = 0
-            f2.say(f'Took uncharged cells (slot {got[0]})')
-            f2.log_event('cells_taken', got[0])
-            return True
-        # Nothing changed: maybe we already hold a full stack (taken just as a game ended,
-        # or there at the start). One unexplained item when we carry nothing else = cells.
-        others = sorted(occupied() - KEEP - {R['frag_slot'], R['charged_slot']})
-        if len(others) == 1 and R['inv'] in ('empty', 'unknown', 'loot'):
-            R['cell_slot'] = others[0]
-            R['cell_fails'] = 0
-            f2.say(f'Already holding a full stack of cells (slot {others[0]})')
-            f2.log_event('cells_already', others[0])
+            f2.say(f'Took uncharged cells (slot {slot})')
+            f2.log_event('cells_taken', slot)
             return True
     R['cell_fails'] += 1
     f2.say(f"Could not take cells ({R['cell_fails']}/3" + (' - going on without cells)' if R['cell_fails'] >= 3
