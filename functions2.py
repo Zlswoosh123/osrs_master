@@ -2460,13 +2460,13 @@ def _wheel_once(up, method):
         win32api.PostMessage(hwnd, 0x020A, wparam, lparam)          # WM_MOUSEWHEEL
 
 
-def wheel(notches, method=None):
+def wheel(notches, method=None, gap=(0.015, 0.035)):
     """Turn the mouse wheel: + zooms in, - zooms out (the mouse must be over the game).
-    One notch at a time with a short human gap."""
+    One flick: notches come 15-35ms apart, like a finger rolling the wheel."""
     method = method or wheel_method()
     for i in range(abs(int(notches))):
         _wheel_once(notches > 0, method)
-        time.sleep(random.uniform(0.05, 0.12))
+        time.sleep(random.uniform(*gap))
 
 
 def reset_camera(zoom_out=None):
@@ -2488,19 +2488,19 @@ def reset_camera(zoom_out=None):
     hwait(0.3, 0.3, lo=0.15, hi=0.8)
     human_move(random.uniform(180, 420), random.uniform(220, 420))   # over the game view
     hwait(0.2, 0.3, lo=0.1, hi=0.6)
-    left = random.randint(45, 55)                              # all the way in, in bursts
+    left = random.randint(45, 55)                              # all the way in, in flicks
     while left > 0:
-        burst = min(left, random.randint(5, 10))
-        wheel(burst)
-        left -= burst
-        time.sleep(human_wait(0.15, 0.4, lo=0.05, hi=0.4, mood=False))
-    hwait(0.4, 0.3, lo=0.2, hi=1.0)
+        flick = min(left, random.randint(7, 13))
+        wheel(flick)
+        left -= flick
+        time.sleep(human_wait(0.12, 0.4, lo=0.05, hi=0.3, mood=False))   # finger back for the next flick
+    hwait(0.3, 0.3, lo=0.15, hi=0.7)
     left = zoom_out                                            # then out to the set zoom
     while left > 0:
-        burst = min(left, random.randint(3, 7))
-        wheel(-burst)                                          # one notch at a time, like a wheel
-        left -= burst
-        time.sleep(human_wait(0.18, 0.4, lo=0.06, hi=0.5, mood=False))
+        flick = min(left, random.randint(4, 9))
+        wheel(-flick)
+        left -= flick
+        time.sleep(human_wait(0.15, 0.4, lo=0.06, hi=0.35, mood=False))
     log_event('camera_reset', zoom_out)
     hwait(0.5, 0.3, lo=0.25, hi=1.2)
     return True
