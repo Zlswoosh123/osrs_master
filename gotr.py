@@ -101,7 +101,7 @@ SHIFT_EMPTY = s.get('pouch_click') == 'shift'   # else left-click: fills when em
 POUCH_SLOTS = [p[0] for p in POUCHES]
 KEEP = set(s['keep_slots']) | set(POUCH_SLOTS)
 
-R = dict(side='temple', frag_slot=None, cell_slot=None, charged_slot=None, charging=False, cell_fails=0, inv='unknown', stored={p[0]: 0 for p in POUCHES},
+R = dict(side='temple', outside_since=None, last_phase=None, exit_offset=None, frag_slot=None, cell_slot=None, charged_slot=None, charging=False, cell_fails=0, inv='unknown', stored={p[0]: 0 for p in POUCHES},
          needs_repair=False, games=0, games_since_repair=0, game_open=False,
          energy={'elemental': 0, 'catalytic': 0}, essence_crafted=0, total_energy=0,
          trips=0, problems=0)
@@ -120,9 +120,21 @@ def shot():
     return np.array(pyautogui.screenshot(region=(0, 0, 865, 830)).convert('RGB'))
 
 
+OUTSIDE_CONFIRM = 4.0          # the GOTR box vanishes for a moment on every teleport's loading screen
+
+
 def look(game_check=True):
     img = shot()
     ui = gv.read_ui(img)
+    # 'outside' only counts once it has lasted a few seconds
+    if ui['phase'] == 'outside':
+        if R['outside_since'] is None:
+            R['outside_since'] = time.time()
+        if time.time() - R['outside_since'] < OUTSIDE_CONFIRM and R['last_phase'] not in (None, 'outside'):
+            ui = dict(ui, phase=R['last_phase'], blip=True)
+    else:
+        R['outside_since'] = None
+        R['last_phase'] = ui['phase']
     if game_check and R['game_open'] and ui['phase'] in ('lobby', 'ended', 'outside'):
         if not (ui['phase'] == 'outside' and R['side'] == 'huge'):   # the box may hide out there
             raise GameEnded(ui['phase'])
@@ -378,9 +390,29 @@ def go_temple():
         leave_huge()
 
 
+def remember_exit():
+    """Some altar rooms have several exit portals (cosmic has four). On arrival we stand
+    by the one we came through: remember where it is from the altar, to leave by it."""
+    img = shot()
+    altar, exits = nearest('altar', img), find('altar_exit', img)
+    R['exit_offset'] = None
+    if altar and exits:
+        came = exits[0]
+        R['exit_offset'] = (came['cx'] - altar['cx'], came['cy'] - altar['cy'])
+
+
+def _our_exit(found):
+    """The exit portal we came in by (same place relative to the altar), else the nearest."""
+    altar = nearest('altar', shot())
+    if R['exit_offset'] is None or altar is None or len(found) == 1:
+        return found[0]
+    dx, dy = R['exit_offset']
+    return min(found, key=lambda b: np.hypot(b['cx'] - altar['cx'] - dx, b['cy'] - altar['cy'] - dy))
+
+
 def leave_altar():
     for attempt in range(3):
-        if click_target('altar_exit', label='exit portal'):
+        if click_target('altar_exit', label='exit portal', pick=_our_exit):
             if wait_until(lambda img, ui: in_temple(img), timeout=12):
                 R['side'] = 'temple'
                 return
@@ -631,6 +663,15 @@ def take_cells():
             f2.say(f'Took uncharged cells (slot {got[0]})')
             f2.log_event('cells_taken', got[0])
             return True
+        # Nothing changed: maybe we already hold a full stack (taken just as a game ended,
+        # or there at the start). One unexplained item when we carry nothing else = cells.
+        others = sorted(occupied() - KEEP - {R['frag_slot'], R['charged_slot']})
+        if len(others) == 1 and R['inv'] in ('empty', 'unknown', 'loot'):
+            R['cell_slot'] = others[0]
+            R['cell_fails'] = 0
+            f2.say(f'Already holding a full stack of cells (slot {others[0]})')
+            f2.log_event('cells_already', others[0])
+            return True
     R['cell_fails'] += 1
     f2.say(f"Could not take cells ({R['cell_fails']}/3" + (' - going on without cells)' if R['cell_fails'] >= 3
                                                            else ')'))
@@ -647,9 +688,7 @@ def place_cell():
     occ = occupied()
     if R['charged_slot'] is not None and R['charged_slot'] not in occ:
         R['charged_slot'] = None
-    if not R['charging'] and R['charged_slot'] is None:
-        return False
-    if nearest('cell_tile', shot()) is None:
+    if nearest('cell_tile', shot()) is None:       # outlined only while we hold a charged cell
         return False
     before = len(occ)
     react()
@@ -700,18 +739,17 @@ def guardian_choice(img, ui):
     options = []
     for kind in ('elemental', 'catalytic'):
         name = ui[kind]
-        if name in ('inactive', None):
+        if name not in gv.RUNES:                    # not open, or not read (loading screen)
             continue
-        if name == 'unknown':
-            tier, level, quest = 2, 44, None        # earth/body/nature until their icons are saved
-        else:
-            _, level, quest, tier = gv.RUNES[name]
+        _, level, quest, tier = gv.RUNES[name]
         if s['rc_level'] < level or (quest and not s['quests'].get(quest)):
             continue
         blob = nearest(kind, img)
         if blob is None:
             continue
         options.append((tier, -blob['dist'], kind, name, blob))
+    if ui.get('blip'):
+        return ('wait', 1)
     timer = ui['timer'] if ui['timer'] is not None else 99
     if not options or timer < s['skip_altar_secs']:
         return ('wait', timer)
@@ -728,15 +766,15 @@ def altar_trip():
         img, ui = look()
         choice = guardian_choice(img, ui)
         if choice[0] == 'wait':
+            if ui.get('blip') or ui['timer'] is None:
+                time.sleep(random.uniform(0.6, 1.2))
+                continue
             f2.say(f"Waiting for the altars to switch ({choice[1]}s)")
             wait_until(lambda img2, ui2: ui2['timer'] is not None and ui2['timer'] > choice[1] + 1,
                        timeout=choice[1] + 6)
             continue
         _, kind, name, blob = choice
-        if name in gv.RUNES:
-            f2.say(f'Going to the {name} altar ({gv.TIER_NAMES[gv.RUNES[name][3]]})')
-        else:
-            f2.say(f'Going to the {kind} altar (icon not saved yet - see images/gotr/new_icons)')
+        f2.say(f'Going to the {name} altar ({gv.TIER_NAMES[gv.RUNES[name][3]]})')
         if not click_target(kind, label=f'{name} guardian'):
             continue
         pair = (ui['elemental'], ui['catalytic'])
@@ -752,6 +790,7 @@ def altar_trip():
         raise Stuck('could not get into an altar')
     R['side'] = 'altar'
     kind, name = entered
+    remember_exit()
     # Uncharged cells in the inventory and no charged one held: crafting charges one
     R['charging'] = s['use_cells'] and R['cell_slot'] is not None and R['charged_slot'] is None
     react()
@@ -814,8 +853,8 @@ def power_up_and_deposit():
             f2.log_event('deposit_retry', attempt + 1)
         react()
     left = free_items()
-    if left and R['charging'] and len(left) == 1:
-        R['charged_slot'] = left[0]                 # the cell tile wasn't there: keep it for later
+    if left and len(left) == 1 and (R['charging'] or nearest('cell_tile', shot())):
+        R['charged_slot'] = left[0]                 # a charged cell we couldn't place yet
         R['charging'] = False
         left = []
     R['inv'] = 'essence' if left else 'empty'
@@ -851,7 +890,7 @@ def huge_trip():
 # ------------------------------------------------------------------ one step mid-game
 def play_step(img, ui):
     occ = occupied()
-    if R['charged_slot'] is not None and R['side'] == 'temple' and place_cell():
+    if R['side'] == 'temple' and s['use_cells'] and nearest('cell_tile', img) and place_cell():
         return
     if need_cells(occ) and len(occ) < FULL and not free_items(occ):
         take_cells()

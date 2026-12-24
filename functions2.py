@@ -1,3 +1,4 @@
+import sys
 import win32gui
 import core
 import time
@@ -2404,6 +2405,16 @@ CAMERA_ZOOM = None
 COMPASS_SPOT = (657, 669, 46, 58)       # the compass above the minimap: click = face north
 
 
+# One mouse-wheel notch. On Windows pyautogui.scroll() sends raw wheel units and a real
+# notch is 120 of them (scroll(1) is 1/120 of a notch, which RuneLite ignores).
+WHEEL_NOTCH = 120 if sys.platform.startswith('win') else 1
+
+
+def wheel(notches):
+    """Turn the mouse wheel: + zooms in, - zooms out (over the game view)."""
+    pyautogui.scroll(int(notches) * WHEEL_NOTCH, _pause=False)
+
+
 def reset_camera(zoom_out=None):
     """Face north, tilt to top-down, then zoom fully in and back out `zoom_out` notches
     (default CAMERA_ZOOM). Does nothing when no zoom is set."""
@@ -2426,7 +2437,9 @@ def reset_camera(zoom_out=None):
     left = random.randint(45, 55)                              # all the way in, in bursts
     while left > 0:
         burst = min(left, random.randint(5, 10))
-        pyautogui.scroll(burst, _pause=False)
+        for _ in range(burst):
+            wheel(1)
+            time.sleep(random.uniform(0.01, 0.04))
         left -= burst
         time.sleep(human_wait(0.15, 0.4, lo=0.05, hi=0.4, mood=False))
     hwait(0.4, 0.3, lo=0.2, hi=1.0)
@@ -2434,7 +2447,7 @@ def reset_camera(zoom_out=None):
     while left > 0:
         burst = min(left, random.randint(3, 7))
         for _ in range(burst):                                 # one notch at a time, like a wheel
-            pyautogui.scroll(-1, _pause=False)
+            wheel(-1)
             time.sleep(random.uniform(0.02, 0.06))
         left -= burst
         time.sleep(human_wait(0.18, 0.4, lo=0.06, hi=0.5, mood=False))
