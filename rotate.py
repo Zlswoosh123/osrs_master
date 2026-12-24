@@ -47,6 +47,7 @@ SCRIPTS = {                             # script -> its presets file
     'AIO_Processing.py': 'processing_presets.json',
     'salvaging.py': 'salvaging_presets.json',
     'AIO_Gathering.py': 'gathering_presets.json',
+    'gotr.py': 'gotr_presets.json',
 }
 GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
 
