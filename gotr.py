@@ -120,17 +120,19 @@ def shot():
     return np.array(pyautogui.screenshot(region=(0, 0, 865, 830)).convert('RGB'))
 
 
-OUTSIDE_CONFIRM = 4.0          # the GOTR box vanishes for a moment on every teleport's loading screen
+OUTSIDE_CONFIRM = 5.0          # the GOTR box vanishes for a moment on every teleport's loading screen
 
 
 def look(game_check=True):
     img = shot()
     ui = gv.read_ui(img)
-    # 'outside' only counts once it has lasted a few seconds
-    if ui['phase'] == 'outside':
+    # 'outside', and 'ended' without the cyan bar, only count once they've lasted a few
+    # seconds: a loading screen or one unreadable frame of the timer isn't the game ending
+    shaky = ui['phase'] == 'outside' or (ui['phase'] == 'ended' and not ui['won'])
+    if shaky:
         if R['outside_since'] is None:
             R['outside_since'] = time.time()
-        if time.time() - R['outside_since'] < OUTSIDE_CONFIRM and R['last_phase'] not in (None, 'outside'):
+        if time.time() - R['outside_since'] < OUTSIDE_CONFIRM and R['last_phase'] not in (None, 'outside', 'ended'):
             ui = dict(ui, phase=R['last_phase'], blip=True)
     else:
         R['outside_since'] = None
@@ -428,7 +430,7 @@ def _our_exit(found):
 
 def leave_altar():
     for attempt in range(3):
-        if not in_altar_room(shot()):               # the game ended and put us out already
+        if not in_altar_room(shot()) and not in_altar_room(shot()):   # already out (game ended)
             R['side'] = 'temple'
             return
         if click_target('altar_exit', label='exit portal', pick=_our_exit):
@@ -508,11 +510,16 @@ def in_huge_area(img):
     return bool(exit_ and exit_['dist'] < 200 and remains and remains['dist'] < 200)
 
 
-def where_am_i(img):
+def where_am_i(img, startup=False):
     if gv.read_ui(img)['phase'] == 'outside' and find('door', img) and not in_temple(img):
         return 'outside'
-    if in_altar_room(img):
-        return 'altar'
+    if (R['side'] == 'altar' or startup) and in_altar_room(img):
+        looks = 0
+        for _ in range(3):                           # several looks must agree
+            time.sleep(random.uniform(0.3, 0.5))
+            looks += in_altar_room(shot())
+        if looks >= 2:
+            return 'altar'
     if in_huge_area(img) and (R['side'] == 'huge' or shortcut_side(img) != 'remains'):
         return 'huge'
     return shortcut_side(img) or ('remains' if R['side'] == 'remains' else 'temple')
@@ -806,15 +813,17 @@ def altar_trip():
     go_temple()
     entered = None
     tried = None
-    for attempt in range(5):
+    clicks = 0
+    give_up = time.time() + 60
+    while time.time() < give_up and clicks < 6:
         img, ui = look()
-        if tried and in_altar_room(img):            # got in after all (seen late)
+        if tried and in_altar_room(img):            # got in (seen after the loading screen)
             entered = tried
             break
         choice = guardian_choice(img, ui)
         if choice[0] == 'wait':
-            if ui.get('blip') or ui['timer'] is None:
-                time.sleep(random.uniform(0.6, 1.2))
+            if ui.get('blip') or ui['timer'] is None or tried:
+                time.sleep(random.uniform(0.5, 0.9))    # loading screen / arriving: look again
                 continue
             f2.say(f"Waiting for the altars to switch ({choice[1]}s)")
             wait_until(lambda img2, ui2: ui2['timer'] is not None and ui2['timer'] > choice[1] + 1,
@@ -824,15 +833,31 @@ def altar_trip():
         f2.say(f'Going to the {name} altar ({gv.TIER_NAMES[gv.RUNES[name][3]]})')
         if not click_target(kind, label=f'{name} guardian'):
             continue
+        clicks += 1
         tried = (kind, name)
         pair = (ui['elemental'], ui['catalytic'])
-        got = wait_until(lambda img2, ui2: 'in' if in_altar_room(img2)
-                         else ('switched' if (ui2['elemental'], ui2['catalytic']) != pair else None),
-                         timeout=18)
+        start_dist, clicked_at = blob['dist'], time.time()
+
+        def arrived(img2, ui2):
+            if in_altar_room(img2):
+                return 'in'
+            if not ui2.get('blip') and (ui2['elemental'], ui2['catalytic']) != pair:
+                return 'switched'
+            if time.time() - clicked_at > 6:           # not getting any closer: click again
+                now = nearest(kind, img2)
+                if now and now['dist'] > start_dist * 0.8 and now['dist'] > 40:
+                    return 'stalled'
+            return None
+        got = wait_until(arrived, timeout=18)
         if got == 'in':
-            entered = (kind, name)
+            entered = tried
             break
-        f2.log_event('altar_retry', attempt + 1, str(got))
+        if got == 'switched':
+            time.sleep(random.uniform(0.4, 0.8))         # might be the loading screen into the room
+            if in_altar_room(look()[0]):
+                entered = tried
+                break
+        f2.log_event('altar_retry', clicks, str(got))
     if entered is None:
         save_screen('altar_entry')
         raise Stuck('could not get into an altar')
@@ -1099,7 +1124,7 @@ if __name__ == "__main__":
             f2.open_inventory()
             f2.reset_camera()
         img, ui = look(game_check=False)
-        R['side'] = where_am_i(img)
+        R['side'] = where_am_i(img, startup=True)
         f2.say(f"Starting on the {R['side']} side, game phase: {ui['phase']}")
         while True:
             paused = f2.pause_point()
@@ -1156,7 +1181,8 @@ if __name__ == "__main__":
                         reason = f'stuck: {problem}'
                         break
                     f2.hwait(2, 0.4, lo=1, hi=5)
-                    f2.reset_camera()
+                    if stuck_in_row >= 2:
+                        f2.reset_camera()
                     R['side'] = where_am_i(look(game_check=False)[0])
                 continue
             # A game is on
@@ -1184,7 +1210,8 @@ if __name__ == "__main__":
                     reason = f'stuck: {problem}'
                     break
                 f2.hwait(2, 0.4, lo=1, hi=5)
-                f2.reset_camera()
+                if stuck_in_row >= 2:                    # the camera may have been moved
+                    f2.reset_camera()
                 R['side'] = where_am_i(look(game_check=False)[0])
                 R['inv'] = 'unknown' if free_items() else 'empty'
     except KeyboardInterrupt:
