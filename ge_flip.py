@@ -7,9 +7,10 @@
     python ge_flip.py backtest        run a pretend account through the last 6 days, choosing
                                       items only from prices older than the moment it chooses
 
-Three groups (change the numbers in GROUPS below to taste):
+Four groups (change the numbers in GROUPS below to taste):
     alch      gear whose price sits just under its High Alchemy value. Buy it, alch it: that
               pays no Grand Exchange tax and the exit price never moves
+    player    gear bought on the Grand Exchange and sold straight to players, so no tax
     bulk      ores, bars, runes, logs... huge volume, a thin margin on each item
     standing  other steady items with a bigger margin, sold back on the Grand Exchange
 
@@ -18,6 +19,7 @@ It only reads prices. It never touches the game.
 import argparse
 import csv
 import os
+import re
 import time
 
 import numpy as np
@@ -29,9 +31,13 @@ from ge_data import after_tax, beep, gp, load, parse_gold
 # sales      units per day on the SLOWER side (instant buys or instant sells)
 # margin     profit after tax as a share of the buy price
 # each       alch only: least profit per cast, in gold
+# gain       player only: least profit as a share of the buy price, with no tax taken off
+# max_gain   player only: a wider gap than this is a broken price, not a bargain
+# price      player only: skip items cheaper than this, not worth trading by hand
 # steady     share of the last 3 days' hours in which the margin was above zero
 GROUPS = {
     "alch": {"sales": 300, "each": 400},
+    "player": {"sales": 300, "gain": 0.002, "max_gain": 0.10, "price": 1_000, "steady": 0.60},
     "bulk": {"sales": 100_000, "max_sales": None, "margin": 0.01, "steady": 0.85, "gold_day": 0},
     "standing": {"sales": 300, "max_sales": 100_000, "margin": 0.03, "steady": 0.85,
                  "gold_day": 5_000_000},
@@ -44,8 +50,16 @@ CHECK_HOURS = 1         # backtest: how often the offers are looked at
 GIVE_UP_HOURS = 8       # backtest: an unsold batch is dumped at the going low price after this
 TEST_DAYS = 6
 MIN_SLOT_DAY = 50_000   # least expected profit per slot per day; lower it for a small budget
-BATCHES_DAY = {"alch": 6, "bulk": 3, "standing": 3}     # 4h to buy, plus 4h to sell again if not alched
+BATCHES_DAY = {"alch": 6, "player": 3, "bulk": 3, "standing": 3}     # 4h to buy, plus 4h to sell again if not alched
 ALCHS_DAY = 1200        # most casts per day the backtest may use, about an hour's worth
+PLAYER_PRICE = 0.0      # what players pay: 0 = the usual GE price, 1 = the full alch value, 0.5 = halfway
+# Gear players buy from each other by name. Add your own with | between them
+PLAYER_ITEMS = re.compile(
+    r"^(((green|blue|red|black) d'hide|dragon|rune|adamant) "
+    r"(body|chaps|vambraces|shield|platebody|platelegs|plateskirt|chainbody|med helm|full helm|sq shield"
+    r"|kiteshield|boots|2h sword|scimitar|longsword|battleaxe|warhammer|mace|dagger|halberd|spear|pickaxe"
+    r"|axe|crossbow)|abyssal whip|dragonfire shield|toxic blowpipe.*|amulet of (glory|fury|torture).*"
+    r"|berserker ring|archers ring|seers ring|warrior ring|mystic (robe top|robe bottom|hat|boots|gloves))$", re.I)
 NOT_FOR_RESALE = {"Old school bond"}    # untradeable once bought, 10% fee to undo
 
 
@@ -85,6 +99,20 @@ def measure_alch(rows, now, info, nature):
             "steady": float(np.mean(value - recent[:, 3] > 0)), "sales": float(recent[:, 4].sum() / 3)}
 
 
+def measure_player(rows, now, info):
+    """The same for selling straight to players: no tax, at the price set by PLAYER_PRICE."""
+    recent = rows[(rows[:, 0] >= now - 3 * 86400) & (rows[:, 0] < now) & (rows[:, 2] > 0) & (rows[:, 4] > 0)]
+    fresh = recent[recent[:, 0] >= now - 7 * 3600]
+    if len(recent) < 48 or len(fresh) < 4:
+        return None
+    bid, usual = round(float(np.median(fresh[:, 3]))) + 1, round(float(np.median(fresh[:, 1])))
+    ask = usual + int(max((info.get("highalch") or 0) - usual, 0) * PLAYER_PRICE)
+    extra = ask - usual
+    return {"bid": bid, "ask": ask, "each": ask - bid, "margin": (ask - bid) / bid, "queue": False,
+            "steady": float(np.mean(recent[:, 1] + extra - recent[:, 3] > 0)),
+            "sales": float(min(recent[:, 2].sum(), recent[:, 4].sum()) / 3)}
+
+
 def nature_price(hours, catalog, now):
     """What a nature rune costs, or a safe guess when it isn't in the data."""
     for item, rows in hours.items():
@@ -102,6 +130,9 @@ def catalog_name(catalog, item):
 def passes(m, rules):
     if "each" in rules:         # the alch group
         return m["sales"] >= rules["sales"] and m["each"] >= rules["each"]
+    if "gain" in rules:         # the player group
+        return (m["sales"] >= rules["sales"] and m["bid"] >= rules["price"] and m["each"] >= 1
+                and rules["gain"] <= m["margin"] <= rules["max_gain"] and m["steady"] >= rules["steady"])
     return (m["each"] >= 1 and m["sales"] >= rules["sales"]
             and (rules["max_sales"] is None or m["sales"] < rules["max_sales"])
             and m["sales"] * m["bid"] >= rules["gold_day"]
@@ -117,7 +148,12 @@ def candidates(hours, catalog, now, group, gold_each, least=MIN_SLOT_DAY):
         info = catalog.get(item)
         if not info or info["name"] in NOT_FOR_RESALE:
             continue
-        m = measure_alch(rows, now, info, nature) if group == "alch" else measure(rows, now, info["name"])
+        if group == "alch":
+            m = measure_alch(rows, now, info, nature)
+        elif group == "player":
+            m = measure_player(rows, now, info) if PLAYER_ITEMS.match(info["name"]) else None
+        else:
+            m = measure(rows, now, info["name"])
         if not m or not passes(m, rules):
             continue
         limit = info.get("limit") or 50
@@ -265,7 +301,7 @@ def main():
     ge_data.fill_history(db, "1h", 4 + (TEST_DAYS if args.mode == "backtest" else 0))
     if args.mode == "backtest":
         ge_data.fill_history(db, "5m", TEST_DAYS)
-        for group in GROUPS:
+        for group in (g for g in GROUPS if g != "player"):      # no data on what players paid
             profit, done, _ = backtest(db, catalog, group, args.budget, slots, least=args.min_day)
             print(f"{group}: {gp(profit)} over {TEST_DAYS} days ({gp(profit / TEST_DAYS / slots)} per slot per day), "
                   f"{len(done)} batches, {sum(d['result'] > 0 for d in done)} made money, "
