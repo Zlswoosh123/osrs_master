@@ -23,7 +23,7 @@ WIKI = "https://oldschool.runescape.wiki/api.php"
 HEADERS = {"User-Agent": "ge-dump-finder/1.0 (personal price research tool)"}
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(HERE, "ge_data", "prices.sqlite")
-STEPS = {"5m": 300, "1h": 3600}
+STEPS = {"5m": 300, "1h": 3600, "6h": 21600}
 PAUSE = 0.5         # seconds between requests while filling in history, to go easy on the wiki
 
 session = requests.Session()
