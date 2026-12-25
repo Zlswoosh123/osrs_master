@@ -1,4 +1,4 @@
-"""Price data for the Grand Exchange finder (ge_finder.py).
+"""Price data for the Grand Exchange finder (ge_flip.py).
 
 Everything comes from the OSRS Wiki real-time price API (https://osrs.wiki/RS:PRICES) and is
 kept in a local SQLite file, so each run only downloads what is new. One request returns every
@@ -14,6 +14,7 @@ import re
 import sqlite3
 import time
 
+import numpy as np
 import requests
 
 API = "https://prices.runescape.wiki/api/v2/osrs"
@@ -138,3 +139,66 @@ def names_in_updates(names, updates):
                     for name in bases.get(key, ()):
                         hits.setdefault(name, title.replace("Update:", ""))
     return hits
+
+
+# Items without Grand Exchange tax (https://oldschool.runescape.wiki/w/Grand_Exchange#Tax)
+TAX_FREE = {name.lower() for name in (
+    "Old school bond", "Energy potion(1)", "Energy potion(2)", "Energy potion(3)",
+    "Energy potion(4)", "Bronze arrow", "Iron arrow", "Steel arrow", "Bronze dart", "Iron dart",
+    "Steel dart", "Mind rune", "Bass", "Bread", "Cake", "Cooked chicken", "Cooked meat",
+    "Herring", "Lobster", "Mackerel", "Meat pie", "Pike", "Salmon", "Shrimps", "Tuna",
+    "Ardougne teleport (tablet)", "Camelot teleport (tablet)",
+    "Civitas illa fortis teleport", "Falador teleport (tablet)",
+    "Kourend castle teleport (tablet)", "Lumbridge teleport (tablet)",
+    "Varrock teleport (tablet)", "Teleport to house (tablet)", "Games necklace(8)",
+    "Ring of dueling(8)", "Chisel", "Gardening trowel", "Glassblowing pipe", "Hammer", "Needle",
+    "Pestle and mortar", "Rake", "Saw", "Secateurs", "Seed dibber", "Shears", "Spade",
+    "Watering can")}
+
+
+def after_tax(price, name=""):
+    """What a seller receives per item: 2% off, rounded down, at most 5m."""
+    price = int(price)
+    if name.lower() in TAX_FREE:
+        return price
+    return price - min(price * 2 // 100, 5_000_000)
+
+
+def load(db, step_name, start, end):
+    """{item id: array with columns ts, high, high_vol, low, low_vol}, prices nan when missing."""
+    rows = np.array(db.execute(
+        "SELECT id, ts, high, high_vol, low, low_vol FROM candles WHERE step=? AND ts>=? AND ts<?",
+        (STEPS[step_name], int(start), int(end))).fetchall(), dtype=float)
+    if not len(rows):
+        return {}
+    rows = rows[np.lexsort((rows[:, 1], rows[:, 0]))]
+    ids, starts = np.unique(rows[:, 0], return_index=True)
+    return {int(i): part[:, 1:] for i, part in zip(ids, np.split(rows, starts[1:]))}
+
+
+def gp(value):
+    for size, letter in ((1e9, "b"), (1e6, "m"), (1e4, "k")):
+        if abs(value) >= size:
+            return f"{value / (1e3 if letter == 'k' else size):,.1f}{letter}"
+    return f"{value:,.0f}"
+
+
+def parse_gold(text):
+    """'1m' -> 1000000, '750k' -> 750000, '1,000,000' -> 1000000."""
+    text = text.lower().replace(",", "").strip()
+    size = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}.get(text[-1:], 1)
+    try:
+        value = int(float(text.rstrip("kmb")) * size)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError("gold must look like 1m, 750k or 1000000")
+    return value
+
+
+def beep():
+    try:
+        import winsound
+        winsound.MessageBeep()
+    except (ImportError, RuntimeError):
+        print("\a", end="")
