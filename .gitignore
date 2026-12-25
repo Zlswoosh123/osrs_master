@@ -12,3 +12,5 @@ accounts/
 images/gotr/new_icons/
 # Which mouse-wheel method zooms RuneLite on this VM (wheel_test.py)
 wheel_method.txt
+# Grand Exchange finder: price history and reports (ge_finder.py)
+ge_data/
