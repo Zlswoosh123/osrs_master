@@ -1,37 +1,30 @@
-import random
+"""Clean grimy herbs with the Degrime spell (Arceuus spellbook, 70 Magic).
+
+Before you press Start:
+  - bank open on the tab with the grimy herbs, herbs in the bank slot you set
+  - withdraw quantity set to All, banker highlighted pink
+  - runes for the spell where deposit-all can't bank them: worn, or in a locked
+    inventory slot listed under "Locked slots"
+
+Each trip: withdraw, close the bank, cast, wait, open the bank, check the herbs really
+changed (recasting if not), deposit.
+"""
 import time
+
+import numpy as np
 import pyautogui
 import win32gui
-import core
 import yaml
+
+import core
 import functions2 as f2
-import runtime_vars as v
-
-
-import functions
-from functions import inventory_spots, move_mouse, click_object
-from functions2 import special_spots
-
-global hwnd
-global iflag
-global icoord
-iflag = False
-global newTime_break
-newTime_break = False
-global timer
-global timer_break
-global ibreak
-import functions2 as f2
-
+import herb_clean_box as m   # shows the settings window when imported
 
 
 def gfindWindow(data):  # find window name returns PID of the window
     global hwnd
-    hwnd = win32gui.FindWindow(None, data)
-    # hwnd = win32gui.GetForegroundWindow()860
-    # print('findWindow:', hwnd)
+    hwnd = f2.client_window()      # the window the rotation runner picked, else by title
     win32gui.SetActiveWindow(hwnd)
-    # win32gui.ShowWindow(hwnd)
     win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
 
 
@@ -43,106 +36,155 @@ try:
 except BaseException:
     print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
     core.printWindows()
-    pass
 
-try:
-    x_win, y_win, w_win, h_win = core.getWindow(data[0]['Config']['client_title'])
-except BaseException:
-    print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
-    core.printWindows()
-    pass
+s = m.settings
+KEEP = set(s['keep_slots'])
+SAFETY_BGR = getattr(f2, f"{s['safety_color']}_BGR") if s['safety_color'] else None
+f2.CAMERA_ZOOM = s['camera_zoom']
+f2.set_ge_color(s['ge_color'])           # GE checks during breaks (None = off)
+# That idle click lands in the gaps between inventory items, but here the spellbook is
+# showing in the same place and it could cast something.
+f2.REFOCUS_CLICK_CHANCE = 0
 
-iflag = False
+SPELL_IMAGE = 'degrime.PNG'
+CAST_SECS = 8 * f2.TICK                  # the spell takes 8 ticks
+MAX_CASTS = 3                            # casts per inventory before giving up
+# Grimy and clean herbs look alike: across all 14 herbs only 10-13% of a slot's pixels
+# change, some by no more than 20 (of 255). Too little for f2.slot_watch.
+HERB_CHANGE_PIXEL = 15
+HERB_CHANGE_SHARE = 0.04
 
-def random_wait(a=.1, b=.3):
-    c = random.uniform(a, b)
-    time.sleep(c)
-
-def spell_check():
-    functions.screen_Image(620, 470, 816, 730, 'spells.png')
-    spell = functions.image_count('spells.png', 'degrime.png')
-    if spell > 0:
-        print('We see the spell, continuing script')
-        return True
-    if spell == 0:
-        pyautogui.press('escape')
-        random_wait(.1,.8)
-        pyautogui.press('f6')
-        functions.screen_Image(620, 470, 816, 730, 'spells.png')
-        check2 = functions.image_count('spells.png', 'degrime.png')
-        if check2 > 0:
-            print('We see the spell, continuing script')
-            return True
-        elif check2 == 0:
-            print('Check2 did not find spell, terminating script')
-            return False
-        else:
-            print('Something weird with check2 happened, exiting')
-            return False
+run = {'herbs': 0, 'before': None, 'slots': []}
 
 
+def remember_herbs():
+    """Bank still open, herbs withdrawn: keep a picture to compare with after the cast."""
+    run['slots'] = [x for x in f2.occupied_slots() if x not in KEEP]
+    run['before'] = f2._inventory_shot()[0]
 
-t_end = time.time() + (60 * 60 * v.run_duration_hours)
-mode = 'spell'  #manual or spell
-failsafe= False
 
-if __name__ == "__main__": # Fixed version for vm
-    t = (20000//28) + 1
-    while t > 0 and time.time() < t_end and failsafe == False:
-        wait_roll = random.randint(1,100)
-        wait_time_long = random.randint(45,260)
-        wait_time_short = random.randint(15, 60)
-        print(f'The anti-ban dice have been thrown! You rolled a {wait_roll}')
-        if wait_roll <= 1:
-            print(f'Weve initiated a long wait for anti-ban for {wait_time_long}s')
-            time.sleep(wait_time_long)
-            n = 5
-        elif wait_roll >= 95:
-            print(f'Weve initiated a short wait for anti-ban for {wait_time_short}s')
-            time.sleep(wait_time_short)
-            n = 5
-        else:
-            pass
+def herbs_cleaned():
+    """True if the herbs look different from when they were withdrawn. The spell cleans
+    all of them at once, so most slots must have changed; the slot or two that the
+    mouse pointer may cover in one of the pictures can't decide it."""
+    now, left, top = f2._inventory_shot()
+    diff = np.abs(now.astype(np.int16) - run['before'].astype(np.int16)).max(axis=2) > HERB_CHANGE_PIXEL
+    changed = 0
+    for slot in run['slots']:
+        x1, x2, y1, y2 = f2.inventory_spots[slot]
+        if diff[y1 - top:y2 - top, x1 - left:x2 - left].mean() > HERB_CHANGE_SHARE:
+            changed += 1
+    return changed > len(run['slots']) / 2
 
-        dur = random.uniform(0.1, 0.38)
-        move_mouse(130, 140, 117, 127, dur)  # move to first obj in tab (nest)
-        if wait_roll > 90:
-            random_wait(.5, 2)
-        else:
-            random_wait(.05, .2)
 
-        click_object() # withdraw nest
-        if wait_roll > 90:
-            random_wait(.5, 2)
-        else:
-            random_wait()
-        pyautogui.press('escape')
-        # click herbs here
-        if mode == 'manual':
-            nums = [0,1,4,5,8,9,12,13,16,17,20,21,24,25]
-            for i in range(28):  # pattern 1
-                if i in nums:
-                    s = random.uniform(0, 0.07)
-                    f2.move_mouse(*inventory_spots[i], min_wait=.05, max_wait=.2)
-            for i in range(28):  # pattern 2
-                if i not in nums:
-                    s = random.uniform(0, 0.07)
-                    f2.move_mouse(*inventory_spots[i], min_wait=.05, max_wait=.2)
-        if mode == 'spell':
-            check = spell_check()
-            if check:
-                random_wait(.1,.3)
-                f2.move_mouse(*f2.special_spots['degrime'], click=True, min_wait=.05, max_wait=.2)
-                random_wait(5.2, 6.1)
-            else:
-                print('Couldnt find spell, triggered failsafe')
-                failsafe = True
+def clean_inventory():
+    """Cast until the herbs are clean, ending with the bank open.
+    Returns None if that worked, otherwise the reason to stop."""
+    for attempt in range(MAX_CASTS):
+        if not f2.cast_spell(SPELL_IMAGE, 'Degrime'):
+            path = f2._save_unknown_screen('no_degrime')
+            return f'Degrime is not castable (out of runes, or not on Arceuus?) - see {path}'
+        f2.wait_processing(CAST_SECS, drift_bgr=f2.PINK_BGR, slack=0.8)
+        f2.random_afk_roll(s['break_every'])
+        if not f2.open_bank(f2.PINK_BGR):
+            return 'bank did not open'
+        if f2.wait_for(herbs_cleaned, timeout=2.0, poll=(0.25, 0.45)):
+            return None
+        f2.say('The herbs are still grimy - casting again')
+        f2.log_event('recast', attempt + 1)
+        if attempt < MAX_CASTS - 1:
+            f2.close_bank()
+            f2.hwait(0.6, 0.35, lo=0.3, hi=1.5)
+    path = f2._save_unknown_screen('still_grimy')
+    return f'herbs still grimy after {MAX_CASTS} casts (Herblore level, wrong item?) - see {path}'
 
-        f2.click_color_bgr_in_region(target_bgr=f2.PINK_BGR, region=(0, 180, 600, 635),
-                                     click=True)  # click banker (pink)
-        f2.random_wait(.6, 4)
 
-        f2.move_mouse(*f2.special_spots['empty'], click=True)  # empty all
-        f2.random_wait(.7, 3)
-        t -= 1
-        print(f'{t} actions remaining')
+def empty_inventory():
+    """Bank open: deposit everything but the locked slots. None, or what went wrong."""
+    if f2.deposit_all(keep=KEEP):
+        return None
+    left = [x for x in f2.occupied_slots() if x not in KEEP]
+    return f'could not empty the inventory: slot(s) {left} stay full (locked? add them to Locked slots)'
+
+
+def do_trip():
+    """One inventory of herbs. Returns None if it went fine, otherwise the reason to stop."""
+    if not f2.open_bank(f2.PINK_BGR):                # normally already open
+        return 'bank did not open'
+    if [x for x in f2.occupied_slots() if x not in KEEP]:
+        f2.say('Items already in the inventory - depositing first')
+        problem = empty_inventory()
+        if problem:
+            return problem
+    problem = f2.withdraw_and_close([s['bank_slot']], f2.PINK_BGR, keep=KEEP, before_close=remember_herbs)
+    if problem:
+        return problem
+    # Once per trip, with the bank closed (the bank window covers the tile)
+    if SAFETY_BGR is not None and not f2.safety_tile_ok(SAFETY_BGR):
+        return 'safety tile missing (moved away?)'
+    problem = clean_inventory()
+    if problem:
+        return problem
+    run['herbs'] += len(run['slots'])
+    return empty_inventory()
+
+
+if __name__ == "__main__":
+    log = f2.start_session_log('herb_clean')
+    if f2.CAMERA_ZOOM is not None and f2.in_game():
+        f2.reset_camera()                     # north, top-down, set zoom
+    print(f"Running for {s['run_hours']} hours, {s['total_herbs']} herbs this run")
+    print(f"This session's habits: {f2.describe_habits()}")
+    if SAFETY_BGR is None:
+        print('No safety tile set: the script cannot tell if your character wanders off.')
+    log.event('settings', detail=f"run_hours={s['run_hours']} bank_slot={s['bank_slot']} "
+                                 f"keep={sorted(KEEP)} habits: {f2.describe_habits()}")
+
+    t_end = time.time() + 60 * 60 * s['run_hours']
+    f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
+    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    reason = 'finished'
+    try:
+        while True:
+            t_end += f2.pause_point()            # Ctrl+Shift+P: you take over for a while
+            if run['herbs'] >= s['total_herbs']:
+                reason = 'all herbs done'
+                break
+            if time.time() >= t_end:
+                reason = 'run time reached'
+                break
+            if f2.real_time_up():
+                reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
+                break
+            problem = f2.ensure_logged_in()        # logged out / disconnected: get back in
+            if problem:
+                reason = problem
+                break
+
+            log.start_trip()
+            problem = do_trip()
+            if problem:
+                if not f2.in_game():
+                    continue                     # logged out: the top of the loop logs back in
+                reason = problem
+                break
+            log.end_trip()
+            f2.say(f"{run['herbs']}/{s['total_herbs']} herbs cleaned")
+
+            # Natural stopping point: end of a trip, at the bank
+            t_end += long_breaks.maybe_break()   # run time counts active time only
+            f2.random_afk_roll(s['break_every'])
+    except KeyboardInterrupt:
+        reason = 'stopped by you (Ctrl+C)'
+    except Exception as error:
+        reason = f'error: {error!r}'
+        raise
+    finally:
+        if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
+            try:
+                if f2.in_game():
+                    f2.logout()
+            except Exception as error:
+                print(f'Could not log out: {error!r}')
+        log.event('total', run['herbs'], 'herbs cleaned')
+        log.close(reason)

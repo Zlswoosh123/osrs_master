@@ -2845,16 +2845,20 @@ def set_withdraw_x(slot, amount):
 EXPECTED_ITEMS = None   # learned on the first good trip: how many slots a withdraw fills
 
 
-def _inventory_ok():
-    """(ok, count): the inventory has items, and at least as many as a normal trip."""
-    wait_for(lambda: len(occupied_slots()) > 0, timeout=2.5, poll=(0.25, 0.45))
+def _inventory_ok(keep=()):
+    """(ok, count): the inventory has items, and at least as many as a normal trip.
+    keep: slots that always hold something (locked runes, a pouch) and don't count."""
+    def filled():
+        return len([x for x in occupied_slots() if x not in keep])
+    wait_for(lambda: filled() > 0, timeout=2.5, poll=(0.25, 0.45))
     time.sleep(random.uniform(0.25, 0.4))            # items all arrive on the same tick
-    count = len(occupied_slots())
+    count = filled()
     ok = count > 0 and (EXPECTED_ITEMS is None or count >= EXPECTED_ITEMS)
     return ok, count
 
 
-def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None):
+def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
+                       before_close=None):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
     - Some but fewer than a normal trip: deposit everything and withdraw again once
@@ -2863,6 +2867,8 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
       material ran out, bank scrolled...).
     - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
     The first good trip teaches it how many inventory slots a withdraw normally fills.
+    keep: locked inventory slots that never get deposited, so they aren't counted.
+    before_close (optional): called once the inventory is right, just before the bank closes.
     Returns None if all went well, otherwise the reason to stop the run."""
     global EXPECTED_ITEMS
     if not bank_is_open():                 # bank slots are the game floor when it's closed
@@ -2886,7 +2892,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
     else:
         missed = withdraw(bank_slot_list)
     if not missed:
-        ok, count = _inventory_ok()
+        ok, count = _inventory_ok(keep)
         if count == 0:
             # nothing came out at all: most likely the clicks didn't take, so try once more.
             # (Not when SOME items came: clicking again would just add more of what's left.)
@@ -2894,7 +2900,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
             log_event('withdraw_retry', count)
             if bank_is_open():
                 withdraw(bank_slot_list, allow_misses=False)
-            ok, count = _inventory_ok()
+            ok, count = _inventory_ok(keep)
         elif not ok and bank_is_open():
             # Some came out but not all: probably one withdraw click didn't take. Clicking
             # again would add more of what's already there, so put it all back and redo
@@ -2903,10 +2909,10 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
                 f'depositing and withdrawing again')
             log_event('withdraw_redo', count)
             hwait(0.7, 0.45, lo=0.25, hi=2.5)               # "huh, that's short"
-            if deposit_all():
+            if deposit_all(keep=keep):
                 ensure_bank_tab()
                 withdraw(bank_slot_list, allow_misses=False)
-                ok, count = _inventory_ok()
+                ok, count = _inventory_ok(keep)
         if not ok:
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
@@ -2918,6 +2924,8 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         if EXPECTED_ITEMS is None:
             EXPECTED_ITEMS = count
             say(f'A normal trip fills {count} inventory slots - will check this every trip')
+        if before_close is not None:
+            before_close()
     close_bank(habit_rate)
     hwait(0.5, 0.35, lo=0.2, hi=1.5)
     if missed:
@@ -2927,12 +2935,14 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         if not open_bank(bank_bgr):
             return 'bank did not open'
         withdraw(missed, allow_misses=False)
-        ok, count = _inventory_ok()
+        ok, count = _inventory_ok(keep)
         if not ok:
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
             close_bank(habit_rate)
             return f'withdraw gave {count} items (a material ran out?) - see {path}'
+        if before_close is not None:
+            before_close()
         close_bank(habit_rate)
         hwait(0.5, 0.35, lo=0.2, hi=1.5)
     return None
@@ -3144,6 +3154,63 @@ def inv_change_watch(slots, need='all'):
     check.slots = slots
     check()                                       # 'before' pictures
     return check
+
+
+# ---------------------------------------------------------------- spellbook
+# A spell you can cast right now is drawn in colour; without the runes (or on another
+# spellbook) its icon is a dark shape or missing, so it doesn't match the picture.
+SPELLBOOK_AREA = (620, 470, 816, 730)         # screen (left, top, right, bottom)
+
+
+def spell_box(image, threshold=0.85):
+    """Screen box (x1, x2, y1, y2) of a castable spell's icon, or None if it isn't showing."""
+    if image not in _TEMPLATES:
+        _TEMPLATES[image] = cv2.imread('images/' + image, cv2.IMREAD_GRAYSCALE)
+    t = _TEMPLATES[image]
+    if t is None:
+        raise FileNotFoundError(f'Template not found: images/{image}')
+    left, top, right, bottom = SPELLBOOK_AREA
+    shot = pyautogui.screenshot(region=(left, top, right - left, bottom - top))
+    gray = cv2.cvtColor(np.array(shot.convert('RGB')), cv2.COLOR_RGB2GRAY)
+    _, best, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED))
+    if best < threshold:
+        return None
+    return left + x, left + x + t.shape[1], top + y, top + y + t.shape[0]
+
+
+def find_spell(image, tries=3):
+    """Show the spellbook if it isn't already, and return the spell's box (or None).
+    Your keybinds: F6 is the spellbook. If F6 alone didn't do it, F1 first, so F6 can't
+    just close a spellbook that was already open."""
+    left, top, right, bottom = SPELLBOOK_AREA
+    x, y = pyautogui.position()
+    if left - 10 <= x <= right + 10 and top - 10 <= y <= bottom + 10:   # the pointer may hide the icon
+        human_move(random.uniform(160, 420), random.uniform(200, 460), .25, .6)
+    for attempt in range(tries + 1):
+        if wait_for(lambda: spell_box(image) is not None, timeout=1.2, poll=(0.15, 0.3)):
+            return spell_box(image)
+        if attempt == tries:
+            return None
+        say('Spell not showing - opening the spellbook')
+        log_event('spellbook_hidden', attempt + 1)
+        focus_game()
+        if attempt:
+            pyautogui.press('f1')
+            time.sleep(human_wait(0.35, 0.35, lo=0.15, hi=1.0, mood=False))
+        pyautogui.press('f6')
+        time.sleep(human_wait(0.4, 0.3, lo=0.25, hi=1.0, mood=False))
+
+
+def cast_spell(image, label='spell'):
+    """Click a spell once. Returns False if it isn't showing or can't be cast."""
+    box = find_spell(image)
+    if box is None:
+        return False
+    x1, x2, y1, y2 = box
+    move_mouse(x1 + 5, x2 - 5, y1 + 5, y2 - 5, click=True)
+    say(f'Cast {label}')
+    log_event('cast', detail=label)
+    return True
 
 
 # ---------------------------------------------------------------- dropping
