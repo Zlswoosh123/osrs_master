@@ -50,7 +50,7 @@ DEFAULTS = {
     "total_items": "",
     "run_hours": "1-5.5",
     "break_every": "10",
-    "long_break_every": "25-70",
+    "long_break_every": "10-35",
     "long_break_length": "5-13",
     "camera_zoom": "",
 }
@@ -337,7 +337,7 @@ def get_user_inputs():
     total_entry = add_row(run, 0, "Items to gather (number, range 1600-2400, or blank):", form["total_items"])
     add_row(run, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
     add_row(run, 2, "Break chance (1 in N per inventory):", form["break_every"])
-    add_row(run, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
+    add_row(run, 3, "Long break every (min, e.g. 10-35):", form["long_break_every"])
     add_row(run, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
     add_row(run, 5, "Camera zoom (ctrl = Camera plugin reset, or notches out; blank = off):", form["camera_zoom"])
 

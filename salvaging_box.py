@@ -30,7 +30,7 @@ DEFAULTS = {
     "total_salvage": "",
     "run_hours": "1-5.5",
     "break_every": "10",
-    "long_break_every": "25-70",
+    "long_break_every": "10-35",
     "long_break_length": "5-13",
     "camera_zoom": "",
 }
@@ -226,7 +226,7 @@ def get_user_inputs():
     total_entry = add_row(run_frame, 0, "Salvage to sort (number, range, or blank):", form["total_salvage"])
     add_row(run_frame, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
     add_row(run_frame, 2, "Break chance (1 in N per inventory):", form["break_every"])
-    add_row(run_frame, 3, "Long break every (min, e.g. 25-70):", form["long_break_every"])
+    add_row(run_frame, 3, "Long break every (min, e.g. 10-35):", form["long_break_every"])
     add_row(run_frame, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
     add_row(run_frame, 5, "Camera zoom (ctrl = Camera plugin reset, or notches out; blank = off):", form["camera_zoom"])
 

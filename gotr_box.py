@@ -62,7 +62,7 @@ DEFAULTS = {
     # Run
     "games": "",
     "run_hours": "1-5.5",
-    "long_break_every": "25-70",
+    "long_break_every": "10-35",
     "long_break_length": "5-13",
     "door_chance": "50",
     "camera_zoom": "",
@@ -319,7 +319,7 @@ def get_user_inputs():
     run = make_section("Run settings")
     games_entry = add_row(run, 0, "Games to play (number, range 20-30, or blank):", form["games"])
     add_row(run, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
-    add_row(run, 2, "Long break every (min, e.g. 25-70; between games):", form["long_break_every"])
+    add_row(run, 2, "Long break every (min, e.g. 10-35; between games):", form["long_break_every"])
     add_row(run, 3, "Long break length (min, e.g. 5-13):", form["long_break_length"])
     add_row(run, 4, "Breaks spent outside the door (%):", form["door_chance"])
     add_row(run, 5, "Camera zoom (ctrl = Camera plugin reset, or notches out; blank = off):", form["camera_zoom"])

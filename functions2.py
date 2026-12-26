@@ -471,7 +471,7 @@ class BreakScheduler:
     every_min / length_min are (low, high) ranges in minutes, or None to turn breaks off.
     Keep length_min's high end under your in-game logout timer.
     """
-    def __init__(self, every_min=(25, 70), length_min=(5, 13)):
+    def __init__(self, every_min=(10, 35), length_min=(5, 13)):
         self.every = every_min
         self.length = length_min
         self.enabled = every_min is not None and length_min is not None
@@ -613,7 +613,7 @@ CLICK_TO_PLAY_SPOT = (318, 518, 335, 395)   # red "CLICK HERE TO PLAY" after log
 OK_BUTTON_SPOT = (352, 480, 314, 343)       # "Ok" under a login-screen message (e.g. disconnected)
 TRY_AGAIN_SPOT = (352, 480, 325, 353)       # "Try again" under "Failed to login" (no connection)
 LOGOUT_WHEN_DONE = True                     # log out when a run ends
-LOGOUT_ON_LONG_BREAK_CHANCE = 0.5           # share of long breaks spent logged out
+LOGOUT_ON_LONG_BREAK_CHANCE = 0.3           # share of long breaks spent logged out
 RELOGIN_WAITS_MIN = [0, 1, 3, 10]           # minutes to wait before each log-back-in attempt
 
 _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))

@@ -77,7 +77,7 @@ def parse_hours(text):
 
 
 def parse_minutes_range(text, label, max_value=None):
-    """'25-70' -> (25.0, 70.0), '8' -> (8.0, 8.0), blank -> None (turned off)."""
+    """'10-35' -> (10.0, 35.0), '8' -> (8.0, 8.0), blank -> None (turned off)."""
     text = text.replace(" ", "")
     if not text:
         return None
