@@ -3228,7 +3228,7 @@ def _drop_orders():
 
 
 DROP_ORDERS = _drop_orders()
-_DROP_BASE = {'rows': 35, 'snake_rows': 15, 'columns': 15, 'snake_columns': 10, 'pairs': 25}
+_DROP_BASE = {'rows': 1, 'snake_rows': 4, 'columns': 1, 'snake_columns': 9, 'pairs': 85}
 _DROP_HABIT = random.choices(list(_DROP_BASE), weights=[w * random.uniform(0.6, 1.4) for w in _DROP_BASE.values()])[0]
 DROP_SKIP_CHANCE = 0.015 * random.uniform(0.6, 1.4)   # skip a slot now and then; picked up after
 
@@ -3269,8 +3269,9 @@ def shift_drop(keep=()):
     """
     Drop everything in the inventory except the `keep` slots (needs the game's
     shift-click drop setting on). Uses this session's drop order most of the time,
-    sometimes another one. Afterwards it checks the inventory and drops anything that
-    was skipped or missed (up to 2 more passes). Returns the slots it couldn't drop.
+    otherwise one picked by the _DROP_BASE weights. Afterwards it checks the inventory and
+    drops anything that was skipped or missed, in the same order (up to 2 more passes).
+    Returns the slots it couldn't drop.
     """
     keep = set(keep)
     if not ensure_inventory():
@@ -3280,7 +3281,7 @@ def shift_drop(keep=()):
     targets = [s_ for s_ in occupied_slots() if s_ not in keep]
     if not targets:
         return []
-    order = _DROP_HABIT if random.random() < 0.8 else random.choice(list(DROP_ORDERS))
+    order = _DROP_HABIT if random.random() < 0.8 else random.choices(list(_DROP_BASE), weights=list(_DROP_BASE.values()))[0]
     say(f'Dropping {len(targets)} items ({order.replace("_", " ")})')
     log_event('drop', len(targets), order)
     _drop_pass(targets, order)
@@ -3294,7 +3295,7 @@ def shift_drop(keep=()):
             return []
         say(f'{len(left)} item(s) still there - dropping them')
         log_event('drop_cleanup', len(left))
-        _drop_pass(left, 'rows')
+        _drop_pass(left, order)
     hwait(0.7, 0.3, lo=0.4, hi=1.6)
     return [s_ for s_ in occupied_slots() if s_ in set(targets)]
 
