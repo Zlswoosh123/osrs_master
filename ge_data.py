@@ -48,7 +48,7 @@ def get_json(url, params=None, tries=4):
 
 def open_db(path=DB_PATH):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=60)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS candles(step INTEGER, ts INTEGER, id INTEGER,
             high REAL, high_vol INTEGER, low REAL, low_vol INTEGER,
