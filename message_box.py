@@ -29,6 +29,7 @@ FINISH_WATCH_OPTIONS = {
 DEFAULTS = {
     "steps": [{"a": "0", "b": "1-27", "actions": "27", "ticks": "3"}],
     "bank_slots": "0",
+    "keep_slots": "",         # locked slots, e.g. a knife; blank = deposit everything
     "bank_color": "PINK",
     "banking": True,
     "finish_watch": "Last inventory slot (28)",
@@ -93,6 +94,7 @@ def get_user_inputs():
 
     form = {
         "bank_slots": tk.StringVar(),
+        "keep_slots": tk.StringVar(),
         "bank_color": tk.StringVar(),
         "banking": tk.BooleanVar(),
         "finish_watch": tk.StringVar(),
@@ -208,6 +210,14 @@ def get_user_inputs():
             except ValueError:
                 raise ValueError("Bank slots must be numbers like 0, 0-3 or 1,3,4.")
 
+        keep_text = form["keep_slots"].get().strip()
+        try:
+            keep_slots = parse_slots(keep_text) if keep_text else []
+        except ValueError:
+            raise ValueError("Locked slots must be numbers 0-27, like 0 or 0-1, or blank for none.")
+        if len(keep_slots) > 27:
+            raise ValueError("Leave at least one inventory slot free for materials.")
+
         try:
             run_hours = parse_hours(form["run_hours"].get())
         except ValueError:
@@ -233,6 +243,7 @@ def get_user_inputs():
         return {
             "steps": steps,
             "bank_slots": bank_slots,
+            "keep_slots": keep_slots,
             "bank_color": form["bank_color"].get(),
             "banking": banking,
             "finish_watch": FINISH_WATCH_OPTIONS[form["finish_watch"].get()],
@@ -354,15 +365,16 @@ def get_user_inputs():
         bank_frame, textvariable=form["bank_color"], values=COLOR_OPTIONS, state="readonly", width=8
     ).grid(row=0, column=1, sticky="e", pady=3)
     add_row(bank_frame, 1, "Bank slots to withdraw (e.g. 0-3 or 0,2):", form["bank_slots"])
+    add_row(bank_frame, 2, "Locked slots, never deposited (knife, chisel, e.g. 0):", form["keep_slots"])
     ttk.Label(bank_frame, text="Safety tile color (stop if it's gone):").grid(
-        row=3, column=0, sticky="w", padx=(0, 16), pady=3
+        row=4, column=0, sticky="w", padx=(0, 16), pady=3
     )
     ttk.Combobox(
         bank_frame, textvariable=form["safety_color"], values=["(none)"] + COLOR_OPTIONS,
         state="readonly", width=8,
-    ).grid(row=3, column=1, sticky="e", pady=3)
+    ).grid(row=4, column=1, sticky="e", pady=3)
     ttk.Checkbutton(bank_frame, text="Banking?", variable=form["banking"]).grid(
-        row=2, column=0, sticky="w", pady=2
+        row=3, column=0, sticky="w", pady=2
     )
 
     # Grand Exchange checks during breaks
@@ -431,6 +443,7 @@ settings = get_user_inputs()
 
 steps = settings["steps"]
 bank_slots = settings["bank_slots"]
+keep_slots = settings["keep_slots"]      # locked slots that deposit-all skips
 bank_color = settings["bank_color"]
 banking = settings["banking"]
 finish_watch = settings["finish_watch"]     # 'last', 'slot_b' or 'off'

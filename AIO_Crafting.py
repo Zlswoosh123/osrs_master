@@ -41,8 +41,15 @@ except BaseException:
 
 
 BANK_BGR = getattr(f2, f"{m.bank_color}_BGR")
+KEEP = set(m.keep_slots)                  # locked slots (knife, chisel): stay in the inventory
 SAFETY_BGR = getattr(f2, f"{m.safety_color}_BGR") if m.safety_color else None
 f2.set_ge_color(m.ge_color)              # GE checks during breaks (None = off)
+
+
+def not_emptied():
+    """Why the run stops when deposit-all leaves items behind."""
+    left = [x for x in f2.occupied_slots() if x not in KEEP]
+    return f'could not empty the inventory: slot(s) {left} stay full (locked? add them to Locked slots)'
 
 
 def finish_slot(step):
@@ -109,7 +116,8 @@ if __name__ == "__main__":
     if f2.CAMERA_ZOOM is not None and f2.in_game():
         f2.reset_camera()                     # north, top-down, set zoom
     log.event('settings', detail=f"run_hours={m.run_hours} steps={len(m.steps)} "
-                                 f"bank_slots={m.bank_slots} habits: {f2.describe_habits()}")
+                                 f"bank_slots={m.bank_slots} keep={sorted(KEEP)} "
+                                 f"habits: {f2.describe_habits()}")
 
     t_end = time.time() + 60 * 60 * m.run_hours
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
@@ -146,17 +154,18 @@ if __name__ == "__main__":
                     break
                 # Leftovers (e.g. starting from the login screen after an earlier run, or a
                 # trip that ended early): put them back first, like every trip's end does
-                leftovers = f2.occupied_slots()
+                leftovers = [x for x in f2.occupied_slots() if x not in KEEP]
                 if leftovers:
                     f2.say(f'{len(leftovers)} item(s) already in the inventory - depositing first')
                     f2.log_event('leftovers', len(leftovers))
-                    if not f2.deposit_all():
+                    if not f2.deposit_all(keep=KEEP):
                         if not f2.in_game():
                             continue
-                        reason = 'could not empty the inventory'
+                        reason = not_emptied()
                         break
                 problem = f2.withdraw_and_close(m.bank_slots, BANK_BGR,
-                                                x_amount=m.steps[0]['actions'])   # X = items per slot
+                                                x_amount=m.steps[0]['actions'],   # X = items per slot
+                                                keep=KEEP)
                 if problem:
                     if not f2.in_game():
                         continue
@@ -193,10 +202,10 @@ if __name__ == "__main__":
                         continue
                     reason = 'bank did not open'
                     break
-                if not f2.deposit_all():
+                if not f2.deposit_all(keep=KEEP):
                     if not f2.in_game():
                         continue
-                    reason = 'could not empty the inventory'
+                    reason = not_emptied()
                     break
 
             if trip_ok:
