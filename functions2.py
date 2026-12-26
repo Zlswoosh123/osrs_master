@@ -615,6 +615,7 @@ TRY_AGAIN_SPOT = (352, 480, 325, 353)       # "Try again" under "Failed to login
 LOGOUT_WHEN_DONE = True                     # log out when a run ends
 LOGOUT_ON_LONG_BREAK_CHANCE = 0.3           # share of long breaks spent logged out
 RELOGIN_WAITS_MIN = [0, 1, 3, 10]           # minutes to wait before each log-back-in attempt
+UNKNOWN_RECHECK_SECS = 8                    # keep looking this long before 'unknown' counts as logged out
 
 _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
     ('members_world', 'login_members_world.png',  (240, 200, 600, 250)),   # "You need a members' account..."
@@ -624,6 +625,8 @@ _STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
     ('welcome',      'welcome_click_to_play.png', (360, 330, 545, 400)),
     ('login',        'login_play_now.png',        (340, 240, 495, 315)),
     ('logout_panel', 'logout_button.png',         (625, 670, 815, 735)),
+    # Only the solid rows of the WIKI banner: the game world shows through around its
+    # edges, and pale ground there (a beach) once made this miss while logged in.
     ('in_game',      'ingame_wiki.png',           (750, 160, 840, 220)),
 ]
 
@@ -670,8 +673,14 @@ def ensure_logged_in():
     """
     if in_game():
         return None
-    log_event('logged_out_detected', detail=game_state())
-    say(f'Not in the game (screen: {game_state()}) - trying to log back in')
+    # 'unknown' can be a passing thing (a loading screen, something over the minimap)
+    if not wait_for(lambda: game_state() != 'unknown', timeout=UNKNOWN_RECHECK_SECS, poll=(0.4, 0.8)):
+        say(f'Screen still not recognised after {UNKNOWN_RECHECK_SECS}s')
+    state = game_state()
+    if state in ('in_game', 'logout_panel'):
+        return None
+    log_event('logged_out_detected', detail=state)
+    say(f'Not in the game (screen: {state}) - trying to log back in')
     for attempt, wait_min in enumerate(RELOGIN_WAITS_MIN):
         if wait_min:
             say(f'Waiting {wait_min} min before trying to log in again')
