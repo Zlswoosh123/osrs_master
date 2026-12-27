@@ -14,12 +14,17 @@ SCREEN_MARGIN = 40
 MIN_WINDOW_WIDTH = 420
 
 # Names must match the *_BGR constants in functions2.py
+MODE_OPTIONS = ["Alch", "Teleport", "Alch + teleport (max XP)"]
+TELEPORT_OPTIONS = ["Varrock", "Lumbridge", "Falador", "Camelot", "Ardougne"]   # images/tele_<name>.png
 SPELL_OPTIONS = ["High alch", "Low alch"]          # names must match SPELLS in alch.py
 COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
 
 # Raw form values (strings for text fields, bools for checkboxes).
 DEFAULTS = {
+    "mode": "Alch",
     "spell": "High alch",
+    "teleport": "Varrock",
+    "teleport_every": "3",
     "item_slots": "",
     "item_warning": False,
     "ge_check": False,
@@ -88,9 +93,21 @@ def get_user_inputs():
         if (break_every_min is None) != (break_length_min is None):
             raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
 
+        try:
+            teleport_every = float(form["teleport_every"].get())
+        except ValueError:
+            raise ValueError("Seconds between teleports must be a number like 3.")
+        if not 1 <= teleport_every <= 60:
+            raise ValueError("Seconds between teleports must be between 1 and 60.")
+        if form["mode"].get() != "Alch" and form["ge_check"].get():
+            raise ValueError("Grand Exchange checks don't work while teleporting: you won't be at the GE.")
+
         total_text = form["total_casts"].get().strip()
         return {
+            "mode": form["mode"].get(),
             "spell": form["spell"].get(),
+            "teleport": form["teleport"].get(),
+            "teleport_every": teleport_every,
             "item_slots": item_slots,
             "item_warning": form["item_warning"].get(),
             "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
@@ -177,12 +194,19 @@ def get_user_inputs():
     ttk.Button(preset_frame, text="Delete", command=delete_preset, width=8).grid(row=0, column=2)
     refresh_preset_list()
 
-    # Spell and items
-    spell_frame = make_section("Spell")
-    ttk.Label(spell_frame, text="Spell:").grid(row=0, column=0, sticky="w", padx=(0, 16), pady=4)
-    ttk.Combobox(
-        spell_frame, textvariable=form["spell"], values=SPELL_OPTIONS, state="readonly", width=10
-    ).grid(row=0, column=1, columnspan=2, sticky="e", pady=4)
+    # Spells and items
+    def add_choice(parent, row, label, var, options, width):
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 16), pady=4)
+        ttk.Combobox(parent, textvariable=var, values=options, state="readonly", width=width).grid(
+            row=row, column=1, columnspan=2, sticky="e", pady=4)
+
+    mode_frame = make_section("What to cast")
+    add_choice(mode_frame, 0, "Mode:", form["mode"], MODE_OPTIONS, 24)
+    add_choice(mode_frame, 1, "Teleport:", form["teleport"], TELEPORT_OPTIONS, 10)
+    add_row(mode_frame, 2, "Seconds between teleports (Teleport mode only):", form["teleport_every"])
+
+    spell_frame = make_section("Alch")
+    add_choice(spell_frame, 0, "Spell:", form["spell"], SPELL_OPTIONS, 10)
     add_row(spell_frame, 1, "Item slots (0-27, e.g. 11 or 4-9):", form["item_slots"])
     ttk.Label(
         spell_frame, text="Blank = the slot under the spell: 11 for high alch, 4 for low alch.\n"

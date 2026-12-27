@@ -1,19 +1,25 @@
-"""High or low alch a stack of items (standard spellbook).
+"""High or low alch a stack of items, cast a teleport over and over, or both for the most
+Magic XP (standard spellbook).
 
 Before you press Start:
   - the items to alch are in the inventory slot(s) you set (noted is fine)
   - nature runes in the inventory or a rune pouch, fire runes or a fire staff
-  - no banker or bank needed, the script never moves the character
+  - for teleports: law runes and the runes for that teleport
+  - no banker or bank needed
 
 With the item in the slot right under the spell (slot 11 for high alch, 4 for low alch)
 the mouse stays put and clicks the spell and the item from the same spot.
 
 Each cast is checked: the inventory must open after clicking the spell, the slot must
 still show the item it held at the start, and the spellbook must come back after clicking it.
+
+Alch + teleport: alch, then the teleport as soon as the spellbook is back. The teleport
+overlaps the alch, so both together take about as long as a high alch alone.
 """
 import random
 import time
 
+import cv2
 import numpy as np
 import pyautogui
 import win32gui
@@ -51,7 +57,17 @@ SPELLS = {
 }
 SPELL = SPELLS[s['spell']]
 CAST_SECS = SPELL['ticks'] * f2.TICK
+ALCHING = s['mode'] != 'Teleport'
+TELEPORTING = s['mode'] != 'Alch'
+TELEPORT = s['teleport']
+TELEPORT_IMAGE = f'tele_{TELEPORT.lower()}.png'
 SLOTS = s['item_slots'] or [SPELL['slot']]
+
+# After a teleport the next alch has to wait too: this many ticks to start with. If the
+# game ignores that alch, the script waits a tick longer from then on.
+TELEPORT_WAIT_TICKS = 3
+TELEPORT_WAIT_MAX = 6
+LETTER_PIXELS = 3        # teleport icons differ only in their letter, by 6 pixels or more
 
 MAX_FAILS = 4            # casts in a row that didn't work before giving up
 MAX_UNCHANGED = 5        # casts in a row that changed nothing in the inventory
@@ -60,7 +76,8 @@ ITEM_CHANGE_PIXEL = 20   # how much a pixel of the item must change (0-255) to c
 ITEM_CHANGE_SHARE = 0.25 # share of the item's pixels that must change: it's no longer that item
 COUNT_ROWS = 10          # top of a slot, where the stack size is drawn (it changes every cast)
 
-run = {'casts': 0, 'items': {}, 'box': None, 'recheck': 0, 'last_item_click': 0.0,
+run = {'casts': 0, 'teleports': 0, 'tele_box': None, 'last_teleport': 0.0,
+       'tele_wait': TELEPORT_WAIT_TICKS, 'items': {}, 'box': None, 'recheck': 0, 'last_item_click': 0.0,
        'last_view': None, 'unchanged': 0}
 
 
@@ -179,12 +196,70 @@ def find_the_spell():
             return 'logged out'
         path = f2._save_unknown_screen('no_alch')
         return f"{s['spell']} is not castable (out of runes, or not on the standard spellbook?) - see {path}"
+    if TELEPORTING:
+        problem = find_the_teleport()
+        if problem:
+            return problem
     run['recheck'] = random.randint(40, 80)          # look at the icon again after this many casts
     return None
 
 
+def right_letter(box):
+    """True if the icon in this box carries this teleport's letter. The icons are so alike
+    that with this one greyed out, the best match is another teleport."""
+    x1, x2, y1, y2 = box
+    shot = np.array(pyautogui.screenshot(region=(x1, y1, x2 - x1, y2 - y1)).convert('RGB'))
+    icon = cv2.imread('images/' + TELEPORT_IMAGE)
+    return int(((shot.min(axis=2) > 200) != (icon.min(axis=2) > 200)).sum()) < LETTER_PIXELS
+
+
+def find_the_teleport():
+    """Show the spellbook and find the teleport. None, or the reason to stop."""
+    box = f2.find_spell(TELEPORT_IMAGE)
+    if box is None or not right_letter(box):
+        if not f2.in_game():
+            return 'logged out'
+        path = f2._save_unknown_screen('no_teleport')
+        return f'{TELEPORT} teleport is not castable (out of runes, or not on the standard spellbook?) - see {path}'
+    run['tele_box'] = box
+    return None
+
+
+def click_teleport():
+    x1, x2, y1, y2 = run['tele_box']
+    click_area((x1 + 4, x2 - 4, y1 + 4, y2 - 4))
+    run['last_teleport'] = time.time()
+
+
+def teleport_once():
+    """Teleport-only mode: one teleport. Same results as cast_once()."""
+    if run['tele_box'] is None or run['recheck'] <= 0:
+        problem = find_the_teleport()
+        if problem:
+            return problem
+        run['recheck'] = random.randint(15, 30)      # the mouse covers the icon: look again now and then
+    run['recheck'] -= 1
+    time.sleep(max(0.0, run['last_teleport'] + s['teleport_every'] - time.time())
+               + f2.human_wait(0.12, 0.4, lo=0.05, hi=0.5))
+    click_teleport()
+    run['teleports'] += 1
+    return 'ok'
+
+
+def teleport_after_alch():
+    """The alch is under way and the spellbook is back: add the teleport."""
+    # The mouse is on the alch icon, so the teleport's icon is in plain sight
+    if f2.spell_box(TELEPORT_IMAGE) != run['tele_box'] or not right_letter(run['tele_box']):
+        problem = find_the_teleport()                # moves the mouse off and looks properly
+        if problem:
+            return problem
+    click_teleport()
+    run['teleports'] += 1
+    return 'ok'
+
+
 def cast_once():
-    """One alch. Returns 'ok', 'failed' (try again), 'empty' (no items left), or a reason to stop."""
+    """One alch, with a teleport after it if that's switched on. Returns 'ok', 'failed' (try again), 'empty' (no items left), or a reason to stop."""
     if run['box'] is None or run['recheck'] <= 0 or f2.inventory_tab_open():
         problem = find_the_spell()
         if problem:
@@ -206,7 +281,8 @@ def cast_once():
         return 'empty'
 
     # The game ignores the item click until the previous cast is over
-    ready = run['last_item_click'] + CAST_SECS
+    ready = max(run['last_item_click'] + CAST_SECS, run['last_teleport'] + run['tele_wait'] * f2.TICK)
+    after_teleport = run['last_teleport'] > run['last_item_click']
     time.sleep(max(0.0, ready - time.time()) + f2.human_wait(0.12, 0.4, lo=0.05, hi=0.5))
     area = shared_spot(slot)
     x1, x2, y1, y2 = slot_box(slot)
@@ -221,7 +297,15 @@ def cast_once():
         run['last_item_click'] = time.time()         # the cast only starts now
     if not f2.wait_for(lambda: not f2.inventory_tab_open(), timeout=2.5, poll=(0.05, 0.12)):
         run['box'] = None
+        if after_teleport and run['tele_wait'] < TELEPORT_WAIT_MAX:
+            run['tele_wait'] += 1
+            f2.say(f"Alch ignored after a teleport - waiting {run['tele_wait']} ticks from now on")
+            f2.log_event('teleport_wait', run['tele_wait'])
         return 'failed'
+    if TELEPORTING:
+        run['casts'] += 1                            # the alch went through, whatever the teleport does
+        return teleport_after_alch()
+    run['casts'] += 1
     # Click the spell again just before the cast is over
     time.sleep(max(0.0, run['last_item_click'] + CAST_SECS - 0.6 - time.time()))
     f2.hwait(0.15, 0.4, lo=0.05, hi=0.8)
@@ -231,15 +315,25 @@ def cast_once():
 def fresh_look():
     """After a break or a pause anything may have moved: find the spell again."""
     run['box'] = None
+    run['tele_box'] = None
     run['last_view'] = None
     run['unchanged'] = 0
+
+
+def describe():
+    parts = [f"{s['spell']}, slot(s) {SLOTS}"] if ALCHING else []
+    return ' + '.join(parts + ([f'{TELEPORT} teleport'] if TELEPORTING else []))
+
+
+def casts_done():
+    return run['casts'] if ALCHING else run['teleports']
 
 
 if __name__ == "__main__":
     log = f2.start_session_log('alch')
     total = s['total_casts']
-    print(f"{s['spell']}: slot(s) {SLOTS}, {total or 'all'} items, running for {s['run_hours']} hours")
-    log.event('settings', detail=f"spell={s['spell']} slots={SLOTS} total={total} run_hours={s['run_hours']} "
+    print(f"{describe()}, {total or 'no limit on'} casts, running for {s['run_hours']} hours")
+    log.event('settings', detail=f"mode={s['mode']} spell={s['spell']} teleport={TELEPORT} slots={SLOTS} total={total} run_hours={s['run_hours']} "
                                  f"item_warning={s['item_warning']}")
 
     t_end = time.time() + 60 * 60 * s['run_hours']
@@ -254,7 +348,7 @@ if __name__ == "__main__":
                 t_end += paused
                 run['items'] = {}                # you may have moved things
                 fresh_look()
-            if total and run['casts'] >= total:
+            if total and casts_done() >= total:
                 reason = 'all casts done'
                 break
             if time.time() >= t_end:
@@ -263,12 +357,12 @@ if __name__ == "__main__":
             if f2.real_time_up():
                 reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
                 break
-            if run['box'] is None:                   # at the start and whenever something is off
+            if (run['box'] if ALCHING else run['tele_box']) is None:   # at the start and whenever something is off
                 problem = f2.ensure_logged_in()        # logged out / disconnected: get back in
                 if problem:
                     reason = problem
                     break
-            if not run['items']:
+            if ALCHING and not run['items']:
                 problem = remember_items()
                 if problem:
                     if not f2.in_game():
@@ -276,7 +370,7 @@ if __name__ == "__main__":
                     reason = problem
                     break
 
-            result = cast_once()
+            result = cast_once() if ALCHING else teleport_once()
             if result == 'empty':
                 reason = 'all items alched'
                 break
@@ -300,9 +394,8 @@ if __name__ == "__main__":
                 break
 
             fails = 0
-            run['casts'] += 1
-            if run['casts'] % 25 == 0:
-                f2.say(f"{run['casts']}{f'/{total}' if total else ''} casts")
+            if casts_done() % 25 == 0:
+                f2.say(f"{casts_done()}{f'/{total}' if total else ''} casts")
 
             before = time.time()
             t_end += long_breaks.maybe_break()   # run time counts active time only
@@ -321,5 +414,9 @@ if __name__ == "__main__":
                     f2.logout()
             except Exception as error:
                 print(f'Could not log out: {error!r}')
-        log.event('total', run['casts'], f"{s['spell']} casts")
+        if ALCHING:
+            log.event('total', run['casts'], f"{s['spell']} casts")
+        if TELEPORTING:
+            log.event('total', run['teleports'], f'{TELEPORT} teleports')
+        print(f"Alchs: {run['casts']}, teleports: {run['teleports']}")
         log.close(reason)
