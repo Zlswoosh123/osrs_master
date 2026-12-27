@@ -532,7 +532,7 @@ class BreakScheduler:
         if not self.enabled or time.time() < self.next_break:
             return 0
         mins = self._draw(*self.length, sigma=0.3)
-        room = real_minutes_left() - 1               # never run past the real-time limit
+        room = real_minutes_left() - 5               # back with time to play, not to log straight out
         if room < 2:
             return 0
         mins = min(mins, room)

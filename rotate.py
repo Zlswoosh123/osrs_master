@@ -56,7 +56,9 @@ SCRIPTS = {                             # script -> its presets file
     'gotr.py': 'gotr_presets.json',
     'herb_clean.py': 'herb_clean_presets.json',
 }
-GOOD_ENDINGS = ('run time reached', 'real-time limit', 'outside playable hours', 'all ', 'finished')
+BLACKOUT_STOP_MIN = 3                   # a script still running this close to it is stopped
+GOOD_ENDINGS = ('run time reached', 'real-time limit', 'outside playable hours', 'blackout',
+                'all ', 'finished')
 
 
 def say(text):
@@ -339,16 +341,36 @@ def run_session(account, hwnd, hours_left):
     say(f"Session: {account['name']} - {account['script']} \"{account['preset']}\" "
         f"(up to {hours_left:.1f}h now)")
     rotation_log('session_start', account['name'], f"{account['script']} {account['preset']}")
-    code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env)
+    # Scripts stop by themselves well before the blackout. This is for one that hangs, or is
+    # in a long game or paused: it gets killed, and the caller logs the account out.
+    minutes = account_hours.minutes_to_blackout(account['name']) - BLACKOUT_STOP_MIN
+    try:
+        code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env,
+                               timeout=None if minutes == float('inf') else max(1, minutes * 60))
+        ending = f'script exited with code {code}'
+    except subprocess.TimeoutExpired:
+        ending = 'blackout: the script was still running, so it was stopped'
+        pyautogui.keyUp('shift')                     # it may have been killed while dropping
     hours = (time.time() - started) / 3600
     reason, stats = session_result(started)
-    reason = reason or f'script exited with code {code}'
+    reason = reason or ending
     rotation_log('session_end', account['name'], f'{hours:.2f}h; {reason}')
     say(f"{account['name']} done after {hours:.2f}h: {reason}")
     return hours, reason, stats
 
 
 TOTALS = Totals()
+
+
+def make_sure_logged_out(name, hwnd):
+    """After a session: the script normally logged out already. Keep trying if it didn't."""
+    for attempt in range(5):
+        if to_login_screen(hwnd) not in ('in_game', 'logout_panel'):
+            return
+        say(f'{name} is still logged in - trying again')
+        time.sleep(20)
+    say(f'COULD NOT LOG {name} OUT - please log it out by hand')
+    rotation_log('logout_failed', name)
 
 
 def run():
@@ -362,16 +384,27 @@ def run():
     names = [a['name'] for a in accounts]
     cap = float(config.get('daily_hours', DAILY_HOURS))
     say(f"Rotating {', '.join(names)} (fixed order, max {cap:g}h each per day)")
-    added = account_hours.add(names)
-    if added:
-        say(f"New playable hours for {', '.join(added)} (change them in account_hours.json)")
-    account_hours.show(days=1)
+    try:
+        account_hours.add(names)
+        account_hours.show(days=1)
+    except ValueError as error:
+        say(f'{error} - fix it and start again')
+        return
     windows = identify(names)
     missing = [n for n in names if n not in windows]
     if missing:
         say(f"Can't find a client for {', '.join(missing)} - they'll be skipped until found")
 
+    waiting_for = None
     while True:
+        try:
+            added = account_hours.add(names)         # every time: an account missing from the
+        except ValueError as error:                  # file would have no limits at all
+            say(f'{error} - nobody plays until it is fixed')
+            time.sleep(60)
+            continue
+        if added:
+            say(f"New playable hours for {', '.join(added)} (change them in account_hours.json)")
         state = load_state(names)
         ready = [a for a in accounts
                  if a['name'] not in state['benched']
@@ -382,11 +415,14 @@ def run():
                 say('No account has any playable hours in the next month - check account_hours.json')
                 return
             when, who = turn
-            say(f'Nobody can play now - next is {who}, {when:%a} {account_hours.clock(when)} PT')
-            rotation_log('waiting', who, f'{when:%Y-%m-%d %H:%M} PT')
-            while account_hours.now() < when:            # short sleeps: a VM can be suspended
-                time.sleep(min(300, max(5, (when - account_hours.now()).total_seconds())))
+            if turn != waiting_for:
+                say(f'Nobody can play now - next is {who}, {when:%a} {account_hours.clock(when)} PT')
+                rotation_log('waiting', who, f'{when:%Y-%m-%d %H:%M} PT')
+                waiting_for = turn
+            # short sleeps, so edits to account_hours.json count and a suspended VM catches up
+            time.sleep(min(300, max(5, (when - account_hours.now()).total_seconds())))
             continue
+        waiting_for = None
         # next in fixed order, skipping accounts that are done for the day
         for step in range(len(accounts)):
             account = accounts[(state['next'] + step) % len(accounts)]
@@ -426,8 +462,7 @@ def run():
             say(f'{name} sits out the rest of today ({reason})')
         save_state(state)
 
-        if to_login_screen(hwnd) in ('in_game', 'logout_panel'):
-            say(f'{name} is still logged in - logging out')
+        make_sure_logged_out(name, hwnd)
         gap = random.uniform(*GAP_SECONDS)
         say(f'Next session in {gap:.0f}s')
         time.sleep(gap)

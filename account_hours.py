@@ -71,22 +71,40 @@ def clock(when):
 
 
 # ------------------------------------------------------------------ the file
+_LAST_GOOD = [None]
+
+
 def load():
-    """The settings. Raises ValueError if the file is there but can't be used."""
+    """The settings. If the file has a mistake in it (say, you're halfway through editing),
+    the last good ones this program read; ValueError if there are none."""
+    try:
+        _LAST_GOOD[0] = read_file()
+    except ValueError:
+        if _LAST_GOOD[0] is None:
+            raise
+    return _LAST_GOOD[0]
+
+
+def read_file():
+    """The settings in the file (defaults if there's no file). ValueError if it has a mistake."""
     config = dict(DEFAULTS, accounts={})
     try:
-        with open(FILE, encoding='utf-8') as f:
+        with open(FILE, encoding='utf-8-sig') as f:         # -sig: Notepad may add a marker
             config.update(json.load(f))
     except FileNotFoundError:
         return config
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         raise ValueError(f'account_hours.json has a mistake in it: {error}') from None
     try:
         blackout_minutes(config)
+        for key, default in DEFAULTS.items():
+            if isinstance(default, (int, float)):
+                config[key] = float(config[key])
         for entry in config['accounts'].values():
             if not entry.get('exempt'):
                 parse_time(entry['start'])
-                float(entry['hours']), float(entry['daily_cap'])
+                if float(entry['hours']) <= 0 or float(entry['daily_cap']) < 0:
+                    raise ValueError('hours must be above 0')
     except (KeyError, TypeError, AttributeError, ValueError) as error:
         raise ValueError(f'account_hours.json has a mistake in it: {error!r}') from None
     return config
@@ -167,6 +185,17 @@ def minutes_left(name, when=None, config=None):
     return (today[1] - when).total_seconds() / 60
 
 
+def minutes_to_blackout(name, when=None, config=None):
+    """Minutes until the next blackout starts, 0 during it (inf if not on the list)."""
+    config = config or load()
+    length = blackout_minutes(config)[1]
+    if not length or find(name, config) is None:
+        return float('inf')
+    when = when or now()
+    starts = day_start(play_day(when, config), config) + dt.timedelta(minutes=1440 - length)
+    return max(0.0, (starts - when).total_seconds() / 60)
+
+
 def cap_today(name, when=None, config=None):
     """Hours this account may play this playing day (inf if not on the list)."""
     config = config or load()
@@ -207,7 +236,7 @@ def problem(name):
 def add(names):
     """Give accounts that aren't on the list a window that starts as far as possible from
     the others' starts. The first one is random, so VMs don't all get the same hours."""
-    config = load()
+    config = read_file()
     listed = {n.casefold() for n in config['accounts']}
     begin, blackout = blackout_minutes(config)
     begin = (begin + blackout) % 1440
@@ -232,14 +261,14 @@ def add(names):
 
 
 def exempt(name):
-    config = load()
+    config = read_file()
     config['accounts'] = {n: e for n, e in config['accounts'].items() if n.casefold() != name.casefold()}
     config['accounts'][name] = {'exempt': True}
     save(config)
 
 
 def show(days=7):
-    config = load()
+    config = read_file()
     print(f"Now {now():%a} {clock(now())} PT. Blackout {' to '.join(config['blackout'])} PT.")
     if not config['accounts']:
         print('No accounts yet - rotate.py adds its own, or: python account_hours.py add NAME')
