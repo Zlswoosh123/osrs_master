@@ -24,7 +24,7 @@ DEFAULTS = {
     "mode": "Alch",
     "spell": "High alch",
     "teleport": "Varrock",
-    "teleport_every": "3",
+    "teleport_ticks": "4",
     "item_slots": "",
     "item_warning": False,
     "ge_check": False,
@@ -93,12 +93,7 @@ def get_user_inputs():
         if (break_every_min is None) != (break_length_min is None):
             raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
 
-        try:
-            teleport_every = float(form["teleport_every"].get())
-        except ValueError:
-            raise ValueError("Seconds between teleports must be a number like 3.")
-        if not 1 <= teleport_every <= 60:
-            raise ValueError("Seconds between teleports must be between 1 and 60.")
+        teleport_ticks = to_int("teleport_ticks", "Ticks between teleports", 1, 100)
         if form["mode"].get() != "Alch" and form["ge_check"].get():
             raise ValueError("Grand Exchange checks don't work while teleporting: you won't be at the GE.")
 
@@ -107,7 +102,7 @@ def get_user_inputs():
             "mode": form["mode"].get(),
             "spell": form["spell"].get(),
             "teleport": form["teleport"].get(),
-            "teleport_every": teleport_every,
+            "teleport_ticks": teleport_ticks,
             "item_slots": item_slots,
             "item_warning": form["item_warning"].get(),
             "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
@@ -203,7 +198,7 @@ def get_user_inputs():
     mode_frame = make_section("What to cast")
     add_choice(mode_frame, 0, "Mode:", form["mode"], MODE_OPTIONS, 24)
     add_choice(mode_frame, 1, "Teleport:", form["teleport"], TELEPORT_OPTIONS, 10)
-    add_row(mode_frame, 2, "Seconds between teleports (Teleport mode only):", form["teleport_every"])
+    add_row(mode_frame, 2, "Ticks between teleports (Teleport mode only):", form["teleport_ticks"])
 
     spell_frame = make_section("Alch")
     add_choice(spell_frame, 0, "Spell:", form["spell"], SPELL_OPTIONS, 10)

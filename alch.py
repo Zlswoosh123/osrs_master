@@ -239,7 +239,7 @@ def teleport_once():
             return problem
         run['recheck'] = random.randint(15, 30)      # the mouse covers the icon: look again now and then
     run['recheck'] -= 1
-    time.sleep(max(0.0, run['last_teleport'] + s['teleport_every'] - time.time())
+    time.sleep(max(0.0, run['last_teleport'] + s['teleport_ticks'] * f2.TICK - time.time())
                + f2.human_wait(0.12, 0.4, lo=0.05, hi=0.5))
     click_teleport()
     run['teleports'] += 1
