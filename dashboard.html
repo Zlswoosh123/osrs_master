@@ -82,6 +82,28 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .vm select { max-width: 330px; }
 .vm label { white-space: nowrap; cursor: pointer; } .vm input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px; }
 .vm small { display: block; font-size: 12px; color: var(--muted); }
+#code { font-size: 26px; font-weight: 600; letter-spacing: 4px; }
+@media (max-width: 700px) {
+  main { padding: 12px 10px 40px; }
+  section { padding: 12px; }
+  header { gap: 2px 12px; }
+  button, select, input, textarea { font-size: 16px; min-height: 40px; }  /* under 16px, iPhones zoom in on a tap */
+  tr .ban, td input[type=date], .extra button { font-size: 14px; min-height: 34px; padding: 2px 10px; }
+  .vm select { width: 100%; max-width: none; }
+  .vm input[type=checkbox] { width: 22px; height: 22px; min-height: 0; vertical-align: -5px; }
+  .vm label { display: inline-block; padding: 6px 0; }
+  .row { grid-template-columns: 84px 1fr 52px; gap: 8px; min-width: 0; }
+  .axis span:nth-child(even) { display: none; }
+  /* one card per account or run instead of a table wider than the screen */
+  .cards, .cards tbody { display: block; }
+  .cards thead { display: none; }
+  .cards tr { display: block; padding: 10px 0; border-top: 1px solid var(--line); }
+  .cards td { display: block; border: 0; padding: 2px 0; text-align: left; white-space: normal; }
+  .cards td:empty { display: none; }
+  .cards td.name { font-size: 16px; }
+  .cards td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); }
+  .cards .meter { width: 100%; margin-top: 4px; }
+}
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -109,6 +131,10 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
     <p class="muted">Your accounts, one per line. Names read off the game screen are matched to this list; anything else is marked "not on your list".</p>
     <textarea id="list" rows="8" aria-label="Account names, one per line" spellcheck="false"></textarea>
     <div class="bar"><button id="save-list">Save list</button><span class="muted" id="list-note"></span></div></section>
+  <section id="phone" hidden><h2>Use it on your phone</h2>
+    <p class="muted">Each phone or other device needs a code once. After that it opens the dashboard directly, and can change everything this page can, except this list.</p>
+    <div class="bar"><button id="get-code">Get a code</button><span id="code-note" role="status"></span></div>
+    <div id="phones"></div></section>
   <section><h2>Start fresh</h2>
     <p class="muted">Clears all runs and hours. Your account list and bans stay, and a copy of the old history is kept next to dashboard.py. Older runs that a VM sends later are ignored.</p>
     <div class="bar"><button id="fresh">Clear history</button><button id="fresh-yes" hidden>Yes, clear it</button><button id="fresh-no" hidden>Cancel</button><span class="muted" id="fresh-note"></span></div></section>
@@ -119,7 +145,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 const $ = id => document.getElementById(id);
 const STATES = ['playing', 'break', 'paused'];
 const LABEL = {playing: 'Playing', break: 'On break, logged in', paused: 'Paused (you took over)', offline: 'Logged out, script running'};
-const view = {day: '', days: 14, who: ''};
+const view = {day: '', days: 14, who: '', allRuns: false};
 let data = null, request = 0, soon = 0;
 
 // names come from the VMs: always set as text, never as HTML
@@ -164,14 +190,14 @@ function drawAccounts() {
       el('td', {}, ...banControl(a), ...(a.banned && !live ? [] : [el('span', {className: 'dot ' + (live ? a.state : '')}), status]),
         a.banned || (r && !r.known) ? null : banButton(a)),
       el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`)),
-      el('td', {}, r ? r.vm : ''),
-      el('td', {className: 'num', tip: split(a.today) || 'Not online today'}, hm(online(a.today))),
-      el('td', {className: 'num', tip: split(a.last24) || 'Not online'}, hm(online(a.last24))),
+      el('td', {'data-label': 'VM'}, r ? r.vm : ''),
+      el('td', {className: 'num', 'data-label': 'Online today', tip: split(a.today) || 'Not online today'}, hm(online(a.today))),
+      el('td', {className: 'num', 'data-label': 'Last 24 h', tip: split(a.last24) || 'Not online'}, hm(online(a.last24))),
       el('td', {tip: `${hm(online(a.last24))} of the last 24 hours\n${split(a.last24)}`},
         el('div', {className: 'meter', role: 'img', 'aria-label': `${hm(online(a.last24))} of 24 hours`},
           ...STATES.filter(s => a.last24[s]).map(s => el('span', {className: s, style: {width: a.last24[s] / 24 * 100 + '%'}})))));
   });
-  $('accounts').replaceChildren(body.length ? el('table', {},
+  $('accounts').replaceChildren(body.length ? el('table', {className: 'cards'},
     el('thead', {}, el('tr', {}, ...['Account', 'Status', 'Script', 'VM'].map(t => el('th', {}, t)),
       el('th', {className: 'num'}, 'Online today'), el('th', {className: 'num'}, 'Last 24 h'), el('th', {}, 'Share of 24 h'))),
     el('tbody', {}, ...body)) : el('p', {className: 'muted'}, 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
@@ -213,7 +239,7 @@ function drawRotation(v) {
   return el('div', {className: 'vm'},
     el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now)),
     held ? el('div', {className: 'call'}, `Waiting for you since ${when(d.since)}: it's ${d.account}'s turn. Untick Hold when you're done.`) : null,
-    el('table', {}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Today'].map(t => el('th', {}, t)))),
+    el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Today'].map(t => el('th', {}, t)))),
       el('tbody', {}, ...v.accounts.map(a => rotationRow(v, a, order)))));
 }
 function rotationRow(v, a, order) {
@@ -236,7 +262,7 @@ function rotationRow(v, a, order) {
         ? el('small', {}, `From its next turn. Now running ${d.script.replace(/\.py$/, '')}: ${d.preset}`) : null,
       a.note ? el('small', {}, `Not changed: ${a.note}`) : null),
     el('td', {}, el('label', {}, hold, v.running && d.what === 'hold' && d.account === a.name ? 'Waiting for you' : 'Hold at its turn'), 'hold' in w ? el('small', {}, sent) : null),
-    el('td', {}, `${hm(a.hours)} of ${hm(v.daily_hours)}`, a.benched ? el('small', {}, `Sits out today: ${a.benched} `, again)
+    el('td', {'data-label': 'Today'}, `${hm(a.hours)} of ${hm(v.daily_hours)}`, a.benched ? el('small', {}, `Sits out today: ${a.benched} `, again)
       : left < 0.25 ? el('small', {}, 'Done for today') : null));
 }
 
@@ -304,18 +330,25 @@ function drawRuns() {
   if (view.who && !names.includes(view.who)) view.who = '';
   $('who').replaceChildren(el('option', {value: ''}, 'All accounts'), ...names.map(n => el('option', {value: n}, n)));
   $('who').value = view.who;
-  const runs = data.runs.filter(r => !view.who || r.account === view.who);
-  $('run-count').textContent = `${runs.length} in the last ${view.days} days` + (data.runs_cut ? ' (newest only)' : '');
-  $('runs').replaceChildren(runs.length ? el('table', {},
+  const all = data.runs.filter(r => !view.who || r.account === view.who);
+  const short = !view.allRuns && all.length > 15 && matchMedia('(max-width: 700px)').matches, runs = short ? all.slice(0, 15) : all;
+  $('run-count').textContent = `${all.length} in the last ${view.days} days` + (data.runs_cut ? ' (newest only)' : '');
+  $('runs').replaceChildren(runs.length ? el('table', {className: 'cards'},
     el('thead', {}, el('tr', {}, ...['Account', 'Started', 'Ended'].map(t => el('th', {}, t)), el('th', {className: 'num'}, 'Online'),
       el('th', {className: 'num'}, 'Playing'), ...['Script', 'VM', 'Why it stopped'].map(t => el('th', {}, t)))),
     el('tbody', {}, ...runs.map(r => el('tr', {},
       el('td', {className: 'name'}, r.known && !r.picked ? r.account : accountPicker(r)),
-      el('td', {}, when(r.start)), el('td', {}, r.live ? 'running' : when(r.end)),
-      el('td', {className: 'num', tip: split(r.hours) || 'Never in the game'}, hm(online(r.hours))),
-      el('td', {className: 'num'}, hm(r.hours.playing || 0)),
-      el('td', {}, r.script + (r.preset ? ` (${r.preset})` : '')), el('td', {}, r.vm), el('td', {}, r.reason || '')))))
+      el('td', {'data-label': 'Started'}, when(r.start)), el('td', {'data-label': 'Ended'}, r.live ? 'running' : when(r.end)),
+      el('td', {className: 'num', 'data-label': 'Online', tip: split(r.hours) || 'Never in the game'}, hm(online(r.hours))),
+      el('td', {className: 'num', 'data-label': 'Playing'}, hm(r.hours.playing || 0)),
+      el('td', {'data-label': 'Script'}, r.script + (r.preset ? ` (${r.preset})` : '')), el('td', {'data-label': 'VM'}, r.vm),
+      el('td', {'data-label': 'Why it stopped'}, r.reason || '')))))
     : el('p', {className: 'muted'}, 'No runs.'));
+  if (short) {
+    const more = el('button', {}, `Show all ${all.length}`);
+    more.addEventListener('click', () => { view.allRuns = true; more.blur(); drawRuns(); });
+    $('runs').append(more);
+  }
 }
 function accountPicker(run) {
   const names = [...new Set([...data.list, ...data.accounts.filter(a => !a.run || a.run.known).map(a => a.name)])];
@@ -333,6 +366,25 @@ function accountPicker(run) {
     s.replaceWith(box); box.focus();
   });
   return s;
+}
+
+let codeEnds = 0, codeFor = null;                    // the ids of the phones there were when the code was made
+function drawPhones() {
+  $('phone').hidden = !data.phones;
+  if (!data.phones) return;
+  if (codeFor && data.phones.some(p => !codeFor.includes(p.id))) { codeFor = null; $('code-note').textContent = 'Your device is in.'; }
+  $('phones').replaceChildren(...data.phones.map(p => {
+    const b = el('button', {'aria-label': `Remove ${p.name}`}, 'Remove');
+    b.addEventListener('click', async () => { if (await send('/api/phone/remove', {id: p.id})) load(); });
+    return el('div', {className: 'bar'}, el('b', {}, p.name), el('span', {className: 'muted'}, `let in ${when(p.added)}, last used ${when(p.seen)}`), b);
+  }));
+}
+async function getCode() {
+  const got = await send('/api/phone/code', {});
+  if (!got) return;
+  codeFor = data.phones.map(p => p.id); codeEnds = Date.now() + got.minutes * 60000;
+  clearTimeout(soon); soon = setTimeout(load, 3000);      // notice the phone soon after it is in
+  $('code-note').replaceChildren(el('span', {id: 'code'}, got.code), ` On your phone, open ${got.address} and type this code. It works once, for ${got.minutes} minutes.`);
 }
 
 async function send(path, body) {
@@ -356,18 +408,19 @@ function draw() {
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
   if (!$('rotations').contains(busy)) drawRotations();              // don't close a list you're using
-  drawTimeline(); drawHistory();
+  drawTimeline(); drawHistory(); drawPhones();
   const calls = data.rotations.filter(v => v.running && v.doing.what === 'hold').map(v => v.vm);
   document.title = (calls.length ? `(${calls.join(', ')} waiting) ` : '') + 'Account dashboard';
   if (!listEdited) $('list').value = data.list.join('\n');
   if (!$('runs').contains(document.activeElement)) drawRuns();      // don't close a list you're using
 }
-const RESTART = 'The dashboard was updated, but the old version is still running. On this PC, run "python dashboard.py" in the osrs_master folder to restart it.';
+const RESTART = 'The dashboard was updated, but the old version is still running. On the main PC, run "python dashboard.py" in the osrs_master folder to restart it.';
 async function load() {
   const mine = ++request;
   let fresh;
   try {
     const r = await fetch(`/api/data?day=${view.day}&days=${view.days}`);
+    if (r.status === 403) return location.reload();       // this phone was removed: ask for a code
     if (!r.ok) throw new Error('error ' + r.status);
     fresh = await r.json();
   } catch (e) {
@@ -378,11 +431,13 @@ async function load() {
   if (!('outdated' in fresh)) return problem(RESTART);        // a copy from before this check
   data = fresh; problem(fresh.outdated ? RESTART : ''); $('tip').hidden = true;
   clearTimeout(soon);                 // a change is on its way to a VM: look again quickly
-  if (data.rotations.some(v => v.running && v.accounts.some(a => Object.keys(a.waiting).length))) soon = setTimeout(load, 3000);
+  if (codeFor && Date.now() > codeEnds) { codeFor = null; $('code-note').textContent = 'That code has run out.'; }
+  if (codeFor || data.rotations.some(v => v.running && v.accounts.some(a => Object.keys(a.waiting).length))) soon = setTimeout(load, 3000);
   try { draw(); } catch (e) { problem(`The page hit an error (${e.message}). Reload it; if it stays, tell Claude what this says.`); }
 }
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
   el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--muted)', verticalAlign: '4px'}}), LABEL.offline));
+$('get-code').addEventListener('click', getCode);
 $('list').addEventListener('input', () => { listEdited = true; $('list-note').textContent = 'Not saved yet'; });
 $('save-list').addEventListener('click', () => saveList($('list').value.split('\n')));
 function askFresh(on) { $('fresh').hidden = on; $('fresh-yes').hidden = $('fresh-no').hidden = !on; }

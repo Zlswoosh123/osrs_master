@@ -7,15 +7,16 @@ Run dashboard for every account on every VM. Runs on the main PC; needs only Pyt
 On Windows it keeps running in the background, so the window can be closed.
 
 The "Rotation" part of the page steers rotate.py on the VMs: script, preset, hold.
-The VMs send their runs here (run_report.py); the page is http://localhost:8765 and only
-this PC can open it. On start it prints the one line to paste on each VM.
+The VMs send their runs here (run_report.py). On start it prints the one line to paste on
+each VM. The page is http://localhost:8765 on this PC. A phone opens this PC's address
+instead and has to be let in once, with a code from "Use it on your phone" on the page.
 
 Files (not in git): dashboard.json (settings and the key the VMs sign with) and
 dashboard.db (all the history, the shared presets and what the page last
 knew of the rotations: copy this file to back it up). "Start fresh" on the page empties
 the history and leaves the old file beside it as dashboard.db.before-<date>.
-Settings in dashboard.json: "port", "blackout" (hours shaded on the timeline, this PC's
-clock, null for none) and "view_from_network" (true lets other devices at home open the page).
+Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline, this PC's
+clock, null for none).
 """
 import contextlib
 import datetime as dt
@@ -43,7 +44,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'dashboard.json')
 DATABASE = os.path.join(HERE, 'dashboard.db')
 PAGE = os.path.join(HERE, 'dashboard.html')
-DEFAULTS = {'port': 8765, 'key': '', 'blackout': [2, 7], 'view_from_network': False}
+DEFAULTS = {'port': 8765, 'key': '', 'blackout': [2, 7]}
 ROTATION_QUIET = 45             # seconds without a word before rotate.py counts as not running
 ROTATION_FORGET = 14 * 86400    # a VM that hasn't rotated for this long leaves the page
 QUIET_AFTER = 200               # seconds without an update before a run counts as lost
@@ -51,6 +52,10 @@ CLOCK_SLACK = 90                # correct a VM's clock when it is off by more th
 MAX_BODY = 5_000_000
 STATES = ('playing', 'break', 'paused', 'offline')
 RUN_LIMIT = 300
+CODE_SECONDS = 600              # how long the code that lets a phone in works
+CODE_TRIES = 5                  # wrong codes before it stops working
+COOKIE = 'osrs_dashboard'
+COOKIE_DAYS = 400               # the most a browser allows; every visit starts it again
 LOCK = threading.Lock()
 
 
@@ -117,6 +122,10 @@ def create_tables():
             CREATE TABLE IF NOT EXISTS rotation_orders (    -- changes from the page, until the VM did them
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 vm TEXT, account TEXT, action TEXT, value TEXT);
+            CREATE TABLE IF NOT EXISTS phones (             -- devices let in with a code
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token TEXT UNIQUE,      -- only its hash; the phone has the token itself
+                name TEXT, added REAL, seen REAL);
             CREATE TABLE IF NOT EXISTS fresh_start (at REAL);           -- nothing before this counts
             CREATE INDEX IF NOT EXISTS stretches_run ON stretches (run_id);
             CREATE INDEX IF NOT EXISTS stretches_end ON stretches (end);
@@ -302,6 +311,98 @@ def start_fresh():
     return os.path.basename(copy)
 
 
+# ------------------------------------------------------------------ letting phones in
+class PairingCode:
+    """The code this PC's page shows. It works once, for a short while, for a few tries."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.code, self.until, self.tries = None, 0, 0
+
+    def new(self):
+        with self.lock:
+            self.code = f'{secrets.randbelow(10 ** 6):06d}'
+            self.until, self.tries = time.monotonic() + CODE_SECONDS, CODE_TRIES
+            return self.code
+
+    def use(self, given):
+        with self.lock:
+            if self.code is None or time.monotonic() > self.until:
+                return False
+            good = hmac.compare_digest(self.code.encode(), given.encode())
+            self.tries -= 1
+            if good or not self.tries:
+                self.code = None
+            return good
+
+
+PAIRING = PairingCode()
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def device_name(user_agent):
+    for word, name in (('iPhone', 'iPhone'), ('iPad', 'iPad'), ('Android', 'Android phone'),
+                       ('Windows', 'Windows PC'), ('Macintosh', 'Mac or iPad')):
+        if word in user_agent:
+            return name
+    return 'Other device'
+
+
+def add_phone(name):
+    token = secrets.token_urlsafe(32)
+    with database() as db:
+        db.execute('INSERT INTO phones (token, name, added, seen) VALUES (?, ?, ?, ?)',
+                   (token_hash(token), name, time.time(), time.time()))
+    return token
+
+
+def known_phone(token):
+    with database() as db:
+        return db.execute('UPDATE phones SET seen = ? WHERE token = ?',
+                          (time.time(), token_hash(token))).rowcount > 0
+
+
+def list_phones():
+    with database() as db:
+        return [dict(r) for r in db.execute('SELECT id, name, added, seen FROM phones ORDER BY added')]
+
+
+def remove_phone(phone_id):
+    with database() as db:
+        db.execute('DELETE FROM phones WHERE id = ?', (int(phone_id),))
+
+
+# What a device that isn't let in yet gets instead of the dashboard
+CODE_PAGE = b"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account dashboard</title><style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 340px; margin: 12vh auto 0; padding: 0 20px; }
+h1 { font-size: 20px; }
+input, button { font: inherit; width: 100%; box-sizing: border-box; padding: 12px; margin-top: 12px; border-radius: 8px; border: 1px solid #888; }
+input { font-size: 24px; letter-spacing: 6px; text-align: center; }
+button { background: #2370cd; border-color: #2370cd; color: #fff; }
+</style></head><body><h1>Let this device in</h1>
+<p>On the main PC, open the dashboard, go to "Use it on your phone" and press "Get a code". Type the code here. You only do this once.</p>
+<form><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code" required><button>Open the dashboard</button></form>
+<p id="note" role="status"></p>
+<script>
+document.querySelector('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const note = document.getElementById('note'), code = document.getElementById('code');
+  try {
+    const r = await fetch('/api/pair', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: code.value.trim()})});
+    if (r.ok) return location.replace('/');
+    note.textContent = "That code didn't work. Codes last 10 minutes and work once; get a new one on the PC if this keeps happening.";
+    code.select();
+  } catch (error) { note.textContent = "Can't reach the main PC. Is it on, and is this device on the same network?"; }
+});
+</script></body></html>
+"""
+
+
 # ------------------------------------------------------------------ what the page shows
 def midnight(day):
     return dt.datetime.combine(day, dt.time()).timestamp()
@@ -434,38 +535,55 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, status, body, kind='application/json'):
+    def answer(self, status, body, kind='application/json', token=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
         self.send_header('Content-Type', f'{kind}; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Frame-Options', 'DENY')
+        if token:
+            self.send_header('Set-Cookie', f'{COOKIE}={token}; Max-Age={COOKIE_DAYS * 86400}; '
+                                           'Path=/; HttpOnly; SameSite=Lax')
         self.end_headers()
         self.wfile.write(data)
 
-    def may_view(self):
-        """The page shows account names, so only this PC gets it unless you allow more. The
-        Host check stops a website you visit from reading it through your own browser."""
+    def on_this_pc(self):
+        """The Host check stops a website you visit from reading the page through your browser."""
         host = (self.headers.get('Host') or '').rsplit(':', 1)[0].lower()
-        local = {'localhost', '127.0.0.1'}
-        if self.config['view_from_network']:
-            return host in local | {a.lower() for a in my_addresses()}
-        return self.client_address[0] == '127.0.0.1' and host in local
+        return self.client_address[0] == '127.0.0.1' and host in ('localhost', '127.0.0.1')
+
+    def phone_token(self):
+        """The token of a device that was let in, else None. Browsers keep it per address, so
+        another website never gets to send it, and it works whatever address this PC has."""
+        for part in (self.headers.get('Cookie') or '').split(';'):
+            name, _, token = part.strip().partition('=')
+            if name == COOKIE and known_phone(token):
+                return token
+        return None
+
+    def may_view(self):
+        """The page shows account names and steers the VMs: only this PC and devices you let in."""
+        return self.on_this_pc() or self.phone_token() is not None
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
-        if not self.may_view():
-            return self.answer(403, {'error': 'open this page on the main PC'})
+        here = self.on_this_pc()
+        token = None if here else self.phone_token()
+        if not here and not token:
+            if url.path == '/':
+                return self.answer(403, CODE_PAGE, 'text/html')
+            return self.answer(403, {'error': 'this device is not let in'})
         if url.path == '/':
-            return self.answer(200, CODE[-1], 'text/html')
+            return self.answer(200, CODE[-1], 'text/html', token)
         if url.path == '/api/data':
             query = dict(urllib.parse.parse_qsl(url.query))
             try:
                 day, days = parse_day(query.get('day')), min(90, max(1, int(query.get('days', 14))))
             except ValueError:
                 return self.answer(400, {'error': 'bad date'})
-            return self.answer(200, page_data(day, days))
+            # only this PC can let phones in or remove them
+            return self.answer(200, {**page_data(day, days), 'phones': list_phones() if here else None})
         return self.answer(404, {'error': 'not found'})
 
     def do_POST(self):
@@ -477,6 +595,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(413, {'error': 'bad size'})
         body = self.rfile.read(size)
         try:
+            if self.path in ('/api/pair', '/api/phone/code', '/api/phone/remove'):
+                if self.headers.get('Content-Type') != 'application/json':
+                    return self.answer(403, {'error': 'not allowed'})
+                data = json.loads(body)
+                if self.path == '/api/pair':
+                    if not PAIRING.use(str(data['code'])):
+                        return self.answer(403, {'error': 'wrong code'})
+                    return self.answer(200, {}, token=add_phone(device_name(self.headers.get('User-Agent') or '')))
+                if not self.on_this_pc():
+                    return self.answer(403, {'error': 'only on the main PC'})
+                if self.path == '/api/phone/remove':
+                    remove_phone(data['id'])
+                    return self.answer(200, {})
+                return self.answer(200, {'code': PAIRING.new(), 'minutes': CODE_SECONDS // 60,
+                                         'address': f"http://{my_addresses()[0]}:{self.config['port']}"})
             if self.path in ('/api/account', '/api/list', '/api/banned', '/api/fresh', '/api/order'):      # from the page
                 if not self.may_view() or self.headers.get('Content-Type') != 'application/json':
                     return self.answer(403, {'error': 'not allowed'})
