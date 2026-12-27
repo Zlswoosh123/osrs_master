@@ -127,7 +127,7 @@ class PresetBar:
         ttk.Button(frame, text="Delete", command=self._delete, width=8).grid(row=0, column=2)
         self.share_box = ttk.Checkbutton(frame, text="Share with all VMs", variable=self.share_ticked,
                                          command=self._share_clicked)
-        self.share_box.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.share_box.grid(row=0, column=3, padx=(10, 0))   # same row: gotr's window fills the screen
         self._refresh("")
 
     def _refresh(self, name):
