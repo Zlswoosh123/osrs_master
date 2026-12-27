@@ -14,6 +14,7 @@ import math
 import os
 import csv
 import collections
+import run_report
 
 DEBUG = True  # flip False to quiet logs
 
@@ -504,6 +505,7 @@ class BreakScheduler:
         back = time.strftime('%I:%M %p', time.localtime(time.time() + mins * 60)).lstrip('0')
         print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
         start = time.time()
+        log_event('long_break_start')
         ge = _ge_when(GE_LONG_BREAK_CHANCE)
         if ge == 'start':
             visit_ge()                               # check prices, then step away
@@ -672,6 +674,9 @@ def ensure_logged_in():
       - still can't get in after waiting 1, 3 and 10 minutes between tries
     """
     if in_game():
+        if LOG is not None and LOG.reporter:
+            LOG.reporter.event('seen_in_game')   # e.g. you logged back in by hand
+        remember_account_in_game()
         return None
     # 'unknown' can be a passing thing (a loading screen, something over the minimap)
     if not wait_for(lambda: game_state() != 'unknown', timeout=UNKNOWN_RECHECK_SECS, poll=(0.4, 0.8)):
@@ -2331,9 +2336,53 @@ SEEN_ACCOUNT = [None]
 ACCOUNT_NAME_AREA = (312, 296, 520, 318)     # the name under "Play Now" (same as rotate.py)
 
 
+def read_account_name(where):
+    """The account name as text, from the 'login' screen or the in-game 'chat' box, or None.
+    Uses the spelling of a name already set up on this VM (rotation, bank PIN) if there is one."""
+    try:
+        import glob as _glob
+        import name_reader
+        box = name_reader.LOGIN_AREA if where == 'login' else name_reader.CHAT_AREA
+        read = name_reader.read_login if where == 'login' else name_reader.read_chat
+        left, top, right, bottom = box
+        name = read(np.array(pyautogui.screenshot(
+            region=(left, top, right - left, bottom - top)).convert('RGB')))
+        if not name:
+            return None
+        known = [os.path.splitext(os.path.basename(p))[0] for p in _glob.glob(os.path.join('accounts', '*.png'))]
+        try:
+            import bank_pin
+            known = list(bank_pin.stored_accounts()) + known
+        except (Exception, SystemExit):
+            pass
+        return name_reader.match(name, known) or name
+    except Exception:
+        return None
+
+
+def _seen_account(name):
+    if SEEN_ACCOUNT[0] != name:
+        say(f'Account: {name}')
+        log_event('account', detail=name)
+    SEEN_ACCOUNT[0] = name
+
+
+def remember_account_in_game():
+    """Started while already in the game: the chat box shows the name too. Tries again at the
+    next check while a dialog covers it."""
+    if not os.environ.get('OSRS_ACCOUNT') and not SEEN_ACCOUNT[0]:
+        name = read_account_name('chat')
+        if name:
+            _seen_account(name)
+
+
 def remember_account():
-    """On the Play Now screen: read the account name (matched against accounts/<name>.png,
-    which 'python rotate.py setup' saves) so a standalone run knows whose PIN to use."""
+    """On the Play Now screen: read the account name, so a standalone run knows whose PIN to
+    use. If the text can't be read, compare with accounts/<name>.png ('python rotate.py setup')."""
+    name = read_account_name('login')
+    if name:
+        _seen_account(name)
+        return
     try:
         import glob as _glob
         left, top, right, bottom = ACCOUNT_NAME_AREA
@@ -2348,9 +2397,7 @@ def remember_account():
             if score > best_score:
                 best, best_score = os.path.splitext(os.path.basename(path))[0], score
         if best and best_score >= 0.9:
-            if SEEN_ACCOUNT[0] != best:
-                say(f'Account: {best}')
-            SEEN_ACCOUNT[0] = best
+            _seen_account(best)
     except Exception:
         pass
 
@@ -3582,6 +3629,7 @@ class SessionLog:
         self._file = open(self.path, 'w', newline='', encoding='utf-8')
         self._writer = csv.DictWriter(self._file, fieldnames=self.FIELDS)
         self._writer.writeheader()
+        self.reporter = None         # sends this run to the dashboard, if this VM is set up for it
         print(f'Session log: {self.path}')
 
     def event(self, event, value='', detail=''):
@@ -3597,6 +3645,8 @@ class SessionLog:
             'detail': detail,
         })
         self._file.flush()  # so the file is complete even if the script crashes
+        if self.reporter:
+            self.reporter.event(event, value)
         self.counts[(event, detail)] += 1
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             self.totals[event] += value
@@ -3622,6 +3672,8 @@ class SessionLog:
         self.event('stop', detail=reason)
         self._file.close()
         self.print_summary(reason)
+        if self.reporter:
+            self.reporter.finish(reason)
 
     def print_summary(self, reason):
         runtime = (time.time() - self.start) / 60
@@ -3700,6 +3752,12 @@ def start_session_log(script):
     """Call once at the start of a script. Everything after this gets logged."""
     global LOG
     LOG = SessionLog(script)
+    LOG.reporter = run_report.start(
+        os.path.splitext(os.path.basename(LOG.path))[0], script,
+        account=lambda: os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0],
+        online=lambda: game_state() in ('in_game', 'logout_panel', 'unknown'))
+    if os.environ.get('OSRS_ACCOUNT'):
+        log_event('account', detail=os.environ['OSRS_ACCOUNT'])
     start_pause_hotkey()
     return LOG
 

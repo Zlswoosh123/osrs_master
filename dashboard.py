@@ -1,0 +1,439 @@
+"""
+Run dashboard for every account on every VM. Runs on the main PC; needs only Python.
+
+    python dashboard.py setup     # once: firewall rule + start with Windows
+    python dashboard.py           # start it and open the page in your browser
+
+The VMs send their runs here (run_report.py); the page is http://localhost:8765 and only
+this PC can open it. On start it prints the one line to paste on each VM.
+
+Files (not in git): dashboard.json (settings and the key the VMs sign with) and
+dashboard.db (all the history: copy this file to back it up). "Start fresh" on the page empties
+the history and leaves the old file beside it as dashboard.db.before-<date>.
+Settings in dashboard.json: "port", "blackout" (hours shaded on the timeline, this PC's
+clock, null for none) and "view_from_network" (true lets other devices at home open the page).
+"""
+import contextlib
+import datetime as dt
+import hashlib
+import hmac
+import http.server
+import json
+import os
+import secrets
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+
+from run_report import name_key
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, 'dashboard.json')
+DATABASE = os.path.join(HERE, 'dashboard.db')
+PAGE = os.path.join(HERE, 'dashboard.html')
+DEFAULTS = {'port': 8765, 'key': '', 'blackout': [2, 7], 'view_from_network': False}
+QUIET_AFTER = 200               # seconds without an update before a run counts as lost
+CLOCK_SLACK = 90                # correct a VM's clock when it is off by more than this
+MAX_BODY = 5_000_000
+STATES = ('playing', 'break', 'paused', 'offline')
+RUN_LIMIT = 300
+LOCK = threading.Lock()
+
+
+# ------------------------------------------------------------------ settings and storage
+def load_config():
+    config = dict(DEFAULTS)
+    if os.path.exists(CONFIG):
+        with open(CONFIG, encoding='utf-8') as f:
+            config.update(json.load(f))
+    if not config['key']:
+        config['key'] = secrets.token_hex(16)
+        with open(CONFIG, 'w', encoding='utf-8') as f:
+            json.dump(config, f, indent=2)
+    return config
+
+
+@contextlib.contextmanager
+def database():
+    """One connection at a time; commits at the end."""
+    with LOCK, contextlib.closing(sqlite3.connect(DATABASE)) as db, db:
+        db.row_factory = sqlite3.Row
+        yield db
+
+
+def create_tables():
+    with database() as db:
+        db.executescript('''
+            CREATE TABLE IF NOT EXISTS runs (
+                id TEXT PRIMARY KEY, vm TEXT, script TEXT, preset TEXT,
+                account TEXT,           -- as the VM reported it, NULL if it couldn't tell
+                picked_account TEXT,    -- chosen on the page, wins over account
+                started REAL, ended REAL, reason TEXT, trips INTEGER,
+                as_of REAL);            -- how far this run is known
+            CREATE TABLE IF NOT EXISTS stretches (
+                run_id TEXT, state TEXT, start REAL, end REAL);
+            CREATE TABLE IF NOT EXISTS listed_accounts (name TEXT);     -- your master list
+            CREATE TABLE IF NOT EXISTS banned (key TEXT PRIMARY KEY, name TEXT, day TEXT);
+            CREATE TABLE IF NOT EXISTS fresh_start (at REAL);           -- nothing before this counts
+            CREATE INDEX IF NOT EXISTS stretches_run ON stretches (run_id);
+            CREATE INDEX IF NOT EXISTS stretches_end ON stretches (end);
+            CREATE INDEX IF NOT EXISTS runs_as_of ON runs (as_of);
+        ''')
+
+
+def save_run(run, sent_at):
+    """Store a run as the VM sees it now, replacing what we had. Raises on bad data."""
+    off = time.time() - float(sent_at)
+    shift = off if abs(off) > CLOCK_SLACK else 0.0
+
+    def text(key):
+        return str(run.get(key) or '')[:300]
+    run_id, as_of = text('id'), float(run['as_of']) + shift
+    if not run_id:
+        raise ValueError('no run id')
+    stretches = []
+    for state, start, end in run['stretches']:
+        if state not in STATES or not float(start) <= float(end):
+            raise ValueError('bad stretch')
+        stretches.append((run_id, state, float(start) + shift, float(end) + shift))
+    ended = float(run['ended']) + shift if run.get('ended') else None
+    with database() as db:
+        fresh = db.execute('SELECT MAX(at) AS at FROM fresh_start').fetchone()['at'] or 0
+        if as_of <= fresh:
+            return                          # from before the fresh start: a late update or an import
+        stretches = [(i, state, max(a, fresh), b) for i, state, a, b in stretches if b > fresh]
+        old = db.execute('SELECT as_of, ended FROM runs WHERE id = ?', (run_id,)).fetchone()
+        if old and ended is None and (old['ended'] or old['as_of'] > as_of):
+            return                          # an older update arriving late
+        if old and old['ended'] and run.get('from_log'):
+            return                          # reported live, which knows more than the old log
+        db.execute('''
+            INSERT INTO runs (id, vm, script, preset, account, started, ended, reason, trips, as_of)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+                account = COALESCE(excluded.account, account), ended = excluded.ended,
+                started = excluded.started, reason = excluded.reason, trips = excluded.trips,
+                as_of = excluded.as_of''',
+                   (run_id, text('vm'), text('script'), text('preset'), text('account') or None,
+                    max(float(run['started']) + shift, fresh), ended, text('reason') or None,
+                    int(run.get('trips') or 0), as_of))
+        db.execute('DELETE FROM stretches WHERE run_id = ?', (run_id,))
+        db.executemany('INSERT INTO stretches VALUES (?, ?, ?, ?)', stretches)
+
+
+def pick_account(run_id, name):
+    with database() as db:
+        done = db.execute('UPDATE runs SET picked_account = ? WHERE id = ?',
+                          (str(name).strip()[:60] or None, str(run_id)))
+        return done.rowcount > 0
+
+
+def save_list(names):
+    """Replace the master list of account names. Two spellings of one name count once."""
+    clean = {name_key(n): str(n).strip()[:60] for n in names if name_key(n)}
+    with database() as db:
+        db.execute('DELETE FROM listed_accounts')
+        db.executemany('INSERT INTO listed_accounts VALUES (?)', [(n,) for n in clean.values()])
+
+
+def load_list(db):
+    return {name_key(r['name']): r['name'] for r in db.execute('SELECT name FROM listed_accounts')}
+
+
+def set_banned(name, day):
+    """day: 'YYYY-MM-DD', or None to take the ban back."""
+    name = str(name).strip()[:60]
+    if not name_key(name):
+        raise ValueError('no name')
+    with database() as db:
+        db.execute('DELETE FROM banned WHERE key = ?', (name_key(name),))
+        if day:
+            db.execute('INSERT INTO banned VALUES (?, ?, ?)',
+                       (name_key(name), name, dt.date.fromisoformat(day).isoformat()))
+
+
+def start_fresh():
+    """Empty the run history. The account list and bans stay; the old history is kept in a
+    copy, whose name is returned. A run that is going on counts from now."""
+    copy = f'{DATABASE}.before-{time.strftime("%Y-%m-%d_%H%M%S")}'
+    with database() as db:
+        with contextlib.closing(sqlite3.connect(copy)) as backup:
+            db.backup(backup)
+        db.execute('DELETE FROM runs')
+        db.execute('DELETE FROM stretches')
+        db.execute('INSERT INTO fresh_start VALUES (?)', (time.time(),))
+    return os.path.basename(copy)
+
+
+# ------------------------------------------------------------------ what the page shows
+def midnight(day):
+    return dt.datetime.combine(day, dt.time()).timestamp()
+
+
+def parse_day(text):
+    return dt.date.fromisoformat(text) if text else None
+
+
+def account_of(row, listed):
+    """The run's account, spelled as on the master list; one that isn't listed as it was read."""
+    name = row['picked_account'] or row['account']
+    return listed.get(name_key(name), name) if name else f"Unknown ({row['vm']})"
+
+
+def is_live(row, now):
+    return row['ended'] is None and now - row['as_of'] < QUIET_AFTER
+
+
+def describe(row, now, listed):
+    live = is_live(row, now)
+    return {'id': row['id'], 'account': account_of(row, listed), 'vm': row['vm'], 'script': row['script'],
+            'preset': row['preset'], 'start': row['started'], 'end': row['ended'] or row['as_of'],
+            'live': live, 'trips': row['trips'],
+            'known': bool(row['picked_account'] or row['account']),
+            'picked': bool(row['picked_account']),
+            'reason': None if live else row['reason'] or 'lost contact (script or VM closed)'}
+
+
+def stretches_between(db, start, end):
+    rows = db.execute('''SELECT s.state, s.start, s.end, r.account, r.picked_account, r.vm
+                         FROM stretches s JOIN runs r ON r.id = s.run_id
+                         WHERE s.end > ? AND s.start < ? ORDER BY s.start''', (start, end))
+    listed = load_list(db)
+    for row in rows:
+        yield account_of(row, listed), row['state'], max(row['start'], start), min(row['end'], end)
+
+
+def hours_by_account(db, start, end):
+    out = {}
+    for name, state, a, b in stretches_between(db, start, end):
+        if state != 'offline':
+            hours = out.setdefault(name, {'playing': 0.0, 'break': 0.0, 'paused': 0.0})
+            hours[state] += (b - a) / 3600
+    return out
+
+
+def page_data(day=None, days=14):
+    """Everything the page needs. day: the date on the timeline, None = the last 24 hours."""
+    now = time.time()
+    today = dt.date.today()
+    line_start, line_end = (midnight(day), midnight(day + dt.timedelta(days=1))) if day else (now - 86400, now)
+    dates = [today - dt.timedelta(days=n) for n in range(days - 1, -1, -1)]
+    with database() as db:
+        listed = load_list(db)
+        latest = {}                         # each account's newest run
+        for row in db.execute('SELECT * FROM runs ORDER BY started'):
+            name = account_of(row, listed)
+            old = latest.get(name)
+            if old is None or is_live(row, now) or not is_live(old, now):
+                latest[name] = row
+        banned = {r['key']: r for r in db.execute('SELECT * FROM banned')}
+        everyone = {name_key(n): n for n in [r['name'] for r in banned.values()] + list(latest)}
+        everyone.update(listed)             # accounts without any runs show up too
+        names = sorted(everyone.values(), key=lambda n: (n.startswith('Unknown ('), name_key(n) in banned, n.lower()))
+        states = {}
+        for name, row in latest.items():
+            if is_live(row, now):
+                last = db.execute('SELECT state FROM stretches WHERE run_id = ? ORDER BY end DESC, start DESC LIMIT 1',
+                                  (row['id'],)).fetchone()
+                states[name] = last['state'] if last else 'playing'
+        today_hours = hours_by_account(db, midnight(today), now)
+        last_day = hours_by_account(db, now - 86400, now)
+        history = {name: [None] * days for name in names}
+        for i, date in enumerate(dates):
+            end = min(now, midnight(date + dt.timedelta(days=1)))
+            for name, hours in hours_by_account(db, midnight(date), end).items():
+                history[name][i] = hours
+        line = {name: [] for name in names}
+        for name, state, a, b in stretches_between(db, line_start, line_end):
+            line[name].append([state, a, b])
+        line_runs = [describe(r, now, listed) for r in db.execute(
+            'SELECT * FROM runs WHERE started < ? AND as_of > ? ORDER BY started', (line_end, line_start))]
+        runs = [describe(r, now, listed) for r in db.execute(
+            'SELECT * FROM runs WHERE as_of > ? ORDER BY started DESC LIMIT ?', (midnight(dates[0]), RUN_LIMIT))]
+        played = {}
+        for row in db.execute('SELECT run_id, state, SUM(end - start) AS secs FROM stretches '
+                              'WHERE end > ? GROUP BY run_id, state', (midnight(dates[0]) - 86400,)):
+            played.setdefault(row['run_id'], {})[row['state']] = row['secs'] / 3600
+    for run in runs:
+        run['hours'] = played.get(run['id'], {})
+    config = load_config()
+    return {
+        'now': now, 'list': sorted(listed.values(), key=str.lower), 'blackout': config['blackout'],
+        'accounts': [{'name': n, 'state': states.get(n), 'listed': name_key(n) in listed,
+                      'run': describe(latest[n], now, listed) if n in latest else None,
+                      'banned': banned[name_key(n)]['day'] if name_key(n) in banned else None,
+                      'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
+        'timeline': {'start': line_start, 'end': line_end, 'stretches': line, 'runs': line_runs},
+        'history': {'days': [d.isoformat() for d in dates], 'hours': history},
+        'runs': runs, 'runs_cut': len(runs) == RUN_LIMIT,
+    }
+
+
+# ------------------------------------------------------------------ the web server
+def my_addresses():
+    """Addresses a VM can try, most likely first. The PC's name still works if the
+    addresses change; 10.0.2.2 is how VirtualBox's default network reaches this PC."""
+    found = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(('192.0.2.1', 9))     # sends nothing, only picks the outgoing address
+            found.append(s.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+    found = [a for a in found if not a.startswith(('127.', '169.254.'))]
+    return list(dict.fromkeys(found + [socket.gethostname(), '10.0.2.2']))
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    config = None
+    timeout = 20
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body, kind='application/json'):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', f'{kind}; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def may_view(self):
+        """The page shows account names, so only this PC gets it unless you allow more. The
+        Host check stops a website you visit from reading it through your own browser."""
+        host = (self.headers.get('Host') or '').rsplit(':', 1)[0].lower()
+        local = {'localhost', '127.0.0.1'}
+        if self.config['view_from_network']:
+            return host in local | {a.lower() for a in my_addresses()}
+        return self.client_address[0] == '127.0.0.1' and host in local
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        if not self.may_view():
+            return self.answer(403, {'error': 'open this page on the main PC'})
+        if url.path == '/':
+            with open(PAGE, 'rb') as f:
+                return self.answer(200, f.read(), 'text/html')
+        if url.path == '/api/data':
+            query = dict(urllib.parse.parse_qsl(url.query))
+            try:
+                day, days = parse_day(query.get('day')), min(90, max(1, int(query.get('days', 14))))
+            except ValueError:
+                return self.answer(400, {'error': 'bad date'})
+            return self.answer(200, page_data(day, days))
+        return self.answer(404, {'error': 'not found'})
+
+    def do_POST(self):
+        try:
+            size = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            size = -1
+        if not 0 < size <= MAX_BODY:
+            return self.answer(413, {'error': 'bad size'})
+        body = self.rfile.read(size)
+        try:
+            if self.path in ('/api/account', '/api/list', '/api/banned', '/api/fresh'):      # from the page
+                if not self.may_view() or self.headers.get('Content-Type') != 'application/json':
+                    return self.answer(403, {'error': 'not allowed'})
+                data = json.loads(body)
+                if self.path == '/api/list':
+                    save_list(data['names'])
+                    return self.answer(200, {})
+                if self.path == '/api/banned':
+                    set_banned(data['account'], data['day'])
+                    return self.answer(200, {})
+                if self.path == '/api/fresh':
+                    return self.answer(200, {'copy': start_fresh()})
+                return self.answer(200 if pick_account(data['run'], data['account']) else 404, {})
+            signature = hmac.new(self.config['key'].encode(), body, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(signature.encode(), (self.headers.get('X-Signature') or '').encode()):
+                return self.answer(403, {'error': 'wrong key - run the setup line from dashboard.py again'})
+            data = json.loads(body)
+            if self.path == '/api/run':
+                save_run(data['run'], data['sent_at'])
+            elif self.path != '/api/ping':
+                return self.answer(404, {'error': 'not found'})
+            return self.answer(200, {'ok': True})
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            return self.answer(400, {'error': f'bad data: {error!r}'})
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = os.name != 'nt'   # on Windows it would let two copies run at once
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], OSError):      # a dropped connection is fine
+            super().handle_error(request, client_address)
+
+
+# ------------------------------------------------------------------ commands
+def vm_line(config):
+    port = '' if config['port'] == 8765 else f":{config['port']}"
+    addresses = ','.join(a + port for a in my_addresses())
+    return f"python run_report.py setup {addresses} {config['key']} --vm VM1"
+
+
+def setup(config):
+    """Windows only: let the VMs in through the firewall and start at sign-in."""
+    if os.name != 'nt':
+        sys.exit('setup is for Windows; elsewhere just run dashboard.py')
+    import ctypes
+    rule = 'OSRS dashboard'
+    commands = (f'netsh advfirewall firewall delete rule name="{rule}" & '
+                f'netsh advfirewall firewall add rule name="{rule}" dir=in action=allow protocol=TCP '
+                f"localport={config['port']} remoteip=localsubnet profile=any")
+    print('Windows will ask for permission to add a firewall rule (devices on your own network only).')
+    if ctypes.windll.shell32.ShellExecuteW(None, 'runas', 'cmd.exe', f'/c "{commands}"', None, 0) <= 32:
+        print('Firewall rule NOT added (permission refused). VMs may not be able to connect.')
+    startup = os.path.join(os.environ['APPDATA'], r'Microsoft\Windows\Start Menu\Programs\Startup')
+    python = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+    path = os.path.join(startup, 'osrs_dashboard.bat')
+    with open(path, 'w') as f:
+        f.write(f'@start "" "{python}" "{os.path.join(HERE, "dashboard.py")}" --no-browser\n')
+    print(f'It will start with Windows, without a window (delete {path} to undo).')
+    subprocess.Popen([python, os.path.join(HERE, 'dashboard.py')], cwd=HERE)
+    print(f"Started it now: http://localhost:{config['port']}")
+    print(f'\nOn each VM, in the osrs_master folder (change VM1 to that VM\'s own name):\n\n  {vm_line(config)}\n')
+
+
+def main():
+    config = load_config()
+    if sys.argv[1:] == ['setup']:
+        return setup(config)
+    if sys.argv[1:] not in ([], ['--no-browser']):
+        sys.exit(__doc__)
+    page = f"http://localhost:{config['port']}"
+    create_tables()
+    Handler.config = config
+    try:
+        server = Server(('', config['port']), Handler)
+    except OSError as error:
+        print(f"Port {config['port']} is taken ({error}) - the dashboard is probably running already.")
+        server = None
+    if '--no-browser' not in sys.argv:
+        webbrowser.open(page)
+    if not server:
+        return
+    print(f'Dashboard: {page}  (Ctrl+C to stop)')
+    print(f"\nOn each VM, once (change VM1 to that VM's own name):\n\n  {vm_line(config)}\n", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == '__main__':
+    main()

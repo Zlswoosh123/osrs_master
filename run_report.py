@@ -1,0 +1,461 @@
+"""
+Tell the dashboard on the main PC what this VM is running (see dashboard.py).
+
+    python run_report.py setup ADDRESSES KEY --vm NAME   # once per VM; dashboard.py prints this line
+    python run_report.py import                          # once: send the runs already in logs/
+    python run_report.py test                            # can this VM reach the dashboard?
+    python run_report.py clear-logs                      # delete this VM's old logs (asks first)
+
+Nothing else to do: every script that keeps a session log (functions2.start_session_log)
+then reports its start, a progress update every minute, and why it stopped. A VM that was
+never set up reports nothing and runs as before.
+
+The scripts never wait for the dashboard. If the PC can't be reached, the run is kept in
+run_reports_unsent/ and sent the next time a script on this VM gets through.
+Files (not in git, they're per VM): run_report.json, run_reports_unsent/
+"""
+import argparse
+import atexit
+import csv
+import datetime as dt
+import glob
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, 'run_report.json')
+UNSENT = os.path.join(HERE, 'run_reports_unsent')
+LOG_DIR = os.path.join(HERE, 'logs')
+DEFAULT_PORT = 8765
+EVERY_SECONDS = 60
+TIMEOUT = 3                     # seconds to wait for each address
+CLEAR_KEEP_SECONDS = 600        # clear-logs leaves files this new alone
+ASLEEP_AFTER = 300              # no update for this long = the VM was suspended, not playing
+
+
+# ------------------------------------------------------------------ what the account was doing
+class Timeline:
+    """Turns session log events into stretches of time: 'playing', 'break' (in the game),
+    'paused' (you took over) and 'offline' (logged out). Works for a live run and for
+    reading back an old log."""
+
+    def __init__(self, start, state='playing'):
+        self.done = []                      # finished stretches: [state, start, end]
+        self.state = state
+        self.since = start
+        self.back_at = None                 # a short break ends by itself at this time
+        self.break_marked = False           # a long_break_start was seen
+
+    def change(self, state, at):
+        self.back_at = None
+        if state == self.state:
+            return
+        at = max(at, self.since)
+        if at > self.since:
+            self.done.append([self.state, self.since, at])
+        self.state, self.since = state, at
+
+    def _short_break_over(self, now):
+        if self.back_at is not None and now >= self.back_at:
+            self.change('playing', self.back_at)
+
+    def event(self, event, value, at):
+        self._short_break_over(at)
+        if event in ('login', 'resume'):
+            self.change('playing', at)
+        elif event in ('logout', 'logged_out_detected'):
+            self.change('offline', at)
+        elif event in ('seen_in_game', 'trip_start') and self.state == 'offline':
+            self.change('playing', at)
+        elif event == 'pause':
+            self.change('paused', at)
+        elif event == 'short_break' and self.state == 'playing':
+            self.change('break', at)
+            self.back_at = at + number(value)
+        elif event == 'long_break_start':
+            self.break_marked = True
+            if self.state != 'offline':
+                self.change('break', at)
+        elif event == 'long_break':
+            if not self.break_marked:       # older logs only say it once the break is over
+                self._was_break(at - number(value), at)
+            elif self.state == 'break':
+                self.change('playing', at)
+            self.break_marked = False
+
+    def _was_break(self, start, end):
+        """Turn the playing time between start and end into break time."""
+        state = self.state
+        self.change('', end)                # close the current stretch
+        out = []
+        for s, a, b in self.done:
+            lo, hi = max(a, start), min(b, end)
+            if s != 'playing' or hi <= lo:
+                out.append([s, a, b])
+                continue
+            out += [x for x in (['playing', a, lo], ['break', lo, hi], ['playing', hi, b]) if x[2] > x[1]]
+        self.done, self.state, self.since = out, state, end
+
+    def asleep(self, start, end):
+        """The VM was suspended from start to end."""
+        self._short_break_over(start)
+        before = 'playing' if self.state == 'break' else self.state
+        self.change('offline', start)
+        self.change(before, end)
+
+    def stretches(self, now):
+        self._short_break_over(now)
+        out = [list(x) for x in self.done]
+        if now > self.since:
+            out.append([self.state, self.since, now])
+        return out
+
+
+def number(value):
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def name_key(name):
+    """For comparing account names. The game treats capitals, spaces, - and _ as the same, and
+    its fonts draw 0 and O alike, so a name read off the screen can't tell those two apart."""
+    return re.sub(r'[\s_-]', '', str(name)).lower().replace('0', 'o')
+
+
+# ------------------------------------------------------------------ sending
+class Refused(Exception):
+    """The dashboard answered, but didn't accept what we sent."""
+
+
+def load_config():
+    """The settings `setup` saved, or None on a VM that was never set up."""
+    try:
+        with open(CONFIG, encoding='utf-8') as f:
+            config = json.load(f)
+        if config['addresses'] and config['key'] and config['vm']:
+            return config
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def split_address(address):
+    host, _, port = address.partition(':')
+    return host, int(port or DEFAULT_PORT)
+
+
+def post(config, path, data):
+    """Send to the first address that answers (it's tried first from then on). The key only
+    signs the message, it is never sent."""
+    last = None
+    for address in list(config['addresses']):
+        body = json.dumps(dict(data, sent_at=time.time())).encode()
+        signature = hmac.new(config['key'].encode(), body, hashlib.sha256).hexdigest()
+        connection = http.client.HTTPConnection(*split_address(address), timeout=TIMEOUT)
+        try:
+            connection.request('POST', path, body, {'Content-Type': 'application/json',
+                                                    'X-Signature': signature})
+            answer = connection.getresponse()
+            text = answer.read(2000).decode('utf-8', 'replace')
+        except (OSError, http.client.HTTPException) as error:
+            last = error
+            continue
+        finally:
+            connection.close()
+        if answer.status != 200:
+            last = Refused(f'{answer.status} {text}')
+            continue
+        if config['addresses'][0] != address:
+            config['addresses'].remove(address)
+            config['addresses'].insert(0, address)
+        return address
+    raise last or OSError('no address to send to')
+
+
+def unsent_path(run_id):
+    return os.path.join(UNSENT, re.sub(r'[^\w.-]', '_', run_id) + '.json')
+
+
+def keep(run):
+    os.makedirs(UNSENT, exist_ok=True)
+    path = unsent_path(run['id'])
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(run, f)
+    os.replace(path + '.tmp', path)
+
+
+def forget(run):
+    try:
+        os.remove(unsent_path(run['id']))
+    except OSError:
+        pass
+
+
+def send_kept(config):
+    """Send runs that couldn't be sent before. Returns how many went out."""
+    sent = 0
+    for path in sorted(glob.glob(os.path.join(UNSENT, '*.json'))):
+        try:
+            with open(path, encoding='utf-8') as f:
+                run = json.load(f)
+        except (OSError, ValueError):
+            continue
+        try:
+            post(config, '/api/run', {'run': run})
+        except Refused:
+            continue                        # try the others; this one stays on disk
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        sent += 1
+    return sent
+
+
+# ------------------------------------------------------------------ a live run
+class Reporter:
+    """Follows one run. The session log passes its events on; a background thread sends."""
+
+    def __init__(self, config, run_id, script, account, online):
+        self.config = config
+        self.account = account              # function: the account's name, or None if unknown
+        self.lock = threading.Lock()
+        self.timeline = Timeline(time.time(), 'playing' if online else 'offline')
+        self.last_tick = time.time()
+        self.reachable = True
+        self.over = threading.Event()
+        self.run = {'id': f"{config['vm']}/{run_id}", 'vm': config['vm'], 'script': script,
+                    'preset': os.environ.get('OSRS_PRESET') or '', 'account': None,
+                    'started': time.time(), 'ended': None, 'reason': None, 'trips': 0}
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+        atexit.register(self.finish, 'script closed')
+
+    def event(self, event, value=''):
+        with self.lock:
+            self.timeline.event(event, value, time.time())
+            if event == 'trip_end':
+                self.run['trips'] += 1
+
+    def _snapshot(self):
+        with self.lock:
+            now = self.run['ended'] or time.time()
+            if now - self.last_tick > ASLEEP_AFTER:
+                self.timeline.asleep(self.last_tick, now)
+            self.last_tick = now
+            return dict(self.run, account=self.account() or None, as_of=now,
+                        stretches=self.timeline.stretches(now))
+
+    def _tick(self):
+        run = self._snapshot()
+        if run['ended']:
+            keep(run)                       # safe on disk before the script exits
+        try:
+            post(self.config, '/api/run', {'run': run})
+        except (OSError, http.client.HTTPException, Refused) as error:
+            keep(run)
+            if self.reachable:
+                print(f'Dashboard not reachable ({error}) - keeping this run here until it is', flush=True)
+            self.reachable = False
+            return
+        if not self.reachable:
+            print('Dashboard reachable again', flush=True)
+        self.reachable = True
+        forget(run)
+        send_kept(self.config)
+
+    def _loop(self):
+        while True:
+            over = self.over.is_set()
+            try:
+                self._tick()
+            except Exception as error:      # reporting must never get in a script's way
+                if self.reachable:
+                    print(f'Dashboard update failed: {error!r}', flush=True)
+                self.reachable = False
+            if over:
+                return
+            self.over.wait(EVERY_SECONDS)
+
+    def finish(self, reason):
+        with self.lock:
+            if self.run['ended']:
+                return
+            self.run['ended'] = time.time()
+            self.run['reason'] = reason
+        self.over.set()
+        self.thread.join(15)
+
+
+def start(run_id, script, account, online):
+    """Called by functions2.start_session_log. Returns a Reporter, or None if this VM isn't
+    set up. online: function, is the character in the game right now?"""
+    config = load_config()
+    if not config:
+        return None
+    try:
+        try:
+            in_game = online()
+        except Exception:
+            in_game = True
+        return Reporter(config, run_id, script, account, in_game)
+    except Exception as error:
+        print(f'Not reporting to the dashboard: {error!r}')
+        return None
+
+
+# ------------------------------------------------------------------ runs from before
+def rotation_sessions():
+    """[(start, end or None, account, script and preset)] from logs/rotation_*.csv."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(LOG_DIR, 'rotation_*.csv'))):
+        day = os.path.basename(path)[len('rotation_'):-len('.csv')]
+        with open(path, newline='', encoding='utf-8', errors='replace') as f:
+            for row in csv.reader(f):
+                if len(row) < 4:
+                    continue
+                try:
+                    at = dt.datetime.strptime(f'{day} {row[0]}', '%Y-%m-%d %H:%M:%S').timestamp()
+                except ValueError:
+                    continue
+                if row[1] == 'session_start':
+                    out.append([at, None, row[2], row[3]])
+                elif row[1] == 'session_end' and out and out[-1][2] == row[2]:
+                    out[-1][1] = at
+    return out
+
+
+def old_run(path, vm, sessions):
+    """The run in one session log, or None if it isn't one (or is still going)."""
+    run_id = os.path.splitext(os.path.basename(path))[0]
+    m = re.fullmatch(r'(.+)_(\d{4}-\d\d-\d\d_\d{6})', run_id)
+    if not m:
+        return None
+    start = dt.datetime.strptime(m[2], '%Y-%m-%d_%H%M%S').timestamp()
+    with open(path, newline='', encoding='utf-8', errors='replace') as f:
+        rows = [r for r in csv.DictReader(f) if r.get('event')]
+    if not rows or 'elapsed_min' not in rows[0]:
+        return None
+    reason = next((r.get('detail') for r in rows if r['event'] == 'stop'), None)
+    if reason is None and time.time() - os.path.getmtime(path) < 1800:
+        return None
+    first = next((r['event'] for r in rows if r['event'] in ('login', 'logged_out_detected', 'trip_start')), '')
+    timeline = Timeline(start, 'offline' if first in ('login', 'logged_out_detected') else 'playing')
+    at = start
+    for r in rows:
+        at = max(at, start + number(r['elapsed_min']) * 60)
+        timeline.event(r['event'], r.get('value'), at)
+    account = next((r.get('detail') for r in rows if r['event'] == 'account'), None)
+    preset = ''
+    for s_start, s_end, name, what in sessions:
+        # the rotation starts the script, whose log opens a few seconds later
+        if (s_start - 2 <= start <= (s_end or s_start + 300)
+                and what.lower().startswith(m[1].lower() + '.py')):
+            account, preset = name, what.partition(' ')[2]
+    return {'id': f'{vm}/{run_id}', 'from_log': True, 'vm': vm, 'script': m[1],
+            'preset': preset, 'account': account, 'started': start, 'ended': at, 'as_of': at,
+            'reason': reason or 'the log just ends (window closed or crash)',
+            'trips': sum(r['event'] == 'trip_end' for r in rows), 'stretches': timeline.stretches(at)}
+
+
+def import_logs(config):
+    sessions = rotation_sessions()
+    sent = unknown = 0
+    for path in sorted(glob.glob(os.path.join(LOG_DIR, '*.csv'))):
+        if os.path.basename(path).startswith('rotation_'):
+            continue
+        try:
+            run = old_run(path, config['vm'], sessions)
+        except (OSError, ValueError, csv.Error) as error:
+            print(f'  skipped {os.path.basename(path)}: {error}')
+            continue
+        if run:
+            post(config, '/api/run', {'run': run})
+            sent += 1
+            unknown += not run['account']
+    print(f'Sent {sent} old run(s).'
+          + (f' {unknown} have no account name; pick it on the dashboard.' if unknown else ''))
+
+
+# ------------------------------------------------------------------ clearing logs
+def clear_logs():
+    """Delete the session logs, rotation logs and screenshots in logs/. A run that is going on
+    keeps its files: Windows won't delete an open log, and anything from the last few minutes
+    is left alone. Today's hours in the rotation are not in logs/, so they stay."""
+    old, recent = [], 0
+    for path in glob.glob(os.path.join(LOG_DIR, '*.csv')) + glob.glob(os.path.join(LOG_DIR, '*.png')):
+        if time.time() - os.path.getmtime(path) < CLEAR_KEEP_SECONDS:
+            recent += 1
+        else:
+            old.append(path)
+    if old:
+        size = sum(os.path.getsize(p) for p in old) / 1e6
+        answer = input(f'Delete {len(old)} files ({size:.1f} MB) from {LOG_DIR}? This cannot be undone. (y/n): ')
+        if answer.strip().lower() not in ('y', 'yes'):
+            print('Nothing deleted.')
+            return
+    deleted = 0
+    for path in old:
+        try:
+            os.remove(path)
+            deleted += 1
+        except OSError:
+            recent += 1
+    print(f'Deleted {deleted} file(s).' + (f' Kept {recent} that are in use or only minutes old.' if recent else ''))
+
+
+# ------------------------------------------------------------------ command line
+def main():
+    parser = argparse.ArgumentParser(description='Report runs to the dashboard on the main PC')
+    commands = parser.add_subparsers(dest='command', required=True)
+    s = commands.add_parser('setup')
+    s.add_argument('addresses', help='addresses of the main PC, separated by commas')
+    s.add_argument('key')
+    s.add_argument('--vm', default=socket.gethostname(), help='a different name for every VM')
+    commands.add_parser('test')
+    commands.add_parser('import')
+    commands.add_parser('clear-logs')
+    args = parser.parse_args()
+    if args.command == 'clear-logs':
+        return clear_logs()
+
+    if args.command == 'setup':
+        config = {'addresses': [a.strip() for a in args.addresses.split(',') if a.strip()],
+                  'key': args.key.strip(), 'vm': args.vm.strip()}
+    else:
+        config = load_config()
+        if not config:
+            sys.exit('This VM is not set up yet: run the setup line that dashboard.py shows on the main PC.')
+    try:
+        address = post(config, '/api/ping', {'vm': config['vm']})
+    except Refused as error:
+        sys.exit(f'The dashboard answered but said no: {error}')
+    except (OSError, http.client.HTTPException) as error:
+        sys.exit(f"Can't reach the dashboard ({error}). Is dashboard.py running on the main PC, "
+                 f"and did you allow it through the firewall (python dashboard.py setup)?\n"
+                 f"Tried: {', '.join(config['addresses'])}")
+    print(f"Connected to the dashboard at {address} as {config['vm']}.")
+    if args.command == 'setup':
+        with open(CONFIG, 'w', encoding='utf-8') as f:
+            json.dump(config, f, indent=2)
+        print('Saved. Scripts on this VM report from their next start.')
+        print('To send the runs already in logs/: python run_report.py import')
+    elif args.command == 'import':
+        import_logs(config)
+    kept = send_kept(config)
+    if kept:
+        print(f'Also sent {kept} run(s) that were waiting here.')
+
+
+if __name__ == '__main__':
+    main()
