@@ -2,7 +2,9 @@
 Run dashboard for every account on every VM. Runs on the main PC; needs only Python.
 
     python dashboard.py setup     # once: firewall rule + start with Windows
-    python dashboard.py           # start it and open the page in your browser
+    python dashboard.py           # start it (or restart it after an update) and open the page
+
+On Windows it keeps running in the background, so the window can be closed.
 
 The VMs send their runs here (run_report.py); the page is http://localhost:8765 and only
 this PC can open it. On start it prints the one line to paste on each VM.
@@ -17,10 +19,12 @@ import contextlib
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import http.server
 import json
 import os
 import secrets
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -30,6 +34,7 @@ import time
 import urllib.parse
 import webbrowser
 
+import run_report
 from run_report import name_key
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +48,26 @@ MAX_BODY = 5_000_000
 STATES = ('playing', 'break', 'paused', 'offline')
 RUN_LIMIT = 300
 LOCK = threading.Lock()
+
+
+def read_code():
+    """The files this program runs from, to notice when an update has replaced them."""
+    out = []
+    for path in (os.path.abspath(__file__), os.path.abspath(run_report.__file__), PAGE):
+        with open(path, 'rb') as f:
+            out.append(f.read())
+    return out
+
+
+CODE = read_code()              # as it was at the start; the page is served from here too, so
+                                # an update never pairs a new page with an old program
+
+
+def outdated():
+    try:
+        return read_code() != CODE
+    except OSError:                         # in the middle of an update
+        return False
 
 
 # ------------------------------------------------------------------ settings and storage
@@ -263,7 +288,7 @@ def page_data(day=None, days=14):
         run['hours'] = played.get(run['id'], {})
     config = load_config()
     return {
-        'now': now, 'list': sorted(listed.values(), key=str.lower), 'blackout': config['blackout'],
+        'now': now, 'outdated': outdated(), 'list': sorted(listed.values(), key=str.lower), 'blackout': config['blackout'],
         'accounts': [{'name': n, 'state': states.get(n), 'listed': name_key(n) in listed,
                       'run': describe(latest[n], now, listed) if n in latest else None,
                       'banned': banned[name_key(n)]['day'] if name_key(n) in banned else None,
@@ -324,8 +349,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.may_view():
             return self.answer(403, {'error': 'open this page on the main PC'})
         if url.path == '/':
-            with open(PAGE, 'rb') as f:
-                return self.answer(200, f.read(), 'text/html')
+            return self.answer(200, CODE[-1], 'text/html')
         if url.path == '/api/data':
             query = dict(urllib.parse.parse_qsl(url.query))
             try:
@@ -386,6 +410,85 @@ def vm_line(config):
     return f"python run_report.py setup {addresses} {config['key']} --vm VM1"
 
 
+def answers(config):
+    """Is a dashboard with our key running on this PC?"""
+    try:
+        run_report.post({'addresses': [f"127.0.0.1:{config['port']}"], 'key': config['key']}, '/api/ping', {})
+        return True
+    except (OSError, http.client.HTTPException, run_report.Refused):
+        return False
+
+
+def listening_pids(netstat, port):
+    """Process ids that listen on a port, from the output of `netstat -ano -p TCP`. The word
+    LISTENING differs per Windows language, so go by the other side being empty."""
+    pids = set()
+    for line in netstat.splitlines():
+        parts = line.split()
+        if (len(parts) >= 5 and parts[0] == 'TCP' and parts[1].endswith(f':{port}')
+                and parts[2] == '0.0.0.0:0' and parts[-1].isdigit()):
+            pids.add(int(parts[-1]))
+    return pids - {0, os.getpid()}
+
+
+def stop_running(config):
+    """Stop the copy that is running now, whatever its version. Only called when it answered to
+    our key, so this can't hit another program. The database survives this at any moment."""
+    out = subprocess.run(['netstat', '-ano', '-p', 'TCP'], capture_output=True, text=True, errors='replace').stdout
+    for pid in listening_pids(out, config['port']):
+        os.kill(pid, signal.SIGTERM)
+    for _ in range(20):
+        if not answers(config):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def pythonw():
+    return os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+
+
+def start(config):
+    """Windows: (re)start the dashboard in the background and open the page."""
+    page = f"http://localhost:{config['port']}"
+    if answers(config):
+        print('Replacing the copy that is running...')
+        if not stop_running(config):
+            sys.exit('Could not stop it. End pythonw.exe in Task Manager (Details tab), then run this again.')
+    program = os.path.join(HERE, 'dashboard.py')
+    subprocess.Popen([pythonw(), program, '--no-browser'], cwd=HERE,
+                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    for _ in range(40):
+        if answers(config):
+            break
+        time.sleep(0.25)
+    else:
+        sys.exit('It did not start. To see why, run: python dashboard.py --no-browser')
+    print(f'Dashboard: {page}  (it keeps running in the background)')
+    print(f"\nOn each VM, once (change VM1 to that VM's own name):\n\n  {vm_line(config)}\n", flush=True)
+    webbrowser.open(page)
+
+
+def serve(config):
+    """Be the dashboard, until stopped."""
+    create_tables()
+    Handler.config = config
+    for tries_left in range(9, -1, -1):         # the port can take a moment to come free
+        try:
+            server = Server(('', config['port']), Handler)
+            break
+        except OSError as error:
+            if not tries_left or answers(config):
+                sys.exit(f"Port {config['port']} is taken ({error}): another copy or another program uses it.")
+            time.sleep(0.5)
+    print(f"Dashboard: http://localhost:{config['port']}  (Ctrl+C to stop)")
+    print(f"\nOn each VM, once (change VM1 to that VM's own name):\n\n  {vm_line(config)}\n", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
 def setup(config):
     """Windows only: let the VMs in through the firewall and start at sign-in."""
     if os.name != 'nt':
@@ -399,14 +502,11 @@ def setup(config):
     if ctypes.windll.shell32.ShellExecuteW(None, 'runas', 'cmd.exe', f'/c "{commands}"', None, 0) <= 32:
         print('Firewall rule NOT added (permission refused). VMs may not be able to connect.')
     startup = os.path.join(os.environ['APPDATA'], r'Microsoft\Windows\Start Menu\Programs\Startup')
-    python = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
     path = os.path.join(startup, 'osrs_dashboard.bat')
     with open(path, 'w') as f:
-        f.write(f'@start "" "{python}" "{os.path.join(HERE, "dashboard.py")}" --no-browser\n')
+        f.write(f'@start "" "{pythonw()}" "{os.path.join(HERE, "dashboard.py")}" --no-browser\n')
     print(f'It will start with Windows, without a window (delete {path} to undo).')
-    subprocess.Popen([python, os.path.join(HERE, 'dashboard.py')], cwd=HERE)
-    print(f"Started it now: http://localhost:{config['port']}")
-    print(f'\nOn each VM, in the osrs_master folder (change VM1 to that VM\'s own name):\n\n  {vm_line(config)}\n')
+    start(config)
 
 
 def main():
@@ -415,24 +515,9 @@ def main():
         return setup(config)
     if sys.argv[1:] not in ([], ['--no-browser']):
         sys.exit(__doc__)
-    page = f"http://localhost:{config['port']}"
-    create_tables()
-    Handler.config = config
-    try:
-        server = Server(('', config['port']), Handler)
-    except OSError as error:
-        print(f"Port {config['port']} is taken ({error}) - the dashboard is probably running already.")
-        server = None
-    if '--no-browser' not in sys.argv:
-        webbrowser.open(page)
-    if not server:
-        return
-    print(f'Dashboard: {page}  (Ctrl+C to stop)')
-    print(f"\nOn each VM, once (change VM1 to that VM's own name):\n\n  {vm_line(config)}\n", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
+    if os.name == 'nt' and '--no-browser' not in sys.argv:      # the autostart uses --no-browser
+        return start(config)
+    serve(config)
 
 
 if __name__ == '__main__':
