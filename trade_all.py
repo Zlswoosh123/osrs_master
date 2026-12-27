@@ -3,8 +3,8 @@
 Open the trade, then run:  python trade_all.py
 (or run it first: it waits up to two minutes for the trade window)
 
-It right-clicks each item and picks Offer-All until the inventory is empty, full or
-partial. Offer-All takes every copy of an item, so one click can clear many slots.
+It right-clicks each item, row by row from the top left, and picks Offer-All until the
+inventory is empty, full or partial. Offer-All takes every copy of an item, so one click can clear many slots.
 It never presses Accept: check the trade and accept it yourself.
 Ctrl+C in the terminal stops it.
 
@@ -137,27 +137,35 @@ def offer_slot(slot):
         off_inventory()
         return False
     f2.human_click()
-    x, y = pyautogui.position()
-    if x1 - 25 <= x <= x2 + 10 and y1 - 30 <= y <= y2 + 10:
+    if slot in pointer_slots():
         off_inventory()                           # the pointer covers the slot we're about to check
     return f2.wait_for(lambda: slot not in f2.occupied_slots(), timeout=2.0, poll=(0.08, 0.15))
 
 
+def pointer_slots():
+    """Slots the mouse pointer may be hiding from f2.occupied_slots()."""
+    x, y = pyautogui.position()
+    return [slot for slot, (x1, x2, y1, y2) in enumerate(f2.inventory_spots)
+            if x1 - 25 <= x <= x2 + 10 and y1 - 30 <= y <= y2 + 10]
+
+
 def offer_everything():
-    """Returns (reason it ended, slots still holding an item)."""
-    order = f2.DROP_ORDERS[f2._DROP_HABIT]
-    tries = dict.fromkeys(order, 0)
+    """Offers slot by slot, row by row from the top left: the trade window lists items in
+    the order they're offered. Returns (reason it ended, slots still holding an item)."""
+    tries = dict.fromkeys(range(len(f2.inventory_spots)), 0)
+
+    def waiting():
+        return [slot for slot in f2.occupied_slots() if tries[slot] < TRIES]
+
     while True:
         if not trade_open() and not f2.wait_for(trade_open, timeout=1.5):   # not just a redraw
             return 'the trade window closed', []
-        full = f2.occupied_slots()
-        todo = [slot for slot in order if slot in full and tries[slot] < TRIES]
-        if not todo:                              # look again with nothing covered
-            off_inventory()
-            full = f2.occupied_slots()
-            todo = [slot for slot in order if slot in full and tries[slot] < TRIES]
+        todo = waiting()
+        if not todo or any(slot < todo[0] for slot in pointer_slots()):
+            off_inventory()                       # an earlier item may be under the pointer
+            todo = waiting()
         if not todo:
-            return 'done', full
+            return 'done', f2.occupied_slots()
         tries[todo[0]] += 1
         offer_slot(todo[0])
 
