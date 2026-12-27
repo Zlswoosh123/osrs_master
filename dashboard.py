@@ -29,6 +29,8 @@ import time
 import urllib.parse
 import webbrowser
 
+from run_report import name_key
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'dashboard.json')
 DATABASE = os.path.join(HERE, 'dashboard.db')
@@ -74,6 +76,7 @@ def create_tables():
                 as_of REAL);            -- how far this run is known
             CREATE TABLE IF NOT EXISTS stretches (
                 run_id TEXT, state TEXT, start REAL, end REAL);
+            CREATE TABLE IF NOT EXISTS listed_accounts (name TEXT);     -- your master list
             CREATE INDEX IF NOT EXISTS stretches_run ON stretches (run_id);
             CREATE INDEX IF NOT EXISTS stretches_end ON stretches (end);
             CREATE INDEX IF NOT EXISTS runs_as_of ON runs (as_of);
@@ -123,6 +126,18 @@ def pick_account(run_id, name):
         return done.rowcount > 0
 
 
+def save_list(names):
+    """Replace the master list of account names. Two spellings of one name count once."""
+    clean = {name_key(n): str(n).strip()[:60] for n in names if name_key(n)}
+    with database() as db:
+        db.execute('DELETE FROM listed_accounts')
+        db.executemany('INSERT INTO listed_accounts VALUES (?)', [(n,) for n in clean.values()])
+
+
+def load_list(db):
+    return {name_key(r['name']): r['name'] for r in db.execute('SELECT name FROM listed_accounts')}
+
+
 # ------------------------------------------------------------------ what the page shows
 def midnight(day):
     return dt.datetime.combine(day, dt.time()).timestamp()
@@ -132,17 +147,19 @@ def parse_day(text):
     return dt.date.fromisoformat(text) if text else None
 
 
-def account_of(row):
-    return row['picked_account'] or row['account'] or f"Unknown ({row['vm']})"
+def account_of(row, listed):
+    """The run's account, spelled as on the master list; one that isn't listed as it was read."""
+    name = row['picked_account'] or row['account']
+    return listed.get(name_key(name), name) if name else f"Unknown ({row['vm']})"
 
 
 def is_live(row, now):
     return row['ended'] is None and now - row['as_of'] < QUIET_AFTER
 
 
-def describe(row, now):
+def describe(row, now, listed):
     live = is_live(row, now)
-    return {'id': row['id'], 'account': account_of(row), 'vm': row['vm'], 'script': row['script'],
+    return {'id': row['id'], 'account': account_of(row, listed), 'vm': row['vm'], 'script': row['script'],
             'preset': row['preset'], 'start': row['started'], 'end': row['ended'] or row['as_of'],
             'live': live, 'trips': row['trips'],
             'known': bool(row['picked_account'] or row['account']),
@@ -154,8 +171,9 @@ def stretches_between(db, start, end):
     rows = db.execute('''SELECT s.state, s.start, s.end, r.account, r.picked_account, r.vm
                          FROM stretches s JOIN runs r ON r.id = s.run_id
                          WHERE s.end > ? AND s.start < ? ORDER BY s.start''', (start, end))
+    listed = load_list(db)
     for row in rows:
-        yield account_of(row), row['state'], max(row['start'], start), min(row['end'], end)
+        yield account_of(row, listed), row['state'], max(row['start'], start), min(row['end'], end)
 
 
 def hours_by_account(db, start, end):
@@ -174,9 +192,10 @@ def page_data(day=None, days=14):
     line_start, line_end = (midnight(day), midnight(day + dt.timedelta(days=1))) if day else (now - 86400, now)
     dates = [today - dt.timedelta(days=n) for n in range(days - 1, -1, -1)]
     with database() as db:
+        listed = load_list(db)
         latest = {}                         # each account's newest run
         for row in db.execute('SELECT * FROM runs ORDER BY started'):
-            name = account_of(row)
+            name = account_of(row, listed)
             old = latest.get(name)
             if old is None or is_live(row, now) or not is_live(old, now):
                 latest[name] = row
@@ -197,9 +216,9 @@ def page_data(day=None, days=14):
         line = {name: [] for name in names}
         for name, state, a, b in stretches_between(db, line_start, line_end):
             line[name].append([state, a, b])
-        line_runs = [describe(r, now) for r in db.execute(
+        line_runs = [describe(r, now, listed) for r in db.execute(
             'SELECT * FROM runs WHERE started < ? AND as_of > ? ORDER BY started', (line_end, line_start))]
-        runs = [describe(r, now) for r in db.execute(
+        runs = [describe(r, now, listed) for r in db.execute(
             'SELECT * FROM runs WHERE as_of > ? ORDER BY started DESC LIMIT ?', (midnight(dates[0]), RUN_LIMIT))]
         played = {}
         for row in db.execute('SELECT run_id, state, SUM(end - start) AS secs FROM stretches '
@@ -209,8 +228,8 @@ def page_data(day=None, days=14):
         run['hours'] = played.get(run['id'], {})
     config = load_config()
     return {
-        'now': now, 'blackout': config['blackout'],
-        'accounts': [{'name': n, 'state': states.get(n), 'run': describe(latest[n], now),
+        'now': now, 'list': sorted(listed.values(), key=str.lower), 'blackout': config['blackout'],
+        'accounts': [{'name': n, 'state': states.get(n), 'run': describe(latest[n], now, listed), 'listed': name_key(n) in listed,
                       'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
         'timeline': {'start': line_start, 'end': line_end, 'stretches': line, 'runs': line_runs},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
@@ -288,10 +307,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(413, {'error': 'bad size'})
         body = self.rfile.read(size)
         try:
-            if self.path == '/api/account':         # from the page
+            if self.path in ('/api/account', '/api/list'):      # from the page
                 if not self.may_view() or self.headers.get('Content-Type') != 'application/json':
                     return self.answer(403, {'error': 'not allowed'})
                 data = json.loads(body)
+                if self.path == '/api/list':
+                    save_list(data['names'])
+                    return self.answer(200, {})
                 return self.answer(200 if pick_account(data['run'], data['account']) else 404, {})
             signature = hmac.new(self.config['key'].encode(), body, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(signature.encode(), (self.headers.get('X-Signature') or '').encode()):

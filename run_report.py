@@ -124,6 +124,12 @@ def number(value):
         return 0.0
 
 
+def name_key(name):
+    """For comparing account names. The game treats capitals, spaces, - and _ as the same, and
+    its fonts draw 0 and O alike, so a name read off the screen can't tell those two apart."""
+    return re.sub(r'[\s_-]', '', str(name)).lower().replace('0', 'o')
+
+
 # ------------------------------------------------------------------ sending
 class Refused(Exception):
     """The dashboard answered, but didn't accept what we sent."""

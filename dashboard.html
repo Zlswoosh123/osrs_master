@@ -36,9 +36,11 @@ table { border-collapse: collapse; width: 100%; }
 th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 10px 6px 0; white-space: nowrap; }
 td { padding: 7px 10px 7px 0; border-top: 1px solid var(--line); vertical-align: middle; }
 td.num, th.num { padding-right: 22px; }
+.extra { font-weight: 400; font-size: 12px; margin-left: 8px; } .extra button { padding: 0 7px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .name { font-weight: 600; white-space: nowrap; }
-button, select, input { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
+textarea { display: block; width: 100%; max-width: 360px; margin-bottom: 10px; }
+button, select, input, textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
 button { cursor: pointer; }
 button:disabled { opacity: .4; cursor: default; }
 button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--playing); }
@@ -90,6 +92,10 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
   <section><div class="bar"><h2>Runs</h2><span class="muted" id="run-count"></span><span class="right"></span>
       <select id="who" aria-label="Account"></select></div>
     <div class="scroll" id="runs"></div></section>
+  <section><h2>Account list</h2>
+    <p class="muted">Your accounts, one per line. Names read off the game screen are matched to this list; anything else is marked "not on your list".</p>
+    <textarea id="list" rows="8" aria-label="Account names, one per line" spellcheck="false"></textarea>
+    <div class="bar"><button id="save-list">Save list</button><span class="muted" id="list-note"></span></div></section>
 </main>
 <div id="tip" hidden></div>
 <script>
@@ -138,7 +144,7 @@ function drawAccounts() {
     const status = live ? (a.state === 'offline' ? 'Logged out for now' : a.state === 'break' ? 'On break' : LABEL[a.state])
                         : `Stopped ${when(r.end)}`;
     return el('tr', {},
-      el('td', {className: 'name'}, a.name),
+      el('td', {className: 'name'}, a.name, r.known && !a.listed && data.list.length ? unlisted(a.name) : null),
       el('td', {}, el('span', {className: 'dot ' + (live ? a.state : '')}), status),
       el('td', {}, live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`)),
       el('td', {}, r.vm),
@@ -152,6 +158,12 @@ function drawAccounts() {
     el('thead', {}, el('tr', {}, ...['Account', 'Status', 'Script', 'VM'].map(t => el('th', {}, t)),
       el('th', {className: 'num'}, 'Online today'), el('th', {className: 'num'}, 'Last 24 h'), el('th', {}, 'Share of 24 h'))),
     el('tbody', {}, ...body)) : el('p', {className: 'muted'}, 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
+}
+
+function unlisted(name) {
+  const b = el('button', {title: 'Add this name to your account list'}, 'Add');
+  b.addEventListener('click', () => saveList([...data.list, name]));
+  return el('span', {className: 'muted extra'}, 'not on your list ', b);
 }
 
 function drawTimeline() {
@@ -232,17 +244,11 @@ function drawRuns() {
     : el('p', {className: 'muted'}, 'No runs.'));
 }
 function accountPicker(run) {
-  const names = data.accounts.map(a => a.name).filter(n => !n.startsWith('Unknown ('));
+  const names = [...new Set([...data.list, ...data.accounts.filter(a => a.run.known).map(a => a.name)])];
   const s = el('select', {'aria-label': 'Account for this run'}, el('option', {value: ''}, run.picked ? 'Unknown' : 'Pick account'),
     ...names.map(n => el('option', {value: n}, n)), el('option', {value: '+'}, 'New name...'));
   s.value = run.picked ? run.account : '';
-  const save = async name => {
-    try {
-      const r = await fetch('/api/account', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({run: run.id, account: name})});
-      if (!r.ok) throw new Error(r.status);
-    } catch (e) { return problem('That account was not saved: ' + e.message); }
-    s.blur(); load();
-  };
+  const save = async name => { if (await send('/api/account', {run: run.id, account: name})) { s.blur(); load(); } };
   s.addEventListener('change', () => {
     if (s.value !== '+') return save(s.value);
     const box = el('input', {placeholder: 'Account name, then Enter', maxLength: 60});
@@ -255,12 +261,25 @@ function accountPicker(run) {
   return s;
 }
 
+async function send(path, body) {
+  try {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error('error ' + r.status);
+    return true;
+  } catch (e) { problem('Not saved: ' + e.message); return false; }
+}
+let listEdited = false;
+async function saveList(names) {
+  if (!await send('/api/list', {names})) return;
+  listEdited = false; $('list-note').textContent = 'Saved'; load();
+}
 function problem(text) { $('problem').textContent = text || ''; $('problem').hidden = !text; }
 function draw() {
   const live = data.accounts.filter(a => a.run.live).length, known = data.accounts.filter(a => a.run.known).length;
   $('summary').textContent = `${live} running now, ${known} accounts`;
   $('updated').textContent = 'updated ' + clock(data.now);
   drawAccounts(); drawTimeline(); drawHistory();
+  if (!listEdited) $('list').value = data.list.join('\n');
   if (!$('runs').contains(document.activeElement)) drawRuns();      // don't close a list you're using
 }
 async function load() {
@@ -277,6 +296,8 @@ async function load() {
 }
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
   el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--muted)', verticalAlign: '4px'}}), LABEL.offline));
+$('list').addEventListener('input', () => { listEdited = true; $('list-note').textContent = 'Not saved yet'; });
+$('save-list').addEventListener('click', () => saveList($('list').value.split('\n')));
 function setDay(day) { view.day = day; load(); }
 function step(n) { const d = new Date((view.day || isoDay(new Date())) + 'T12:00'); d.setDate(d.getDate() + n); setDay(isoDay(d)); }
 $('rolling').addEventListener('click', () => setDay(''));

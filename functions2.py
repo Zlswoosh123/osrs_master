@@ -676,6 +676,7 @@ def ensure_logged_in():
     if in_game():
         if LOG is not None and LOG.reporter:
             LOG.reporter.event('seen_in_game')   # e.g. you logged back in by hand
+        remember_account_in_game()
         return None
     # 'unknown' can be a passing thing (a loading screen, something over the minimap)
     if not wait_for(lambda: game_state() != 'unknown', timeout=UNKNOWN_RECHECK_SECS, poll=(0.4, 0.8)):
@@ -2335,9 +2336,53 @@ SEEN_ACCOUNT = [None]
 ACCOUNT_NAME_AREA = (312, 296, 520, 318)     # the name under "Play Now" (same as rotate.py)
 
 
+def read_account_name(where):
+    """The account name as text, from the 'login' screen or the in-game 'chat' box, or None.
+    Uses the spelling of a name already set up on this VM (rotation, bank PIN) if there is one."""
+    try:
+        import glob as _glob
+        import name_reader
+        box = name_reader.LOGIN_AREA if where == 'login' else name_reader.CHAT_AREA
+        read = name_reader.read_login if where == 'login' else name_reader.read_chat
+        left, top, right, bottom = box
+        name = read(np.array(pyautogui.screenshot(
+            region=(left, top, right - left, bottom - top)).convert('RGB')))
+        if not name:
+            return None
+        known = [os.path.splitext(os.path.basename(p))[0] for p in _glob.glob(os.path.join('accounts', '*.png'))]
+        try:
+            import bank_pin
+            known = list(bank_pin.stored_accounts()) + known
+        except (Exception, SystemExit):
+            pass
+        return name_reader.match(name, known) or name
+    except Exception:
+        return None
+
+
+def _seen_account(name):
+    if SEEN_ACCOUNT[0] != name:
+        say(f'Account: {name}')
+        log_event('account', detail=name)
+    SEEN_ACCOUNT[0] = name
+
+
+def remember_account_in_game():
+    """Started while already in the game: the chat box shows the name too. Tries again at the
+    next check while a dialog covers it."""
+    if not os.environ.get('OSRS_ACCOUNT') and not SEEN_ACCOUNT[0]:
+        name = read_account_name('chat')
+        if name:
+            _seen_account(name)
+
+
 def remember_account():
-    """On the Play Now screen: read the account name (matched against accounts/<name>.png,
-    which 'python rotate.py setup' saves) so a standalone run knows whose PIN to use."""
+    """On the Play Now screen: read the account name, so a standalone run knows whose PIN to
+    use. If the text can't be read, compare with accounts/<name>.png ('python rotate.py setup')."""
+    name = read_account_name('login')
+    if name:
+        _seen_account(name)
+        return
     try:
         import glob as _glob
         left, top, right, bottom = ACCOUNT_NAME_AREA
@@ -2352,10 +2397,7 @@ def remember_account():
             if score > best_score:
                 best, best_score = os.path.splitext(os.path.basename(path))[0], score
         if best and best_score >= 0.9:
-            if SEEN_ACCOUNT[0] != best:
-                say(f'Account: {best}')
-                log_event('account', detail=best)
-            SEEN_ACCOUNT[0] = best
+            _seen_account(best)
     except Exception:
         pass
 
