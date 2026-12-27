@@ -12,9 +12,12 @@ script with its preset (no settings window), the script logs in, plays its sessi
 logs out, then the next account in a fixed order. Clients are told apart by the account
 name on the welcome screen ("Play Now / <name>").
 
-Per account per day: at most DAILY_HOURS online (breaks included; the scripts' own
-real-time cap is lowered to what's left). An account whose session ends with a problem
-(not "run time reached" and the like) sits out the rest of the day.
+Each account only plays in its own daily window, and none during the blackout: see
+account_hours.py, which also holds the daily caps. New accounts get a window automatically.
+Per account per day: at most its cap, and never over DAILY_HOURS online (breaks included;
+the scripts' own real-time cap is lowered to what's left). An account whose session ends
+with a problem (not "run time reached" and the like) sits out the rest of the day. A day
+runs from the end of one blackout to the next, not from midnight.
 Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
 """
 import csv
@@ -33,6 +36,8 @@ import pyautogui
 import win32con
 import win32gui
 
+import account_hours
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'rotation.json')
 STATE = os.path.join(HERE, 'rotation_state.json')
@@ -42,6 +47,7 @@ NAME_AREA = (312, 296, 520, 318)        # the account name under "Play Now" (scr
 NAME_MATCH = 0.9                        # same name ~1.0, different names <= 0.3 (measured)
 DAILY_HOURS = 10
 GAP_SECONDS = (20, 90)                  # short pause between sessions
+MIN_SESSION_HOURS = 0.25                # don't log in for less than this
 SCRIPTS = {                             # script -> its presets file
     'AIO_Crafting.py': 'presets.json',
     'AIO_Processing.py': 'processing_presets.json',
@@ -50,7 +56,7 @@ SCRIPTS = {                             # script -> its presets file
     'gotr.py': 'gotr_presets.json',
     'herb_clean.py': 'herb_clean_presets.json',
 }
-GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
+GOOD_ENDINGS = ('run time reached', 'real-time limit', 'outside playable hours', 'all ', 'finished')
 
 
 def say(text):
@@ -195,11 +201,14 @@ def setup():
         json.dump({'accounts': accounts, 'daily_hours': DAILY_HOURS}, f, indent=2)
     print(f'Saved {CONFIG}: rotation order is {", ".join(a["name"] for a in accounts)}.')
     print('Edit that file to change the order, scripts, presets or daily_hours.')
+    account_hours.add([a['name'] for a in accounts])
+    print('\nPlayable hours (change them in account_hours.json):')
+    account_hours.show()
 
 
 # ------------------------------------------------------------------ run
 def load_state(names):
-    today = datetime.date.today().isoformat()
+    today = account_hours.play_day().isoformat()
     try:
         with open(STATE) as f:
             state = json.load(f)
@@ -303,13 +312,32 @@ class Totals:
             print(line, flush=True)
 
 
+def hours_left(state, name, cap):
+    """Hours this account can still play from now: its daily cap and its window."""
+    left = min(cap, account_hours.cap_today(name)) - state['hours'][name]
+    return max(0.0, min(left, account_hours.minutes_left(name) / 60))
+
+
+def next_turn(state, names, cap):
+    """(when, name) of the first account that can play again, or None."""
+    times = []
+    for n in names:
+        used_up = min(cap, account_hours.cap_today(n)) - state['hours'][n] < MIN_SESSION_HOURS
+        ending = 0 < account_hours.minutes_left(n) < MIN_SESSION_HOURS * 60
+        when = account_hours.next_open(n, skip_today=n in state['benched'] or used_up or ending)
+        if when:
+            times.append((when, n))
+    return min(times, default=None)
+
+
 def run_session(account, hwnd, hours_left):
     env = dict(os.environ, OSRS_PRESET=account['preset'], OSRS_CLIENT_HWND=str(hwnd),
                OSRS_ACCOUNT=account['name'],
                OSRS_MAX_HOURS=f'{hours_left:.2f}')
+    env.pop('OSRS_IGNORE_HOURS', None)               # the rotation always keeps to the hours
     started = time.time()
     say(f"Session: {account['name']} - {account['script']} \"{account['preset']}\" "
-        f"(up to {hours_left:.1f}h left today)")
+        f"(up to {hours_left:.1f}h now)")
     rotation_log('session_start', account['name'], f"{account['script']} {account['preset']}")
     code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env)
     hours = (time.time() - started) / 3600
@@ -334,6 +362,10 @@ def run():
     names = [a['name'] for a in accounts]
     cap = float(config.get('daily_hours', DAILY_HOURS))
     say(f"Rotating {', '.join(names)} (fixed order, max {cap:g}h each per day)")
+    added = account_hours.add(names)
+    if added:
+        say(f"New playable hours for {', '.join(added)} (change them in account_hours.json)")
+    account_hours.show(days=1)
     windows = identify(names)
     missing = [n for n in names if n not in windows]
     if missing:
@@ -342,13 +374,18 @@ def run():
     while True:
         state = load_state(names)
         ready = [a for a in accounts
-                 if a['name'] not in state['benched'] and cap - state['hours'][a['name']] >= 0.25]
+                 if a['name'] not in state['benched']
+                 and hours_left(state, a['name'], cap) >= MIN_SESSION_HOURS]
         if not ready:
-            tomorrow = datetime.datetime.combine(datetime.date.today() + datetime.timedelta(days=1),
-                                                 datetime.time(0, 5))
-            say(f'Every account is done for today - waiting until {tomorrow:%a %H:%M}')
-            rotation_log('all_done_today')
-            time.sleep(max(60, (tomorrow - datetime.datetime.now()).total_seconds()))
+            turn = next_turn(state, names, cap)
+            if turn is None:
+                say('No account has any playable hours in the next month - check account_hours.json')
+                return
+            when, who = turn
+            say(f'Nobody can play now - next is {who}, {when:%a} {account_hours.clock(when)} PT')
+            rotation_log('waiting', who, f'{when:%Y-%m-%d %H:%M} PT')
+            while account_hours.now() < when:            # short sleeps: a VM can be suspended
+                time.sleep(min(300, max(5, (when - account_hours.now()).total_seconds())))
             continue
         # next in fixed order, skipping accounts that are done for the day
         for step in range(len(accounts)):
@@ -375,7 +412,7 @@ def run():
             windows = identify(names)
             continue
 
-        hours, reason, stats = run_session(account, hwnd, cap - state['hours'][name])
+        hours, reason, stats = run_session(account, hwnd, hours_left(state, name, cap))
         TOTALS.add(name, hours, reason, stats, reason.startswith(GOOD_ENDINGS))
         TOTALS.show()
         state = load_state(names)

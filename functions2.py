@@ -9,6 +9,7 @@ import pyautogui
 import random
 from PIL import Image, ImageGrab
 import functions
+import account_hours
 import runtime_vars as v
 import math
 import os
@@ -458,11 +459,45 @@ def start_real_clock():
 def real_minutes_left():
     if RUN_STARTED is None:
         return float('inf')
-    return (RUN_STARTED + MAX_REAL_HOURS * 3600 - time.time()) / 60
+    return min((RUN_STARTED + MAX_REAL_HOURS * 3600 - time.time()) / 60, playable_minutes_left())
 
 
 def real_time_up():
-    return real_minutes_left() <= 0
+    if real_minutes_left() > 0:
+        return False
+    if playable_minutes_left() <= 0:
+        say(f'{hours_account()} has reached the end of its playable hours')
+        log_event('playable_hours_over', detail=hours_account())
+    return True
+
+
+# ---------------------------------------------------------------- playable hours
+# Accounts listed in account_hours.json may only be online in their own window, and never
+# in the blackout (see account_hours.py). Accounts not on the list are left alone, and so
+# is a script started by hand inside the game until it has seen the account's name on the
+# login screen.
+
+def hours_account():
+    """The account being played, or None if we can't tell or you switched the check off."""
+    if os.environ.get('OSRS_IGNORE_HOURS') == '1':
+        return None
+    return os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0]
+
+
+def playable_minutes_left():
+    account = hours_account()
+    if not account:
+        return float('inf')
+    try:
+        return account_hours.minutes_left(account)
+    except ValueError:                           # file being edited: logging in still checks it
+        return float('inf')
+
+
+def hours_problem():
+    """Why this account may not log in now, or None if it may."""
+    account = hours_account()
+    return account_hours.problem(account) if account else None
 
 
 class BreakScheduler:
@@ -688,6 +723,10 @@ def ensure_logged_in():
         state = game_state()
         if state in ('in_game', 'logout_panel'):
             return None
+        problem = hours_problem()
+        if problem:
+            say(f'Not logging in: {problem}')
+            return problem
         if state == 'login_message':
             kind = login_message_kind()
             if kind == 'unknown':
@@ -707,9 +746,13 @@ def ensure_logged_in():
             hwait(1.0, 0.5, lo=0.4, hi=4.0)
             move_mouse(*TRY_AGAIN_SPOT, click=True)
             wait_for(lambda: game_state() == 'login', timeout=6, poll=(0.4, 0.8))
-        if game_state() in ('login', 'welcome', 'members_world', 'world_select') and login():
-            hwait(1.0, 0.4, lo=0.5, hi=3.0)
-            return None
+        if game_state() in ('login', 'welcome', 'members_world', 'world_select'):
+            if login():
+                hwait(1.0, 0.4, lo=0.5, hi=3.0)
+                return None
+            problem = hours_problem()                # login() has read the account's name by now
+            if problem:
+                return problem
     _save_unknown_screen('could_not_log_in')
     return 'could not log back in'
 
@@ -888,7 +931,12 @@ def login():
                         wait_for(lambda: game_state() in ('login', 'welcome'), timeout=8, poll=(0.4, 0.7))
             continue
         if state == 'login':
-            remember_account()                       # whose bank PIN to use later
+            remember_account()                       # whose bank PIN and playable hours to use
+            problem = hours_problem()
+            if problem:
+                say(f'Not logging in: {problem}')
+                log_event('login_refused', detail=problem)
+                return False
             say('Logging in (Play Now)')
             move_mouse(*PLAY_NOW_SPOT, click=True)
             if not wait_for(lambda: game_state() in ('welcome', 'in_game', 'members_world'),
