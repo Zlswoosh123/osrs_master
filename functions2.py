@@ -1,3 +1,4 @@
+import sys
 import win32gui
 import core
 import time
@@ -9,6 +10,11 @@ import random
 from PIL import Image, ImageGrab
 import functions
 import runtime_vars as v
+import math
+import os
+import csv
+import collections
+import run_report
 
 DEBUG = True  # flip False to quiet logs
 
@@ -23,6 +29,7 @@ ORANGE_BGR = (0, 130, 255)
 DARK_YELLOW_BGR = (4, 143, 143)
 DARK_BLUE_BGR = (181, 0, 0)
 DARK_PINK = (153, 1 , 162)
+VIOLET_BGR = (255, 0, 128)       # #8000FF in RuneLite
 
 SEARCH_REGION = [0, 180, 600, 635]
 SEARCH_REGION_1 = [370, 370, 465, 450]
@@ -31,42 +38,42 @@ SEARCH_REGION_3 = [105, 240, 550, 585]
 SEARCH_REGION_ZOOMED = [390,390,440,450]
 SEARCH_REGION_WEST = [0, 180, 400, 635]
 
-inventory_spots = [
-    (637, 660, 495, 500),  # Spot 1
-    (685, 695, 495, 500),  # Spot 2
-    (728, 738, 495, 500),  # Spot 3
-    (771, 781, 495, 500),  # Spot 4
-    (637, 660, 533, 540),  # Spot 5
-    (685, 695, 533, 540),  # Spot 6
-    (728, 738, 533, 540),  # Spot 7
-    (771, 781, 533, 540),  # Spot 8
-    (637, 660, 568, 575),  # Spot 9
-    (685, 695, 568, 575),  # Spot 10
-    (728, 738, 568, 575),  # Spot 11
-    (771, 781, 568, 575),  # Spot 12
-    (637, 660, 603, 610),  # Spot 13
-    (685, 695, 603, 610),  # Spot 14
-    (728, 738, 603, 610),  # Spot 15
-    (771, 781, 603, 610),  # Spot 16
-    (637, 660, 638, 645),  # Spot 17
-    (685, 695, 638, 645),  # Spot 18
-    (728, 738, 638, 645),  # Spot 19
-    (771, 781, 638, 645),  # Spot 20
-    (637, 660, 673, 680),  # Spot 21
-    (685, 695, 673, 680),  # Spot 22
-    (728, 738, 673, 680),  # Spot 23
-    (771, 781, 673, 680),  # Spot 24
-    (637, 660, 708, 715),  # Spot 25
-    (685, 695, 708, 715),  # Spot 26
-    (728, 738, 708, 715),  # Spot 27
-    (771, 781, 708, 715),  # Spot 28
+inventory_spots = [  # measured in-game by calibrate_gaps.py, 5px inside each slot
+    (646, 671, 483, 504),  # Spot 1
+    (688, 713, 483, 504),  # Spot 2
+    (730, 755, 483, 504),  # Spot 3
+    (772, 797, 483, 504),  # Spot 4
+    (646, 671, 519, 540),  # Spot 5
+    (688, 713, 519, 540),  # Spot 6
+    (730, 755, 519, 540),  # Spot 7
+    (772, 797, 519, 540),  # Spot 8
+    (646, 671, 555, 576),  # Spot 9
+    (688, 713, 555, 576),  # Spot 10
+    (730, 755, 555, 576),  # Spot 11
+    (772, 797, 555, 576),  # Spot 12
+    (646, 671, 591, 612),  # Spot 13
+    (688, 713, 591, 612),  # Spot 14
+    (730, 755, 591, 612),  # Spot 15
+    (772, 797, 591, 612),  # Spot 16
+    (646, 671, 627, 648),  # Spot 17
+    (688, 713, 627, 648),  # Spot 18
+    (730, 755, 627, 648),  # Spot 19
+    (772, 797, 627, 648),  # Spot 20
+    (646, 671, 663, 684),  # Spot 21
+    (688, 713, 663, 684),  # Spot 22
+    (730, 755, 663, 684),  # Spot 23
+    (772, 797, 663, 684),  # Spot 24
+    (646, 671, 699, 720),  # Spot 25
+    (688, 713, 699, 720),  # Spot 26
+    (730, 755, 699, 720),  # Spot 27
+    (772, 797, 699, 720),  # Spot 28
 ]
 
-bank_spots = [
-    (128, 140, 120,128), # Spot 1
-    (175, 190, 120, 128), # Spot 2
-    (226, 235, 120, 128), # Spot 3
-    (273, 283, 120, 128), # Spot 4
+bank_spots = [  # measured in-game by calibrate_gaps.py, 5px inside each slot
+    (127, 152, 112, 133),  # Spot 1
+    (175, 200, 112, 133),  # Spot 2
+    (223, 248, 112, 133),  # Spot 3
+    (271, 296, 112, 133),  # Spot 4
 ]
 
 shop_spots = {
@@ -74,10 +81,11 @@ shop_spots = {
 }
 
 special_spots = {
-    'empty':(480, 490, 625, 635),
+    'empty':(478, 503, 606, 631),  # deposit inventory, measured in-game
     'spec_orb':(675, 687, 175, 188),
     'empty_deposit_box':(180, 195, 457, 472),
-    'degrime':(763, 773, 606, 618)  # (763, 773, 606, 618)
+    'degrime':(763, 773, 606, 618),  # (763, 773, 606, 618),
+    "BANK_CLOSE_X": (528, 541, 40, 52)   # bank window's X button (x1, x2, y1, y2)
 } # call using: move_mouse(*special_spots["empty"])
 
 worlds = [303, 304, 305, 306, 307, 310, 311, 312, 313, 314, 315, 317, 319, 320, 321, 322, 323,
@@ -108,12 +116,23 @@ inv_region = (620, 460, 814, 737)
 
 # Shared window variables
 hwnd = None
+# With several RuneLite clients open (all titled "RuneLite"), the rotation runner tells
+# each script which window to drive. Unset = find the window by its title as before.
+CLIENT_HWND = int(os.environ.get('OSRS_CLIENT_HWND') or 0) or None
+
+
+def client_window(title=None):
+    """The game window to drive: the one the rotation runner picked, else by title."""
+    if CLIENT_HWND and win32gui.IsWindow(CLIENT_HWND):
+        return CLIENT_HWND
+    return win32gui.FindWindow(None, title or data[0]['Config']['client_title'])
+
 x_win, y_win, w_win, h_win = None, None, None, None
 
 def gfindWindow(data):
     global hwnd
 
-    hwnd = win32gui.FindWindow(None, data)
+    hwnd = client_window(data)
 
     if not hwnd:
         raise RuntimeError(f"Window not found: {data}")
@@ -193,19 +212,44 @@ except BaseException:
 def ensure_client_foreground():
     """Bring the client window to the front (best-effort; safe if it fails)."""
     try:
-        window = win32gui.FindWindow(None, data[0]['Config']['client_title'])
+        window = client_window()
         win32gui.ShowWindow(window, 5)
         win32gui.SetForegroundWindow(window)
         win32gui.SetActiveWindow(window)
     except Exception:
         pass
 
-def click_client(x, y, jitter=0, move_dur=(0.001, 0.002)):
-    x0, y0 = get_client_origin()
-    tx = x0 + x + random.randint(-jitter, jitter)
-    ty = y0 + y + random.randint(-jitter, jitter)
-    pyautogui.moveTo(tx, ty, duration=random.uniform(*move_dur))
-    pyautogui.click()
+def focus_game():
+    """Key presses go to whichever window has focus. When you start a script from
+    PyCharm, PyCharm has it, so F1/Escape/space would land there instead of the game.
+    Bring the game to the front; if Windows won't allow that, click the RuneLite title
+    bar (harmless) to give it focus. Returns True if the game has focus (or if we can't
+    tell)."""
+    try:
+        title = data[0]['Config']['client_title'].lower()
+
+        def game_has_focus():
+            front = win32gui.GetForegroundWindow()
+            if CLIENT_HWND:
+                return front == CLIENT_HWND
+            return title in win32gui.GetWindowText(front).lower()
+
+        if game_has_focus():
+            return True
+        ensure_client_foreground()
+        time.sleep(0.15)
+        if game_has_focus():
+            return True
+        # RuneLite's title bar, in screen coordinates (the window sits at 0,0)
+        human_move(random.uniform(105, 170), random.uniform(5, 16))
+        human_click()
+        log_event('focus_click')
+        say('Clicked the RuneLite title bar to give the game keyboard focus')
+        time.sleep(0.2)
+        return game_has_focus()
+    except Exception:
+        return True
+
 
 def get_client_origin():
     """
@@ -223,7 +267,7 @@ def get_client_origin():
         except Exception:
             # Win32 fallback
             try:
-                hwnd_local = win32gui.FindWindow(None, data[0]['Config']['client_title'])
+                hwnd_local = client_window()
                 l, t, r, b = win32gui.GetWindowRect(hwnd_local)
                 x_win, y_win, w_win, h_win = l, t, r - l, b - t
                 x0, y0 = x_win, y_win
@@ -232,12 +276,799 @@ def get_client_origin():
                 x0, y0 = 0, 0
     return x0, y0
 
-def random_afk_roll(max = 50, wait_min=30, wait_max=220):
-    roll = random.randint(0, max)
-    if roll == 1:
-        wait = random.randint(wait_min,wait_max)
-        print('Afk roll success. Pausing for: ', wait)
-        time.sleep(wait)
+# =====================================================================
+#  HUMAN-LIKE TIMING
+# =====================================================================
+
+class _Mood:
+    """Slowly drifting pace multiplier (focus / fatigue). ~0.85 = sharp, ~1.4 = sluggish."""
+    def __init__(self):
+        self.v = 1.0
+
+    def step(self):
+        self.v += random.gauss(0, 0.03) + (1.0 - self.v) * 0.02   # random walk, pulled back toward 1.0
+        self.v = min(max(self.v, 0.8), 1.5)
+        return self.v
+
+MOOD = _Mood()
+
+
+def human_wait(median=0.9, sigma=0.35, lo=0.05, hi=8.0, mood=True):
+    """Right-skewed (log-normal) delay in seconds. Returns the number, does not sleep."""
+    t = random.lognormvariate(math.log(median), sigma)
+    if mood:
+        t *= MOOD.step()
+    return min(max(t, lo), hi)
+
+
+def random_wait(a=.1, b=.3, distract=0.0):
+    """
+    Drop-in replacement. (a, b) is still the 'normal' range, but values now
+    cluster near the middle and occasionally run long instead of being flat.
+    distract = chance (0-1) of a rare 'looked away' pause of a few seconds.
+    """
+    if a <= 0:
+        a = 0.01
+    if b <= a:
+        b = a * 1.5
+    median = math.sqrt(a * b)                # geometric middle of the range
+    sigma = math.log(b / a) / 3.29           # ~90% of draws land inside [a, b]
+    t = human_wait(median, sigma, lo=a * 0.6, hi=b * 3)
+    if distract and random.random() < distract:
+        t += human_wait(3.0, 0.5, lo=1.5, hi=12)
+    time.sleep(t)
+    return t
+
+
+def jitter_sleep(base, rel=0.06):
+    """Sleep for 'base' seconds +/- a proportional amount (6% of 45s is ~ +/-2.7s)."""
+    t = max(0.05, base * random.gauss(1, rel) * MOOD.step())
+    time.sleep(t)
+    return t
+
+
+def wait_for(check_fn, timeout=30, poll=(0.15, 0.35)):
+    """Poll check_fn() until it returns truthy. Returns True if it did before timeout."""
+    start = time.time()
+    while time.time() - start < timeout:
+        if check_fn():
+            return True
+        time.sleep(random.uniform(*poll))
+    return False
+
+
+def idle_wait(total, done_check=None, poll=(0.4, 1.2), mode='fidget'):
+    """
+    Wait up to `total` seconds in small slices. If done_check is given, returns
+    early as soon as it's true. mode sets what the idle hand does:
+      'still'  - no movement
+      'fidget' - occasional small drifts (about every 15s)
+      'wander' - moves around the game screen every few seconds, hovering things
+      'away'   - mouse is on the other screen; rare small drifts there
+    """
+    move_chance = {'still': 0.0, 'fidget': 0.06, 'wander': 0.15, 'away': 0.03}.get(mode, 0.06)
+    end = time.time() + total
+    while time.time() < end:
+        if done_check is not None and done_check():
+            return True
+        if random.random() < move_chance:
+            if mode == 'wander':
+                _wander()
+            else:
+                _fidget()
+        time.sleep(min(random.uniform(*poll), max(0.0, end - time.time())))
+    return done_check() if done_check is not None else True
+
+
+def _wander():
+    """Idle move somewhere over the game window, like glancing around or hovering things."""
+    x0, y0 = get_client_origin()
+    tx = x0 + random.uniform(30, 600)      # game view, left of the inventory panel
+    ty = y0 + random.uniform(60, 620)      # above the chatbox
+    human_move(tx, ty, .25, .7)
+
+
+def _fidget():
+    """Small idle drift of the cursor, like a resting hand."""
+    x, y = pyautogui.position()
+    _bezier_move(x + random.gauss(0, 25), y + random.gauss(0, 18),
+                 duration=random.uniform(0.15, 0.5))
+
+
+def random_afk_roll(max=50, wait_min=30, wait_max=220):
+    """
+    Same signature and odds (1 in max+1). Break lengths are now heavy-tailed:
+    mostly near wait_min, occasionally long, rarely near wait_max.
+    """
+    if random.randint(0, max) != 1:
+        return
+    wait = human_wait(median=wait_min * 1.6, sigma=0.6, lo=wait_min, hi=wait_max, mood=False)
+    print(f'Afk roll success. Pausing for: {wait:.0f}s')
+    log_event('short_break', round(wait))
+    ge = _ge_when(GE_SHORT_BREAK_CHANCE)
+    if ge == 'start':
+        visit_ge()
+    if wait > 45 and random.random() < 0.6:
+        _move_off_client()
+    time.sleep(wait)
+    if ge == 'end':
+        visit_ge()
+
+def make_enabled(make='make_craft.png'):
+    return Image_count(make, threshold=0.95, top=473)
+
+def _screen_layout():
+    """(left, top, width, height) of the whole desktop across all monitors, plus the
+    main (primary) screen size. The game window sits on the primary screen at 0,0."""
+    pw, ph = pyautogui.size()
+    try:
+        import win32api
+        vx, vy = win32api.GetSystemMetrics(76), win32api.GetSystemMetrics(77)
+        vw, vh = win32api.GetSystemMetrics(78), win32api.GetSystemMetrics(79)
+    except Exception:
+        vx, vy, vw, vh = 0, 0, pw, ph
+    return (vx, vy, vw, vh), (pw, ph)
+
+
+def describe_screens():
+    (vx, vy, vw, vh), (pw, ph) = _screen_layout()
+    if vx < 0:
+        return f'other screen is to the LEFT ({-vx}px wide); idle trips go there'
+    if vw > pw:
+        return f'other screen is to the RIGHT; idle trips go there'
+    return 'only one screen found; idle trips go to the empty area right of the game'
+
+
+def _other_screen_point():
+    """A point on the other monitor (or beside the game window if there's only one).
+    Stays well away from screen corners so pyautogui's corner failsafe never fires."""
+    (vx, vy, vw, vh), (pw, ph) = _screen_layout()
+    ty = random.uniform(max(vy, 0) + 120, min(vy + vh, ph) - 120)
+    if vx < 0:                                   # a monitor to the left of the game screen
+        tx = random.uniform(vx + 150, -150)
+    elif vw > pw:                                # a monitor to the right
+        tx = random.uniform(pw + 150, vx + vw - 150)
+    else:                                        # single screen: beside the game window
+        tx = random.uniform(900, pw - 80) if pw > 1000 else random.uniform(40, pw - 40)
+    return tx, ty
+
+
+def _move_off_client():
+    """Move the mouse to the other screen, like switching to something else."""
+    tx, ty = _other_screen_point()
+    _bezier_move(tx, ty, min_wait=.35, max_wait=.8)
+
+
+# ---------------------------------------------------------------- real-time limit
+# "Run duration" counts active time (long breaks push the end back). This is a hard stop
+# on real clock time, breaks included, because the game logs you out after 6 hours.
+MAX_REAL_HOURS = 5.5
+if os.environ.get('OSRS_MAX_HOURS'):          # the rotation runner's daily cap for this account
+    MAX_REAL_HOURS = min(MAX_REAL_HOURS, max(0.1, float(os.environ['OSRS_MAX_HOURS'])))
+RUN_STARTED = None
+
+
+def start_real_clock():
+    """Call once when a run starts."""
+    global RUN_STARTED
+    RUN_STARTED = time.time()
+    latest = time.strftime('%I:%M %p', time.localtime(RUN_STARTED + MAX_REAL_HOURS * 3600)).lstrip('0')
+    print(f'Hard stop at {latest} at the latest ({MAX_REAL_HOURS}h of real time, breaks included)')
+
+
+def real_minutes_left():
+    if RUN_STARTED is None:
+        return float('inf')
+    return (RUN_STARTED + MAX_REAL_HOURS * 3600 - time.time()) / 60
+
+
+def real_time_up():
+    return real_minutes_left() <= 0
+
+
+class BreakScheduler:
+    """
+    Long breaks based on time played, not per-action rolls.
+    every_min / length_min are (low, high) ranges in minutes, or None to turn breaks off.
+    Keep length_min's high end under your in-game logout timer.
+    """
+    def __init__(self, every_min=(10, 35), length_min=(5, 13)):
+        self.every = every_min
+        self.length = length_min
+        self.enabled = every_min is not None and length_min is not None
+        if self.enabled:
+            self._schedule_next()
+
+    @staticmethod
+    def _draw(lo, hi, sigma):
+        """Value in [lo, hi], weighted toward the middle with occasional outliers."""
+        if hi <= lo:
+            return lo
+        return human_wait(median=(lo * hi) ** 0.5, sigma=sigma, lo=lo, hi=hi, mood=False)
+
+    def _schedule_next(self):
+        mins = self._draw(*self.every, sigma=0.35)
+        self.next_break = time.time() + mins * 60
+        at = time.strftime('%I:%M %p', time.localtime(self.next_break)).lstrip('0')
+        print(f'Next long break in {mins:.0f} min (around {at})')
+
+    def maybe_break(self):
+        """Call at a natural stopping point. Takes a break if one is due.
+        Returns the seconds spent on break (0 if none), so callers can extend their end time."""
+        if not self.enabled or time.time() < self.next_break:
+            return 0
+        mins = self._draw(*self.length, sigma=0.3)
+        room = real_minutes_left() - 1               # never run past the real-time limit
+        if room < 2:
+            return 0
+        mins = min(mins, room)
+        back = time.strftime('%I:%M %p', time.localtime(time.time() + mins * 60)).lstrip('0')
+        print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
+        start = time.time()
+        log_event('long_break_start')
+        ge = _ge_when(GE_LONG_BREAK_CHANCE)
+        if ge == 'start':
+            visit_ge()                               # check prices, then step away
+        logged_out = random.random() < LOGOUT_ON_LONG_BREAK_CHANCE and logout()
+        _move_off_client()
+        time.sleep(mins * 60)
+        if logged_out:
+            problem = ensure_logged_in()             # back from the break: log in again
+            if problem:
+                say(f'Could not log back in after the break: {problem}')
+        if ge == 'end' and in_game():
+            visit_ge()                               # back: check prices, then resume
+        secs = time.time() - start
+        print(f"--- Break over, resuming at {time.strftime('%I:%M %p').lstrip('0')} ---")
+        log_event('long_break', round(secs))
+        self._schedule_next()
+        return secs
+
+
+# =====================================================================
+#  GRAND EXCHANGE CHECKS DURING BREAKS
+#  Open the GE (a highlighted booth/clerk), look around without clicking anything
+#  inside it, then close it. Scripts switch this on with set_ge_color().
+# =====================================================================
+
+GE_BGR = None                    # set by set_ge_color(); None = never visit
+GE_LONG_BREAK_CHANCE = 0.75      # share of long breaks with a GE check
+GE_SHORT_BREAK_CHANCE = 1 / 3    # share of short breaks with a GE check
+GE_OPEN_IMAGE = 'ge_open.png'    # the "Grand Exchange" title text, in images/
+GE_TITLE_AREA = (40, 150, 600, 260)          # where to look for that title (left, top, right, bottom)
+GE_LOOK_AREA = (85, 255, 540, 470)           # the offer slots, for idle hovering (no clicks)
+GE_CLOSE_X = None                # (x1, x2, y1, y2) of the GE window's X; None = always Escape
+
+
+def set_ge_color(color_name):
+    """Turn GE checks on with the highlight colour's name (e.g. 'GREEN'), or off with None."""
+    global GE_BGR
+    GE_BGR = globals()[f'{color_name}_BGR'] if color_name else None
+
+
+def _ge_when(chance):
+    """For one break: 'start', 'end' or None (no GE check)."""
+    if GE_BGR is None or random.random() >= chance:
+        return None
+    return random.choice(['start', 'end'])
+
+
+def ge_open():
+    left, top, right, bottom = GE_TITLE_AREA
+    return Image_count(GE_OPEN_IMAGE, image='geshot.png', threshold=0.85,
+                       left=left, top=top, right=right, bottom=bottom) > 0
+
+
+def visit_ge():
+    """Open the GE, look at it for a while (hovering only), then close it with Escape."""
+    say('Checking the Grand Exchange')
+    if bank_is_open():
+        close_bank()                                 # can't click past an open bank
+        hwait(0.6, 0.35, lo=0.3, hi=1.5)
+    if not click_object(GE_BGR, spam=True, label='Grand Exchange'):
+        say('Grand Exchange not found on screen - skipping the check')
+        log_event('ge_failed', detail='not found')
+        return False
+    if not wait_for(ge_open, timeout=12, poll=(0.3, 0.6)):
+        say("Grand Exchange didn't open - skipping the check")
+        log_event('ge_failed', detail='did not open')
+        return False
+    hwait(0.7, 0.4, lo=0.3, hi=2.0)                  # take it in
+
+    x0, y0 = get_client_origin()
+    left, top, right, bottom = GE_LOOK_AREA
+    look = human_wait(10, 0.5, lo=5, hi=30, mood=False)
+    end = time.time() + look
+    while time.time() < end:
+        if random.random() < 0.65:                   # hover an offer / slot, never click
+            human_move(x0 + random.uniform(left, right), y0 + random.uniform(top, bottom), .3, .7)
+        time.sleep(min(random.uniform(1.2, 4.5), max(0.0, end - time.time())))
+
+    if GE_CLOSE_X is not None and random.random() < 0.3:
+        move_mouse(*GE_CLOSE_X, click=True)
+        how = 'X button'
+    else:
+        pyautogui.press('escape')
+        how = 'Escape'
+    if not wait_for(lambda: not ge_open(), timeout=3, poll=(0.3, 0.5)):
+        pyautogui.press('escape')                    # make sure it's closed
+    say(f'Closed the Grand Exchange ({how}) after {look:.0f}s')
+    log_event('ge_visit', round(look), how)
+    return True
+
+
+# =====================================================================
+#  LOGIN / LOGOUT
+#  Reference images (in images/) were cut from your screenshots and each matches only
+#  its own screen. Coordinates are (x1, x2, y1, y2) click boxes in the 865x830 client.
+# =====================================================================
+
+LOGOUT_X_SPOT = (800, 814, 35, 49)          # the tan X above the minimap
+LOGOUT_BUTTON_SPOT = (662, 778, 695, 708)   # red "Click here to logout"
+# After a hop the logout tab shows the World Switcher; its door button (bottom right)
+# switches it back to the normal logout panel
+WORLD_DOOR_IMAGE = 'world_switcher_logout.png'
+WORLD_DOOR_AREA = (770, 690, 830, 750)
+WORLD_DOOR_SPOT = (796, 808, 714, 732)
+PLAY_NOW_SPOT = (322, 508, 266, 314)        # "Play Now" on the login screen
+CLICK_TO_PLAY_SPOT = (318, 518, 335, 395)   # red "CLICK HERE TO PLAY" after logging in
+OK_BUTTON_SPOT = (352, 480, 314, 343)       # "Ok" under a login-screen message (e.g. disconnected)
+TRY_AGAIN_SPOT = (352, 480, 325, 353)       # "Try again" under "Failed to login" (no connection)
+LOGOUT_WHEN_DONE = True                     # log out when a run ends
+LOGOUT_ON_LONG_BREAK_CHANCE = 0.3           # share of long breaks spent logged out
+RELOGIN_WAITS_MIN = [0, 1, 3, 10]           # minutes to wait before each log-back-in attempt
+UNKNOWN_RECHECK_SECS = 8                    # keep looking this long before 'unknown' counts as logged out
+
+_STATE_IMAGES = [       # (state, image, search area (left, top, right, bottom))
+    ('members_world', 'login_members_world.png',  (240, 200, 600, 250)),   # "You need a members' account..."
+    ('world_select',  'world_select.png',         (20, 20, 180, 60)),      # the world list
+    ('login_message', 'login_ok_button.png',      (330, 290, 505, 375)),
+    ('login_failed',  'login_try_again.png',      (330, 300, 505, 380)),
+    ('welcome',      'welcome_click_to_play.png', (360, 330, 545, 400)),
+    ('login',        'login_play_now.png',        (340, 240, 495, 315)),
+    ('logout_panel', 'logout_button.png',         (625, 670, 815, 735)),
+    # Only the solid rows of the WIKI banner: the game world shows through around its
+    # edges, and pale ground there (a beach) once made this miss while logged in.
+    ('in_game',      'ingame_wiki.png',           (750, 160, 840, 220)),
+]
+
+
+def game_state():
+    """'members_world' (free account on a members world), 'world_select' (the world list),
+    'login_message' (a message with an Ok button, e.g. disconnected), 'login_failed'
+    ('Failed to login. Please try again.', i.e. no connection), 'welcome', 'login',
+    'logout_panel' (in game, logout tab open), 'in_game' or 'unknown'."""
+    for state, image, (left, top, right, bottom) in _STATE_IMAGES:
+        if Image_count(image, image='stateshot.png', threshold=0.85,
+                       left=left, top=top, right=right, bottom=bottom) > 0:
+            return state
+    return 'unknown'
+
+
+def _save_unknown_screen(tag):
+    os.makedirs('logs', exist_ok=True)
+    path = f"logs/screen_{tag}_{time.strftime('%H%M%S')}.png"
+    pyautogui.screenshot(region=(0, 0, 865, 830)).save(path)
+    say(f'Saved a screenshot of the unrecognised screen: {path}')
+    return path
+
+
+def login_message_kind():
+    """What the login-screen message says: 'disconnected' or 'unknown'.
+    'You were disconnected from the server.' is shown after an idle timeout too."""
+    if Image_count('msg_disconnected.png', image='stateshot.png', threshold=0.85,
+                   left=260, top=235, right=575, bottom=290) > 0:
+        return 'disconnected'
+    return 'unknown'
+
+
+def in_game():
+    return game_state() in ('in_game', 'logout_panel')
+
+
+def ensure_logged_in():
+    """
+    If the game isn't on screen (logged out, disconnected, timed out), get back in.
+    Returns None when in the game, or a reason to stop the run:
+      - a login-screen message we don't recognise (e.g. a game update): stop, keep a screenshot
+      - still can't get in after waiting 1, 3 and 10 minutes between tries
+    """
+    if in_game():
+        if LOG is not None and LOG.reporter:
+            LOG.reporter.event('seen_in_game')   # e.g. you logged back in by hand
+        remember_account_in_game()
+        return None
+    # 'unknown' can be a passing thing (a loading screen, something over the minimap)
+    if not wait_for(lambda: game_state() != 'unknown', timeout=UNKNOWN_RECHECK_SECS, poll=(0.4, 0.8)):
+        say(f'Screen still not recognised after {UNKNOWN_RECHECK_SECS}s')
+    state = game_state()
+    if state in ('in_game', 'logout_panel'):
+        return None
+    log_event('logged_out_detected', detail=state)
+    say(f'Not in the game (screen: {state}) - trying to log back in')
+    for attempt, wait_min in enumerate(RELOGIN_WAITS_MIN):
+        if wait_min:
+            say(f'Waiting {wait_min} min before trying to log in again')
+            time.sleep(wait_min * 60 * random.uniform(0.9, 1.2))
+        state = game_state()
+        if state in ('in_game', 'logout_panel'):
+            return None
+        if state == 'login_message':
+            kind = login_message_kind()
+            if kind == 'unknown':
+                path = _save_unknown_screen('login_message')
+                log_event('login_message_unknown', detail=path)
+                return f'unrecognised login-screen message (game update?) - see {path}'
+            say(f'Login screen says: {kind} - clicking Ok')
+            log_event('login_message', detail=kind)
+            hwait(1.5, 0.5, lo=0.6, hi=5.0)
+            move_mouse(*OK_BUTTON_SPOT, click=True)
+            wait_for(lambda: game_state() == 'login', timeout=6, poll=(0.4, 0.8))
+        if game_state() == 'login_failed':
+            # no connection yet: 'Try again' goes back to the login screen; the waits
+            # between attempts (1, 3, 10 min) give the connection time to come back
+            say('Login failed (no connection?) - clicking Try again')
+            log_event('login_message', detail='failed to login')
+            hwait(1.0, 0.5, lo=0.4, hi=4.0)
+            move_mouse(*TRY_AGAIN_SPOT, click=True)
+            wait_for(lambda: game_state() == 'login', timeout=6, poll=(0.4, 0.8))
+        if game_state() in ('login', 'welcome', 'members_world', 'world_select') and login():
+            hwait(1.0, 0.4, lo=0.5, hi=3.0)
+            return None
+    _save_unknown_screen('could_not_log_in')
+    return 'could not log back in'
+
+
+def _close_interfaces(attempt=0):
+    """An open bank (or other window) stops the logout tab from opening, so close it
+    first. First try: the bank only, with this session's habit. Retries: Escape anyway
+    (closes whatever is open; with nothing open it just shows the inventory), then the
+    bank's X if the bank is somehow still there."""
+    if attempt == 0:
+        if bank_is_open():
+            log_event('logout_bank_open')
+            close_bank()
+            if wait_for(lambda: not bank_is_open(), timeout=2.5, poll=(0.3, 0.5)):
+                hwait(0.4, 0.35, lo=0.2, hi=1.2)
+                return
+            say('Bank still open')
+        else:
+            return
+    focus_game()
+    pyautogui.press('escape')
+    hwait(0.6, 0.3, lo=0.35, hi=1.4)
+    if bank_is_open():
+        say('Bank still open - clicking its X')
+        log_event('logout_bank_open', attempt)
+        move_mouse(*special_spots["BANK_CLOSE_X"], click=True)
+        wait_for(lambda: not bank_is_open(), timeout=2.5, poll=(0.3, 0.5))
+    hwait(0.4, 0.35, lo=0.2, hi=1.2)
+
+
+def world_switcher_open():
+    """True if the World Switcher list is showing (its logout door is visible)."""
+    score = _template_score(WORLD_DOOR_IMAGE, WORLD_DOOR_AREA)
+    return score is not None and score >= 0.85
+
+
+def logout():
+    """Log out the way a person does: the X above the minimap, then 'Click here to logout'.
+    Returns True once the login screen shows."""
+    state = game_state()
+    if state == 'login':
+        return True
+    say('Logging out')
+    focus_game()
+    for attempt in range(3):
+        if game_state() != 'logout_panel':
+            _close_interfaces(attempt)
+            move_mouse(*LOGOUT_X_SPOT, click=True)
+            if not wait_for(lambda: game_state() == 'logout_panel', timeout=3, poll=(0.3, 0.5)):
+                if world_switcher_open():
+                    say('World Switcher is showing - clicking its logout door')
+                    log_event('world_switcher_door')
+                    hwait(0.5, 0.4, lo=0.2, hi=1.5)
+                    move_mouse(*WORLD_DOOR_SPOT, click=True)
+                    wait_for(lambda: game_state() == 'logout_panel', timeout=3, poll=(0.3, 0.5))
+                if game_state() != 'logout_panel':
+                    say('Logout tab did not open - trying again')
+                    continue
+            hwait(0.6, 0.4, lo=0.25, hi=2.0)
+        move_mouse(*LOGOUT_BUTTON_SPOT, click=True)
+        if wait_for(lambda: game_state() == 'login', timeout=10, poll=(0.4, 0.8)):
+            say('Logged out')
+            log_event('logout')
+            return True
+        say('Still not logged out - trying again')
+    _save_unknown_screen('logout_failed')
+    log_event('logout_failed')
+    return False
+
+
+INV_TAB_AREA = (691, 747, 720, 776)   # the backpack tab button (left, top, right, bottom)
+
+
+def inventory_tab_open():
+    """True if the inventory tab is the one showing: its button gets a dark red
+    background when selected. Measured on 6 of your screenshots: 115-265 red pixels
+    when selected, 0 when another panel (e.g. the world list after a hop) is open."""
+    left, top, right, bottom = INV_TAB_AREA                       # screen coordinates
+    shot = pyautogui.screenshot(region=(left, top, right - left, bottom - top))
+    px = np.array(shot.convert('RGB')).astype(int)
+    r, g, b = px[..., 0], px[..., 1], px[..., 2]
+    return int(((r >= 50) & (r > 2 * g) & (r > 2 * b) & (g < 55)).sum()) >= 40
+
+
+def ensure_inventory(tries=3):
+    """Make sure the inventory is showing (hopping opens the world list, for one).
+    Escape is your inventory key; F1 first if Escape alone didn't do it. Returns True
+    once it's showing."""
+    for attempt in range(tries):
+        if inventory_tab_open():
+            return True
+        focus_game()
+        say('Inventory not showing - opening it')
+        log_event('inventory_hidden', attempt + 1)
+        if attempt == 0:
+            pyautogui.press('escape')
+            time.sleep(human_wait(0.5, 0.3, lo=0.3, hi=1.2, mood=False))
+        else:
+            open_inventory()
+    return inventory_tab_open()
+
+
+def open_inventory():
+    """The inventory is closed after logging in. Your keybinds: F1 opens another tab, then
+    Escape opens the inventory. Pressing F1 first means Escape can't accidentally close an
+    inventory that was already open."""
+    focus_game()
+    pyautogui.press('f1')
+    time.sleep(human_wait(0.35, 0.35, lo=0.15, hi=1.0, mood=False))
+    pyautogui.press('escape')
+    time.sleep(human_wait(0.5, 0.3, lo=0.3, hi=1.2, mood=False))
+    say('Opened the inventory (F1, then Escape)')
+
+
+SWITCH_WORLD_SPOT = (360, 472, 292, 318)     # "Switch World" on the members-world message
+# World list (measured on your screenshot): two columns of 21 rows, 19px apart from y=87.
+# Free worlds have a silver number badge, members worlds a gold one.
+WORLD_ROWS_Y0, WORLD_ROW_H, WORLD_ROWS = 87, 19, 21
+WORLD_COLS = [  # (badge x1, badge x2, click x1, click x2) per column
+    (38, 62, 130, 290),
+    (317, 341, 405, 570),
+]
+
+
+def free_world_rows():
+    """Clickable spots (x1, x2, y1, y2) of the free worlds showing in the world list."""
+    shot = np.array(pyautogui.screenshot(region=(0, 0, 600, WORLD_ROWS_Y0 + WORLD_ROW_H * WORLD_ROWS)).convert('RGB')).astype(int)
+    spots = []
+    for bx1, bx2, cx1, cx2 in WORLD_COLS:
+        for k in range(WORLD_ROWS):
+            y = WORLD_ROWS_Y0 + WORLD_ROW_H * k
+            badge = shot[y - 5:y + 5, bx1:bx2]
+            colour = (badge.max(axis=2) - badge.min(axis=2)).mean()   # gold ~40, silver ~0
+            if colour < 15 and badge.mean() > 50:
+                spots.append((cx1, cx2, y - 5, y + 5))
+    return spots
+
+
+def switch_to_free_world():
+    """Free account on a members world: 'Switch World', pick a free world from the list.
+    Returns True once back on the login screen."""
+    say('Members world with a free account - switching to a free world')
+    log_event('members_world')
+    hwait(1.0, 0.5, lo=0.4, hi=3.0)                     # read the message
+    move_mouse(*SWITCH_WORLD_SPOT, click=True)
+    if not wait_for(lambda: game_state() == 'world_select', timeout=6, poll=(0.4, 0.7)):
+        say('World list did not open')
+        return False
+    hwait(1.2, 0.5, lo=0.5, hi=4.0)                     # look over the list
+    spots = free_world_rows()
+    if not spots:
+        say('No free worlds on this page of the list')
+        _save_unknown_screen('no_free_world')
+        return False
+    spot = random.choice(spots)
+    move_mouse(*spot, click=True)
+    log_event('free_world_picked', detail=str(spot))
+    return wait_for(lambda: game_state() in ('login', 'welcome'), timeout=8, poll=(0.4, 0.7))
+
+
+def login():
+    """From the login screen: 'Play Now', then 'CLICK HERE TO PLAY'. Returns True once
+    back in the game."""
+    for attempt in range(5):
+        state = game_state()
+        if state in ('in_game', 'logout_panel'):
+            return True
+        if state in ('login_message', 'login_failed'):
+            return False                              # ensure_logged_in() deals with messages
+        if state in ('members_world', 'world_select'):
+            if state == 'world_select' or switch_to_free_world():
+                if game_state() == 'world_select':      # e.g. opened by hand: pick a free world
+                    spots = free_world_rows()
+                    if spots:
+                        move_mouse(*random.choice(spots), click=True)
+                        wait_for(lambda: game_state() in ('login', 'welcome'), timeout=8, poll=(0.4, 0.7))
+            continue
+        if state == 'login':
+            remember_account()                       # whose bank PIN to use later
+            say('Logging in (Play Now)')
+            move_mouse(*PLAY_NOW_SPOT, click=True)
+            if not wait_for(lambda: game_state() in ('welcome', 'in_game', 'members_world'),
+                            timeout=25, poll=(0.5, 1.0)):
+                say('Welcome screen did not appear - trying again')
+                continue
+            state = game_state()
+            if state == 'members_world':
+                continue                              # handled at the top of the loop
+        if state == 'welcome':
+            hwait(1.2, 0.5, lo=0.5, hi=4.0)          # glance at the welcome screen
+            move_mouse(*CLICK_TO_PLAY_SPOT, click=True)
+            if wait_for(lambda: game_state() in ('in_game', 'logout_panel'), timeout=15, poll=(0.4, 0.8)):
+                hwait(1.5, 0.4, lo=0.8, hi=4.0)      # let the game finish loading
+                open_inventory()
+                say('Logged in')
+                log_event('login')
+                reset_camera()                       # same view every login (if a zoom is set)
+                return True
+            say('Game did not load after the welcome screen - trying again')
+            continue
+        if state == 'unknown':
+            say('Not on a screen I recognise - waiting a moment')
+            time.sleep(random.uniform(3, 6))
+    _save_unknown_screen('login_failed')
+    log_event('login_failed')
+    return False
+
+
+# =====================================================================
+#  HUMAN-LIKE MOUSE
+# =====================================================================
+
+def _gauss_in_range(lo, hi):
+    """Point in [lo, hi) that clusters toward the centre instead of being flat."""
+    if hi - lo < 2:
+        return (lo + hi) / 2
+    v = random.gauss((lo + hi) / 2, (hi - lo) / 5)
+    return min(max(v, lo), hi - 1)
+
+
+def gauss_point(cx, cy, w, h):
+    """Centre-weighted point inside a w x h box centred on (cx, cy)."""
+    return (_gauss_in_range(cx - w / 2, cx + w / 2),
+            _gauss_in_range(cy - h / 2, cy + h / 2))
+
+
+MOVE_SPEED_SCALE = 1.9   # from your recording: your aimed moves took ~1.6-2.2x as long (1.0 = old speed)
+
+
+def _move_duration(dist, min_wait=.15, max_wait=.45):
+    """
+    Fitts-style: short hops are quick, long sweeps slower. The caller's
+    min_wait/max_wait range is what a ~300px move takes.
+    """
+    scale = math.log2(1 + dist / 40) / math.log2(1 + 300 / 40)
+    d = random.uniform(min_wait, max_wait) * scale * MOOD.step() * MOVE_SPEED_SCALE
+    return min(max(d, 0.06), 1.6)
+
+
+def _bezier_move(tx, ty, duration=None, min_wait=.15, max_wait=.45):
+    """Curved, eased, slightly noisy path from the current cursor position to (tx, ty)."""
+    sx, sy = pyautogui.position()
+    dist = math.hypot(tx - sx, ty - sy)
+    if dist < 1:
+        return
+    if duration is None:
+        duration = _move_duration(dist, min_wait, max_wait)
+
+    # Two control points pushed sideways off the straight line -> natural arc
+    nx, ny = -(ty - sy) / dist, (tx - sx) / dist
+    bow = random.gauss(0, 0.30) * dist   # how much the path bends (recording: path 1.07x a straight line)
+    c1x = sx + (tx - sx) * random.uniform(.2, .4) + nx * bow * random.uniform(.6, 1.2)
+    c1y = sy + (ty - sy) * random.uniform(.2, .4) + ny * bow * random.uniform(.6, 1.2)
+    c2x = sx + (tx - sx) * random.uniform(.6, .8) + nx * bow * random.uniform(.3, .9)
+    c2y = sy + (ty - sy) * random.uniform(.6, .8) + ny * bow * random.uniform(.3, .9)
+
+    steps = max(6, int(duration * random.uniform(80, 120)))   # ~100 updates/sec
+    t0 = time.perf_counter()
+    for i in range(1, steps + 1):
+        u = i / steps
+        s = u * u * u * (10 - 15 * u + 6 * u * u)              # minimum-jerk easing: slow start/end
+        x = (1-s)**3*sx + 3*(1-s)**2*s*c1x + 3*(1-s)*s**2*c2x + s**3*tx
+        y = (1-s)**3*sy + 3*(1-s)**2*s*c1y + 3*(1-s)*s**2*c2y + s**3*ty
+        shake = 0.8 * (1 - u)                                  # tremor that fades on arrival
+        pyautogui.moveTo(round(x + random.uniform(-shake, shake)),
+                         round(y + random.uniform(-shake, shake)), _pause=False)
+        delay = t0 + duration * i / steps - time.perf_counter()
+        if delay > 0:
+            time.sleep(delay)
+    pyautogui.moveTo(round(tx), round(ty), _pause=False)
+
+
+OVERSHOOT_CHANCE = 0.30   # from your recording: 29% of longer moves overshoot and correct
+
+
+def human_move(tx, ty, min_wait=.15, max_wait=.45):
+    """Curved path; on longer moves, sometimes overshoot slightly then correct."""
+    sx, sy = pyautogui.position()
+    dist = math.hypot(tx - sx, ty - sy)
+    if dist > 120 and random.random() < OVERSHOOT_CHANCE:
+        over = random.uniform(0.03, 0.08)
+        ox = tx + (tx - sx) * over + random.gauss(0, 3)
+        oy = ty + (ty - sy) * over + random.gauss(0, 3)
+        _bezier_move(ox, oy, min_wait=min_wait, max_wait=max_wait)
+        time.sleep(human_wait(0.04, 0.5, lo=0.0, hi=0.2, mood=False))
+        _bezier_move(tx, ty, duration=random.uniform(0.1, 0.22) * MOVE_SPEED_SCALE / 1.5)
+    else:
+        _bezier_move(tx, ty, min_wait=min_wait, max_wait=max_wait)
+
+
+def human_click(button='left'):
+    """Short settle, then press/release with a varied hold time."""
+    time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.3, mood=False))
+    pyautogui.mouseDown(button=button, _pause=False)
+    time.sleep(human_wait(0.091, 0.13, lo=0.06, hi=0.15, mood=False))   # recording: 74-108ms
+    pyautogui.mouseUp(button=button, _pause=False)
+
+
+def move_mouse(x1, x2, y1, y2, click=False, type='left', min_wait=.15, max_wait=.45):
+    """Drop-in replacement: same arguments as before."""
+    human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2), min_wait, max_wait)
+    if click and type == 'left':
+        human_click('left')
+    if click and type == 'right':
+        human_click('right')
+    if click and type == 'drop':
+        pyautogui.keyDown('shift')
+        time.sleep(human_wait(0.05, 0.3, lo=0.02, hi=0.15, mood=False))
+        human_click('left')
+        pyautogui.keyUp('shift')
+
+
+def move_mouse_alt(x1, y1, x2, y2, click=False, type='left', min_wait=.15, max_wait=.45):
+    """Drop-in replacement (note the different argument order)."""
+    move_mouse(x1, x2, y1, y2, click=click, type=type, min_wait=min_wait, max_wait=max_wait)
+
+
+def click_client(x, y, jitter=0, move_dur=(0.001, 0.002)):
+    """
+    Drop-in replacement. The old near-zero move_dur teleported the cursor;
+    tiny values are now ignored and a normal human speed is used instead.
+    """
+    x0, y0 = get_client_origin()
+    dx, dy = gauss_point(0, 0, 2 * jitter, 2 * jitter) if jitter else (0, 0)
+    lo, hi = move_dur
+    if hi < 0.05:
+        lo, hi = .15, .45
+    human_move(x0 + x + dx, y0 + y + dy, lo, hi)
+    human_click('left')
+
+
+def pick_point_in_contour(c, shape):
+    """
+    Centre-weighted random point guaranteed to be inside the blob
+    (and a couple of pixels away from its edge when the blob is big enough).
+    """
+    filled = np.zeros(shape[:2], np.uint8)
+    cv2.drawContours(filled, [c], -1, 255, thickness=-1)
+    inner = cv2.erode(filled, np.ones((5, 5), np.uint8))
+    if cv2.countNonZero(inner) > 0:
+        filled = inner
+    M = cv2.moments(filled, binaryImage=True)
+    x, y, w, h = cv2.boundingRect(c)
+    if M["m00"] == 0:
+        return x + w // 2, y + h // 2
+    cx, cy = M["m10"] / M["m00"], M["m01"] / M["m00"]
+    for _ in range(25):
+        px = int(round(random.gauss(cx, w / 6)))
+        py = int(round(random.gauss(cy, h / 6)))
+        if 0 <= py < filled.shape[0] and 0 <= px < filled.shape[1] and filled[py, px]:
+            return px, py
+    ys, xs = np.nonzero(filled)
+    i = int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2))
+    return int(xs[i]), int(ys[i])
 
 def region_around_match(template_name: str, threshold: float = 0.70, pad: int = 25, debug: bool = False):
     """
@@ -439,22 +1270,43 @@ def click_image(
         "targets": targets,
     }
 
+def human_type(text):
+    """Type text with uneven gaps between keys (a steady 30ms per key looks scripted).
+    A short pause after a space, like glancing at what comes next."""
+    for i, ch in enumerate(text):
+        pyautogui.write(ch, _pause=False)
+        if i < len(text) - 1:
+            gap = human_wait(0.11, 0.35, lo=0.05, hi=0.4, mood=False)
+            if ch == ' ':
+                gap += human_wait(0.15, 0.6, lo=0.0, hi=0.8, mood=False)
+            time.sleep(gap)
+
+
 def hop_worlds(world = None):
-    current = world
+    """Hop to a random world from `worlds` (never `world`, the one we're on) with the
+    RuneLite ::hop command. Returns the new world."""
     new_world = world
-    while current == new_world:
-        r = random.randint(0, len(worlds) - 1)
-        new_world = worlds[r]
-    pyautogui.hotkey('ctrl', 'backspace')
-    hopmsg = '::hop ' + str(new_world)
-    pyautogui.typewrite(hopmsg, .03)
-    pyautogui.press('enter')
+    while new_world == world:
+        new_world = random.choice(worlds)
+    focus_game()
+    pyautogui.keyDown('ctrl', _pause=False)                      # clear anything half-typed
+    time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.25, mood=False))
+    pyautogui.press('backspace', _pause=False)
+    time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.2, mood=False))
+    pyautogui.keyUp('ctrl', _pause=False)
+    time.sleep(human_wait(0.2, 0.4, lo=0.08, hi=0.6, mood=False))
+    human_type('::hop ' + str(new_world))
+    time.sleep(human_wait(0.25, 0.5, lo=0.08, hi=1.0, mood=False))  # check it, then Enter
+    pyautogui.press('enter', _pause=False)
+    log_event('hop', new_world)
+    say(f'Hopping to world {new_world}')
+    return new_world
 
 def screen_Image(left=0, top = 0, right=800, bottom=800, name='screenshot.png'):  # Takes image and gives a name
     # print('Starting screen_image')
     myScreenshot = ImageGrab.grab(bbox=(left, top, right, bottom))
     # print('About to screen_image: ', name)
-    myScreenshot.save('C:/Users/Zlswo/PycharmProjects/osrs_master/images/' + name)
+    myScreenshot.save('images/' + name)
     # print(f"Screenshot size: {myScreenshot.size}")
     # print(f"Saving region: left={left}, top={top}, right={right}, bottom={bottom}")
     assert 0 <= left < right, "Invalid horizontal coordinates"
@@ -477,23 +1329,27 @@ def safe_open(image, png):
         return image
     return image
 
-def random_wait(a=.1, b=.3):
-    c = random.uniform(a, b)
-    time.sleep(c)
+def hwait(median=0.9, sigma=0.35, lo=0.05, hi=8.0):
+    """Human-like wait: sleeps, and returns how long it slept."""
+    t = human_wait(median, sigma, lo, hi)
+    time.sleep(t)
+    return t
 
 def Image_count(object, image='inventshot.png', threshold=0.8,
                 left=624, top=465, right=814, bottom=737,
                 retries=5, retry_sleep=0.05, pad=2):
-
-    screen_Image(left, top, right, bottom, image)
-
-    # Minimal retry (not safe_open, just basic robustness)
+    """How many times images/<object> appears in a screen area.
+    The screenshot is used straight from memory. It used to be saved to images/<image>
+    and read back, and that read sometimes failed or got a stale file (a run died with
+    the bank open while this said 'closed'). <image> is now only kept for old callers."""
     img_rgb = None
     for _ in range(retries):
-        img_rgb = cv2.imread('images/' + image)
-        if img_rgb is not None:
+        try:
+            shot = ImageGrab.grab(bbox=(left, top, right, bottom))
+            img_rgb = cv2.cvtColor(np.asarray(shot.convert('RGB')), cv2.COLOR_RGB2BGR)
             break
-        time.sleep(retry_sleep)
+        except Exception:
+            time.sleep(retry_sleep)
     if img_rgb is None:
         return 0
 
@@ -544,36 +1400,6 @@ def Image_count_bkp(object, image = 'inventshot.png', threshold=0.8, left=624, t
 def clamp255(x):
     return max(0, min(255, int(x)))
 
-def move_mouse(x1, x2, y1, y2, click=False, type='left', min_wait = .15, max_wait = .45):
-    b = random.uniform(min_wait, max_wait)
-    x_move = random.randrange(x1, x2) # - 4
-    y_move = random.randrange(y1, y2) # - 4
-    pyautogui.moveTo(x_move, y_move, duration=b)
-    # print("Requested position:", (x_move, y_move))
-    # print("Actual position:", pyautogui.position())
-    # print("Win32 position:", win32gui.GetCursorPos())
-    if click and type == 'left':
-        pyautogui.click()
-    if click and type == 'right':
-        pyautogui.rightClick()
-    if click and type == 'drop':
-        pyautogui.keyDown('shift')
-        pyautogui.click()
-        pyautogui.keyUp('shift')
-
-def move_mouse_alt(x1, y1, x2, y2, click=False, type='left', min_wait = .15, max_wait = .45):
-    b = random.uniform(min_wait, max_wait)
-    x_move = random.randrange(x1, x2) # - 4
-    y_move = random.randrange(y1, y2) # - 4
-    pyautogui.moveTo(x_move, y_move, duration=b)
-    if click and type == 'left':
-        pyautogui.click()
-    if click and type == 'right':
-        pyautogui.rightClick()
-    if click and type == 'drop':
-        pyautogui.keyDown('shift')
-        pyautogui.click()
-        pyautogui.keyUp('shift')
 
 def click_color_bgr_in_region(
     target_bgr=(255,173,0),          # teal in BGR (FF00ADFF -> ARGB -> BGR)
@@ -585,11 +1411,13 @@ def click_color_bgr_in_region(
     post_click_sleep=(0.01, 0.011),
     debug=False,
     use_hsv=True,
-    click = True
-        # set True if BGR path is flaky
+    click = True,
+    dark_ok=False
 ):
     """
     Find a blob of the target color in the region and click its centroid.
+    dark_ok: also match darker shades of the same colour (where two highlights
+    overlap, the outline comes out darker).
     Returns (ok: bool, info: dict). Writes dbg images when debug=True.
     """
     ensure_client_foreground()
@@ -611,6 +1439,8 @@ def click_color_bgr_in_region(
             h_lo, h_hi = tH - h_tol, tH + h_tol
             s_lo, s_hi = max(0, tS - s_tol), min(255, tS + s_tol)
             v_lo, v_hi = max(0, tV - v_tol), min(255, tV + v_tol)
+            if dark_ok:
+                v_lo = min(v_lo, int(tV * 0.45))   # e.g. yellow (0,255,255) -> (4,143,143) still matches
 
             img_hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
             if h_lo < 0:
@@ -687,7 +1517,7 @@ def click_color_bgr_in_region(
         x, y, w, h = cv2.boundingRect(c)
         last_info["bbox"] = (x, y, w, h)
         area = float(cv2.contourArea(c))
-        last_info = {"attempt": attempt+1, "area": area, "found": len(cnts)}
+        last_info = {"attempt": attempt+1, "area": area, "found": len(cnts), "bbox": (x, y, w, h)}
 
         # Compute click point (moments with robust fallback)
         if area < float(min_area):
@@ -700,14 +1530,7 @@ def click_color_bgr_in_region(
             cx = int(np.mean(nz[:, 0, 0]))
             cy = int(np.mean(nz[:, 0, 1]))
         else:
-            M = cv2.moments(c)
-            if M["m00"] == 0:
-                x, y, w, h = cv2.boundingRect(c)
-                cx = x + w // 2
-                cy = y + h // 2
-            else:
-                cx = int(M["m10"] / M["m00"])
-                cy = int(M["m01"] / M["m00"])
+            cx, cy = pick_point_in_contour(c, mask.shape)
 
         rel_x = cx + (0 if region is None else region[0])
         rel_y = cy + (0 if region is None else region[1])
@@ -716,7 +1539,7 @@ def click_color_bgr_in_region(
             print(f"[color] click @ client-rel [{rel_x}, {rel_y}] area={area:.1f} found={len(cnts)}")
 
         if click:
-            click_client(rel_x, rel_y, jitter=0, move_dur=(.0001, .0002))
+            click_client(rel_x, rel_y)
         # time.sleep(random.uniform(*post_click_sleep))
 
         last_info["click_x"] = rel_x
@@ -1012,3 +1835,2026 @@ def expanding_color_search(color=BLUE_BGR, min_clicks = 1, max_clicks = 3):
         else:
             print('Did not find color in Search:', i, ',', region)
     return False
+
+
+# =====================================================================
+#  SHARED SCRIPT HELPERS (banking, inventory slots, processing waits)
+#  Used by AIO_Crafting.py and AIO_processing.py
+# =====================================================================
+
+TICK = 0.6  # seconds per game tick
+
+# Each session leans toward one way of closing the bank, like a real habit
+CLOSE_HABIT = 'escape' if random.random() < 0.7 else 'x'
+
+
+def pick_inv_slot(slots, label=''):
+    """First slot is the habit (~75%); otherwise a safe slot, preferring ones near the habit."""
+    habit = slots[0]
+    if len(slots) == 1 or random.random() < 0.75:
+        slot = habit
+    else:
+        others = slots[1:]
+
+        def grid_dist(a, b):  # inventory is 4 columns wide
+            return abs(a % 4 - b % 4) + abs(a // 4 - b // 4)
+
+        weights = [1 / grid_dist(habit, o) for o in others]
+        slot = random.choices(others, weights=weights)[0]
+    log_event('slot_pick', slot, label)
+    return slot
+
+
+def drift_toward_color(target_bgr, region=SEARCH_REGION, onto=False, dark_ok=False):
+    """Pre-move toward a highlighted object, getting ready for the next click.
+    onto=True: hover right on it (a point inside the highlight), like waiting on the
+    banker when you're paying attention. Otherwise stop loosely short of it."""
+    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, max_tries=1,
+                                         dark_ok=dark_ok)
+    if not ok or 'click_x' not in info:
+        return False
+    x0, y0 = get_client_origin()
+    tx, ty = x0 + info['click_x'], y0 + info['click_y']
+    if onto:
+        human_move(tx, ty)
+        log_event('drift', detail='onto')
+        return True
+    cx, cy = pyautogui.position()
+    frac = random.uniform(0.6, 0.95)  # stop short of the target, not on it
+    human_move(cx + (tx - cx) * frac + random.gauss(0, 20),
+               cy + (ty - cy) * frac + random.gauss(0, 15), .25, .6)
+    log_event('drift')
+    return False
+
+
+def close_bank(habit_rate=0.8):
+    """Close the bank with this session's habit (Escape or the X) most of the time."""
+    if random.random() < habit_rate:
+        method = CLOSE_HABIT
+    else:
+        method = 'x' if CLOSE_HABIT == 'escape' else 'escape'
+    if method == 'escape':
+        focus_game()
+        pyautogui.press('escape')
+    else:
+        move_mouse(*special_spots["BANK_CLOSE_X"], click=True)
+    log_event('close_bank', detail=method)
+    say(f'Closed bank ({"Escape" if method == "escape" else "X button"})')
+
+
+# ---------------------------------------------------------------- session habits
+# Multi-click habit: how many times you click things where extra clicks are harmless.
+# Base: usually 2-3, sometimes 1, rarely 4. Each session leans a little differently.
+_SPAM_BASE = {1: 15, 2: 50, 3: 30, 4: 5}
+SPAM_WEIGHTS = {n: w * random.uniform(0.6, 1.4) for n, w in _SPAM_BASE.items()}
+
+# Space-bar habit: sometimes pressed 2-3 times (extra presses are harmless).
+_SPACE_BASE = {1: 42, 2: 32, 3: 26}   # from your recording
+SPACE_WEIGHTS = {n: w * random.uniform(0.6, 1.4) for n, w in _SPACE_BASE.items()}
+
+# Chance that an eligible click misses first (harmless spots only), varied per session
+MISCLICK_RATE = 0.03 * random.uniform(0.6, 1.4)
+
+
+def describe_habits():
+    total = sum(SPAM_WEIGHTS.values())
+    spam = ', '.join(f'{n}x {w / total:.0%}' for n, w in SPAM_WEIGHTS.items())
+    total = sum(SPACE_WEIGHTS.values())
+    space = ', '.join(f'{n}x {w / total:.0%}' for n, w in SPACE_WEIGHTS.items())
+    return (f'close bank mostly with {CLOSE_HABIT}; multi-click {spam}; space {space}; '
+            f'misclick rate {MISCLICK_RATE:.1%}; drop order {_DROP_HABIT.replace("_", " ")}; '
+            f'{describe_screens()}')
+
+
+def _press(button='left'):
+    """One quick press/release with a varied hold time (no settle pause)."""
+    pyautogui.mouseDown(button=button, _pause=False)
+    time.sleep(human_wait(0.091, 0.13, lo=0.06, hi=0.15, mood=False))
+    pyautogui.mouseUp(button=button, _pause=False)
+
+
+def spam_click(label='', stop_when=None):
+    """Click where the mouse is, 1-4 times by habit, with a little hand wobble.
+    Repeat clicks come about 110-175ms apart, press to press (recording: median 143ms).
+    Only use where extra clicks are harmless
+    (banker, deposit-all, processor when no item is selected).
+    stop_when: checked before each extra click; True stops clicking (e.g. the bank
+    window has appeared, so more clicks would land on whatever is under the mouse in it)."""
+    n = random.choices(list(SPAM_WEIGHTS), weights=list(SPAM_WEIGHTS.values()))[0]
+    if n == 1:
+        human_click()
+        return 1
+    time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.3, mood=False))   # settle on the target
+    done = 0
+    for i in range(n):
+        if i and stop_when is not None and stop_when():
+            log_event('multi_click_stopped', i, label)
+            break
+        done += 1
+        interval = human_wait(0.143, 0.15, lo=0.10, hi=0.20, mood=False)  # press-to-press
+        hold = min(human_wait(0.085, 0.15, lo=0.05, hi=0.13, mood=False), interval - 0.035)
+        pyautogui.mouseDown(_pause=False)
+        time.sleep(hold)
+        pyautogui.mouseUp(_pause=False)
+        if i < n - 1:
+            if random.random() < 0.6:
+                x, y = pyautogui.position()
+                pyautogui.moveTo(round(x + random.gauss(0, 1.2)), round(y + random.gauss(0, 1.2)), _pause=False)
+            time.sleep(max(0.0, interval - hold - 0.02))   # ~20ms goes on the stop check
+    log_event('multi_click', done, label)
+    return done
+
+
+def press_space(label='make'):
+    """Press space 1-3 times by habit. Repeats are about 210-280ms apart and each press
+    is held ~130ms (from your recording). Extra presses are harmless (at most a space
+    typed in the chat box, never sent)."""
+    focus_game()
+    n = random.choices(list(SPACE_WEIGHTS), weights=list(SPACE_WEIGHTS.values()))[0]
+    for i in range(n):
+        interval = human_wait(0.24, 0.12, lo=0.19, hi=0.31, mood=False)    # press-to-press
+        hold = min(human_wait(0.128, 0.2, lo=0.08, hi=0.2, mood=False), interval - 0.05)
+        pyautogui.keyDown('space', _pause=False)
+        time.sleep(hold)
+        pyautogui.keyUp('space', _pause=False)
+        if i < n - 1:
+            time.sleep(interval - hold)
+    if n > 1:
+        log_event('multi_space', n, label)
+    say(f'Pressed space' + (f' x{n}' if n > 1 else ''))
+    return n
+
+
+def _notice_miss():
+    """The short pause before a person corrects a misclick."""
+    time.sleep(human_wait(0.25, 0.35, lo=0.12, hi=0.8, mood=False))
+
+
+# ---------------------------------------------------------------- misclick safe spots
+# Gap misclicks land between two items, so they must be measured precisely: your
+# bank_spots / inventory_spots boxes cover the bulk of each item, not its full
+# clickable area. Until these are measured from a screenshot they stay None, and
+# those misclicks are switched off (nothing is clicked that could grab an item).
+BANK_GAP_X = [163.5, 211.5, 259.5, 307.5]   # measured in-game by calibrate_gaps.py
+INV_GAP_X = [679.5, 721.5, 763.5]          # measured in-game by calibrate_gaps.py
+# Safe spots next to deposit-inventory, (x1, x2, y1, y2). A miss that clips the button just
+# deposits anyway. Never beside it: the worn-items button is on the right.
+DEPOSIT_MISS_ZONES = [(475, 506, 638, 641),   # just below the button
+                      (497, 506, 596, 599)]   # just above, right of the 8th bank column only
+
+
+def _gap_point(spots, index, gap_xs):
+    """A point in a measured gap just left or right of spot `index` (same row).
+    Returns None if gaps aren't measured or there's no gap beside this spot."""
+    if not gap_xs:
+        return None
+    x1, x2, y1, y2 = spots[index]
+    cx = (x1 + x2) / 2
+    near = [g for g in gap_xs if abs(g - cx) < 40]     # the gap on each side of this item
+    if not near:
+        return None
+    gx = random.choice(near) + random.uniform(-1.0, 1.0)
+    gy = random.uniform(y1, y2)
+    return gx, gy
+
+
+def _point_outside_bbox(bbox, region, x0, y0):
+    """A floor point just outside a highlighted object's outline (absolute screen coords)."""
+    bx, by, bw, bh = bbox
+    rx, ry = (region[0], region[1]) if region is not None else (0, 0)
+    side = random.choice(['left', 'right', 'top', 'bottom'])
+    gap = random.uniform(6, 18)
+    if side == 'left':
+        px, py = bx - gap, by + random.uniform(0, bh)
+    elif side == 'right':
+        px, py = bx + bw + gap, by + random.uniform(0, bh)
+    elif side == 'top':
+        px, py = bx + random.uniform(0, bw), by - gap
+    else:
+        px, py = bx + random.uniform(0, bw), by + bh + gap
+    return x0 + rx + px, y0 + ry + py
+
+
+def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label='', dark_ok=False,
+                 stop_when=None):
+    """
+    Find a highlighted object, move to it and click it.
+    spam: click 1-4 times by habit.  miss: sometimes click the floor just beside it
+    first (you may take a step), then re-find it and click it properly. Beside a banker
+    that can hit a GE clerk: open_bank closes the GE window if that happens.
+    dark_ok: also match darker shades (overlapping highlights).
+    Returns False if the object wasn't found.
+    """
+    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
+    if not ok or 'click_x' not in info:
+        return False
+    x0, y0 = get_client_origin()
+
+    if miss and 'bbox' in info and random.random() < MISCLICK_RATE:
+        mx, my = _point_outside_bbox(info['bbox'], region, x0, y0)
+        human_move(mx, my)
+        human_click()
+        log_event('misclick', detail=f'{label} (floor beside it)')
+        _notice_miss()
+        ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
+        if not ok or 'click_x' not in info:
+            return False
+
+    human_move(x0 + info['click_x'], y0 + info['click_y'])
+    if spam:
+        n = spam_click(label, stop_when=stop_when)
+    else:
+        human_click()
+        n = 1
+    say(f'Clicked {label}' + (f' x{n}' if n > 1 else ''))
+    return True
+
+
+def click_inv_item(slots, label=''):
+    """Click an inventory item when nothing is selected. Sometimes misses into the gap
+    beside it first (harmless with nothing selected), then corrects."""
+    slot = pick_inv_slot(slots, label)
+    if random.random() < MISCLICK_RATE:
+        gap = _gap_point(inventory_spots, slot, INV_GAP_X)
+        if gap:
+            human_move(*gap)
+            human_click()
+            log_event('misclick', detail=f'{label} (gap)')
+            _notice_miss()
+    move_mouse(*inventory_spots[slot], click=True)
+    return slot
+
+
+def select_inv_item(slots, label=''):
+    """Select ("Use") one inventory item and check it really got selected (white outline),
+    re-clicking if not. Returns the slot, or None if it wouldn't select."""
+    if not ensure_inventory():           # a closed inventory = clicking the game floor
+        return None
+    clear_selection()
+    slot = click_inv_item(slots, label)
+    for _ in range(2):
+        if _wait_selected(slot):
+            return slot
+        say(f'{label}: slot {slot} did not get selected - trying again')
+        log_event('select_retry', slot, label)
+        clear_selection()
+        move_mouse(*inventory_spots[slot], click=True)
+    if _wait_selected(slot):
+        return slot
+    log_event('select_failed', slot, label)
+    clear_selection()
+    return None
+
+
+def use_item_on_item(slots_a, slots_b, label=''):
+    """
+    Use an item from slots_a (a tool or first item) on an item from slots_b, CHECKING the
+    game's response at each step, so a click that didn't land can't leave an item stuck
+    selected:
+      0. if anything is already selected, unselect it first
+      1. click A, and check A shows the white "selected" outline (re-click if not)
+      2. click B, and check the selection is gone (re-click B if A is still selected)
+    The deliberate misclicks (into the gaps between items) still happen, and the same
+    checks make sure they get corrected. Returns (a, b), or None if it didn't work.
+    """
+    if not ensure_inventory():           # a closed inventory = clicking the game floor
+        return None
+    clear_selection()
+    a = pick_inv_slot(slots_a, f'{label} A')
+    b = pick_inv_slot(slots_b, f'{label} B')
+
+    # optional deliberate miss on the first click (nothing selected, so harmless)
+    if random.random() < MISCLICK_RATE:
+        gap = _gap_point(inventory_spots, a, INV_GAP_X)
+        if gap:
+            human_move(*gap)
+            human_click()
+            log_event('misclick', detail=f'{label} A (gap)')
+            _notice_miss()
+            clear_selection()                         # in case the "gap" click hit an item
+
+    # 1. select A
+    for attempt in range(3):
+        move_mouse(*inventory_spots[a], click=True)
+        if _wait_selected(a):
+            break
+        sel = selected_slots()
+        say(f'{label}: slot {a} did not get selected' + (f' (slot {sel[0]} is instead)' if sel else '')
+            + ' - trying again')
+        log_event('select_retry', a, label)
+        clear_selection()
+        time.sleep(human_wait(0.3, 0.3, lo=0.15, hi=0.8, mood=False))
+    else:
+        say(f'{label}: could not select slot {a}')
+        log_event('select_failed', a, label)
+        return None
+    hwait(0.12, 0.4, lo=0.05, hi=0.6)
+
+    # optional deliberate miss on the second click: cancels the selection, so re-select A
+    if random.random() < MISCLICK_RATE:
+        gap = _gap_point(inventory_spots, b, INV_GAP_X)
+        if gap:
+            human_move(*gap)
+            human_click()
+            log_event('misclick', detail=f'{label} B (gap, deselects A)')
+            _notice_miss()
+            if not _wait_selected(a, timeout=0.3):
+                clear_selection()
+                move_mouse(*inventory_spots[a], click=True)
+                if not _wait_selected(a):
+                    say(f'{label}: could not re-select slot {a}')
+                    log_event('select_failed', a, label)
+                    clear_selection()
+                    return None
+                hwait(0.12, 0.4, lo=0.05, hi=0.6)
+
+    # 2. use it on B
+    for attempt in range(3):
+        move_mouse(*inventory_spots[b], click=True)
+        if _wait_selected(a, want=False):
+            bx, by = pyautogui.position()
+            say(f'{label}: used slot {a} on slot {b} (clicked at {bx},{by})')
+            return a, b
+        say(f'{label}: click on slot {b} did not take (slot {a} still looks selected) - clicking again')
+        log_event('use_retry', b, label)
+        time.sleep(human_wait(0.3, 0.3, lo=0.15, hi=0.8, mood=False))
+    say(f'{label}: could not use slot {a} on slot {b}')
+    log_event('use_failed', b, label)
+    clear_selection()
+    return None
+
+
+def safety_tile_ok(tile_bgr, retries=2):
+    """True if the safety tile color is on screen. Checks a couple of times so a
+    brief camera move or tooltip doesn't stop the run. Skips the check (returns True)
+    if the bank is open, because the bank window covers the tile."""
+    if bank_is_open():
+        return True
+    for i in range(retries + 1):
+        ok, _ = click_color_bgr_in_region(target_bgr=tile_bgr, region=SEARCH_REGION,
+                                          click=False, max_tries=1)
+        if ok:
+            say('Safety tile OK' if i == 0 else 'Safety tile found on recheck')
+            return True
+        if i < retries:
+            say('Safety tile not seen, rechecking...')
+            time.sleep(random.uniform(1.0, 2.0))
+    log_event('safety_tile_missing')
+    return False
+
+
+BANK_ICON_AREA = (462, 595, 522, 655)   # where icon_check looks (left, top, right, bottom)
+
+
+def _move_clear_of_bank_icon():
+    """Hover tooltips (e.g. 'Deposit inventory') can cover the icon that tells us the
+    bank is open. If the mouse is anywhere near it, move it to the middle of the screen
+    first (no click), so an open bank isn't mistaken for a closed one."""
+    left, top, right, bottom = BANK_ICON_AREA
+    x, y = pyautogui.position()
+    if left - 70 <= x <= right + 70 and top - 70 <= y <= bottom + 70:
+        x0, y0 = get_client_origin()
+        human_move(x0 + random.uniform(160, 420), y0 + random.uniform(200, 460), .25, .6)
+        time.sleep(random.uniform(0.12, 0.25))      # let the tooltip disappear
+
+
+BANK_CLOSE_AREA = (515, 30, 555, 62)     # around the bank's X button (left, top, right, bottom)
+BANK_X_IMAGE = 'bank_close_x.png'         # crop of that X, in images/
+_TEMPLATES = {}
+LAST_BANK_SCORES = {}
+
+
+def _template_score(name, area):
+    """Best match (0-1) of images/<name> inside a client area, straight from a fresh
+    screenshot in memory (no temp file). None if the template file is missing."""
+    if name not in _TEMPLATES:
+        _TEMPLATES[name] = cv2.imread('images/' + name, cv2.IMREAD_GRAYSCALE)
+    template = _TEMPLATES[name]
+    if template is None:
+        return None
+    left, top, right, bottom = area
+    # Screen coordinates, like inventory_spots and the other measured spots (the game
+    # window sits at 0,0). Not get_client_origin(): that adds 30px for the title bar.
+    shot = pyautogui.screenshot(region=(int(left), int(top), int(right - left), int(bottom - top)))
+    gray = cv2.cvtColor(np.array(shot.convert('RGB')), cv2.COLOR_RGB2GRAY)
+    if gray.shape[0] < template.shape[0] or gray.shape[1] < template.shape[1]:
+        return None
+    return float(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED).max())
+
+
+def bank_window_up():
+    """Quick look for the bank's X button (no mouse movement). Used to stop
+    multi-clicking the banker once the bank has opened."""
+    score = _template_score(BANK_X_IMAGE, BANK_CLOSE_AREA)
+    return score is not None and score >= 0.8
+
+
+# Bank tabs (measured on your bank screenshot): cells 40px wide from x=74 ('+' is
+# cell 0, the main tab is 1, your tabs 2-10). Unselected tabs have a light line then a
+# dark line along their bottom edge at y=103/104; the selected tab has neither.
+BANK_TAB_X0, BANK_TAB_W, BANK_TAB_EDGE_Y = 74, 40, 103
+START_TAB = None    # the tab the bank was on at the start (withdrawals rely on it)
+
+
+def bank_selected_tab():
+    """Which bank tab is selected (1 = main tab), or None if it can't tell."""
+    x, y = pyautogui.position()
+    if 60 <= y <= 110 and BANK_TAB_X0 <= x <= BANK_TAB_X0 + 11 * BANK_TAB_W:
+        human_move(random.uniform(160, 420), random.uniform(200, 460), .25, .6)   # off the tabs
+    shot = pyautogui.screenshot(region=(BANK_TAB_X0, BANK_TAB_EDGE_Y, 11 * BANK_TAB_W, 2))
+    px = np.array(shot.convert('RGB')).astype(int).mean(axis=2)
+    selected = []
+    for i in range(1, 11):
+        a, b = i * BANK_TAB_W + 5, i * BANK_TAB_W + 35
+        light, dark = px[0, a:b].mean(), px[1, a:b].mean()
+        if light < 80 and dark > 50:              # no border line: this tab is selected
+            selected.append(i)
+    return selected[0] if len(selected) == 1 else None
+
+
+def bank_tab_spot(i):
+    x1 = BANK_TAB_X0 + i * BANK_TAB_W
+    return (x1 + 9, x1 + 31, 74, 96)
+
+
+def ensure_bank_tab():
+    """Remember which bank tab we start on; if a stray click has since switched tabs,
+    click the original tab again. Returns None, or a reason it couldn't be fixed."""
+    global START_TAB
+    tab = bank_selected_tab()
+    if START_TAB is None:
+        START_TAB = tab
+        if tab is not None:
+            say(f'Bank is on tab {tab} ({"main tab" if tab == 1 else "a custom tab"}) - will keep it there')
+        return None
+    if tab is None or tab == START_TAB:
+        return None
+    say(f'Bank switched to tab {tab} - clicking back to tab {START_TAB}')
+    log_event('bank_tab_fix', tab, f'back to {START_TAB}')
+    for _ in range(2):
+        hwait(0.5, 0.4, lo=0.2, hi=1.5)
+        move_mouse(*bank_tab_spot(START_TAB), click=True)
+        if wait_for(lambda: bank_selected_tab() == START_TAB, timeout=2.5, poll=(0.3, 0.5)):
+            return None
+    return f'bank is on tab {bank_selected_tab()} and clicking tab {START_TAB} did not switch back'
+
+
+def bank_is_open():
+    """True if the bank window is open, after making sure the mouse isn't parked on the
+    icon. Checks the deposit-inventory icon the usual way; if that says no, double-checks
+    both the icon and the bank's X button from a fresh in-memory screenshot (a session
+    once died with the bank open but the usual check saying 'closed' for 30+ seconds)."""
+    _move_clear_of_bank_icon()
+    if icon_check():
+        return True
+    icon = _template_score('empty_all_icon.png', BANK_ICON_AREA)
+    close_x = _template_score(BANK_X_IMAGE, BANK_CLOSE_AREA)
+    LAST_BANK_SCORES.update(icon=icon, close_x=close_x)
+    if (icon is not None and icon >= 0.7) or (close_x is not None and close_x >= 0.8):
+        log_event('bank_check_disagree', round(icon or 0, 2), f'x={round(close_x or 0, 2)}')
+        say('Bank is open (the usual check missed it)')
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- bank PIN
+# Typed with RuneLite's keyboard bank-PIN option. The PIN comes from Windows Credential
+# Manager (bank_pin.py), is only typed when the PIN screen is showing AND the game window
+# has keyboard focus (so digits can never land in chat or another program), is never
+# printed or logged, and after a wrong PIN is never tried again in that run (no lockouts).
+BANK_PIN_IMAGE = 'bank_pin_screen.png'        # "Please enter your PIN using the buttons below."
+BANK_PIN_AREA = (130, 210, 490, 260)
+_PIN_TRIED = [False]
+
+
+def bank_pin_screen():
+    score = _template_score(BANK_PIN_IMAGE, BANK_PIN_AREA)
+    return score is not None and score >= 0.85
+
+
+SEEN_ACCOUNT = [None]
+ACCOUNT_NAME_AREA = (312, 296, 520, 318)     # the name under "Play Now" (same as rotate.py)
+
+
+def read_account_name(where):
+    """The account name as text, from the 'login' screen or the in-game 'chat' box, or None.
+    Uses the spelling of a name already set up on this VM (rotation, bank PIN) if there is one."""
+    try:
+        import glob as _glob
+        import name_reader
+        box = name_reader.LOGIN_AREA if where == 'login' else name_reader.CHAT_AREA
+        read = name_reader.read_login if where == 'login' else name_reader.read_chat
+        left, top, right, bottom = box
+        name = read(np.array(pyautogui.screenshot(
+            region=(left, top, right - left, bottom - top)).convert('RGB')))
+        if not name:
+            return None
+        known = [os.path.splitext(os.path.basename(p))[0] for p in _glob.glob(os.path.join('accounts', '*.png'))]
+        try:
+            import bank_pin
+            known = list(bank_pin.stored_accounts()) + known
+        except (Exception, SystemExit):
+            pass
+        return name_reader.match(name, known) or name
+    except Exception:
+        return None
+
+
+def _seen_account(name):
+    if SEEN_ACCOUNT[0] != name:
+        say(f'Account: {name}')
+        log_event('account', detail=name)
+    SEEN_ACCOUNT[0] = name
+
+
+def remember_account_in_game():
+    """Started while already in the game: the chat box shows the name too. Tries again at the
+    next check while a dialog covers it."""
+    if not os.environ.get('OSRS_ACCOUNT') and not SEEN_ACCOUNT[0]:
+        name = read_account_name('chat')
+        if name:
+            _seen_account(name)
+
+
+def remember_account():
+    """On the Play Now screen: read the account name, so a standalone run knows whose PIN to
+    use. If the text can't be read, compare with accounts/<name>.png ('python rotate.py setup')."""
+    name = read_account_name('login')
+    if name:
+        _seen_account(name)
+        return
+    try:
+        import glob as _glob
+        left, top, right, bottom = ACCOUNT_NAME_AREA
+        crop = cv2.cvtColor(np.array(pyautogui.screenshot(
+            region=(left, top, right - left, bottom - top)).convert('RGB')), cv2.COLOR_RGB2GRAY)
+        best, best_score = None, 0.0
+        for path in _glob.glob(os.path.join('accounts', '*.png')):
+            t = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+            if t is None or t.shape != crop.shape:
+                continue
+            score = float(cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED)[0][0])
+            if score > best_score:
+                best, best_score = os.path.splitext(os.path.basename(path))[0], score
+        if best and best_score >= 0.9:
+            _seen_account(best)
+    except Exception:
+        pass
+
+
+def _game_has_keyboard():
+    try:
+        front = win32gui.GetForegroundWindow()
+        return front == client_window()
+    except Exception:
+        return False
+
+
+def enter_bank_pin():
+    """Type the bank PIN if the PIN screen is up. Returns True once it's accepted."""
+    if not bank_pin_screen():
+        return True
+    if _PIN_TRIED[0]:
+        say('Bank PIN screen again after a try this session - not typing it again')
+        return False
+    try:
+        import bank_pin
+        names = bank_pin.stored_accounts()
+        account = (os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0]
+                   or (names[0] if len(names) == 1 else None))
+        if not account and len(names) > 1:
+            say('Several bank PINs are stored on this PC and I do not know which account this is - '
+                'start the script from the login screen (with accounts/<name>.png saved by '
+                '"python rotate.py setup") so I can read the name')
+        pin = bank_pin.get_pin(account) if account else None
+    except SystemExit:
+        pin = None
+    if not pin:
+        say('Bank PIN screen, but no PIN stored for this account (python bank_pin.py set <account>)')
+        log_event('bank_pin_missing')
+        return False
+    _PIN_TRIED[0] = True
+    say('Entering the bank PIN')
+    log_event('bank_pin')
+    hwait(0.8, 0.4, lo=0.3, hi=2.0)
+    for i, digit in enumerate(pin):
+        focus_game()
+        if not _game_has_keyboard() or not bank_pin_screen():
+            say('Stopped typing the PIN (game lost focus or the PIN screen closed)')
+            log_event('bank_pin_aborted', i)
+            return False
+        pyautogui.press(digit, _pause=False)
+        time.sleep(human_wait(0.45, 0.35, lo=0.2, hi=1.2, mood=False))   # screen updates per digit
+    if wait_for(lambda: not bank_pin_screen(), timeout=4, poll=(0.4, 0.6)):
+        say('Bank PIN accepted')
+        _PIN_TRIED[0] = False                     # a later login (after a break) may ask again
+        return True
+    say('Bank PIN not accepted - not trying again (avoids a lockout)')
+    log_event('bank_pin_rejected')
+    return False
+
+
+# ---------------------------------------------------------------- camera
+# North-facing, top-down, fixed zoom - the view the highlights and spots were set up in.
+# CAMERA_ZOOM = notches scrolled out after zooming fully in, or 'ctrl' to tap Ctrl (RuneLite
+# Camera plugin with Control Function = reset zoom, set to your zoom there); None = leave it.
+CAMERA_ZOOM = None
+COMPASS_SPOT = (657, 669, 46, 58)       # the compass above the minimap: click = face north
+
+
+# Mouse wheel. Windows has several ways to send a wheel turn and some games only react to
+# some of them, so wheel_test.py tries each one, asks you which zoomed, and saves the
+# answer in wheel_method.txt. A real notch is 120 wheel units.
+WHEEL_DELTA = 120
+WHEEL_METHODS = ['mouse_event', 'sendinput', 'pynput', 'postmessage']
+WHEEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_method.txt')
+
+
+def wheel_method():
+    try:
+        with open(WHEEL_FILE, encoding='utf-8') as f:
+            name = f.read().strip()
+        if name in WHEEL_METHODS:
+            return name
+    except OSError:
+        pass
+    return 'mouse_event'
+
+
+def _wheel_once(up, method):
+    delta = WHEEL_DELTA if up else -WHEEL_DELTA
+    if not sys.platform.startswith('win'):
+        pyautogui.scroll(1 if up else -1, _pause=False)
+        return
+    if method == 'mouse_event':
+        import win32api
+        import win32con
+        win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
+    elif method == 'sendinput':
+        import ctypes
+        from ctypes import wintypes
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [('dx', wintypes.LONG), ('dy', wintypes.LONG), ('mouseData', wintypes.DWORD),
+                        ('dwFlags', wintypes.DWORD), ('time', wintypes.DWORD),
+                        ('dwExtraInfo', ctypes.POINTER(ctypes.c_ulong))]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [('type', wintypes.DWORD), ('mi', MOUSEINPUT)]   # mouse input is the largest member
+
+        inp = INPUT(type=0, mi=MOUSEINPUT(0, 0, ctypes.c_uint32(delta).value, 0x0800, 0, None))
+        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    elif method == 'pynput':
+        from pynput.mouse import Controller
+        Controller().scroll(0, 1 if up else -1)
+    elif method == 'postmessage':
+        import win32api
+        import win32gui
+        x, y = pyautogui.position()
+        hwnd = win32gui.WindowFromPoint((x, y))
+        wparam = (delta & 0xFFFF) << 16
+        lparam = ((y & 0xFFFF) << 16) | (x & 0xFFFF)
+        win32api.PostMessage(hwnd, 0x020A, wparam, lparam)          # WM_MOUSEWHEEL
+
+
+def wheel(notches, method=None, gap=(0.015, 0.035)):
+    """Turn the mouse wheel: + zooms in, - zooms out (the mouse must be over the game).
+    One flick: notches come 15-35ms apart, like a finger rolling the wheel."""
+    method = method or wheel_method()
+    for i in range(abs(int(notches))):
+        _wheel_once(notches > 0, method)
+        time.sleep(random.uniform(*gap))
+
+
+def reset_camera(zoom_out=None):
+    """Face north, tilt to top-down, then set the zoom: 'ctrl' taps Ctrl (Camera plugin
+    reset), a number zooms fully in and back out that many notches (default CAMERA_ZOOM).
+    Does nothing when no zoom is set."""
+    zoom_out = CAMERA_ZOOM if zoom_out is None else zoom_out
+    if zoom_out is None:
+        return False
+    say('Setting up the camera (north, top-down, ' +
+        ('Ctrl to reset the zoom)' if zoom_out == 'ctrl' else f'{zoom_out} notches out)'))
+    focus_game()
+    if bank_is_open():                       # scrolling over the bank would scroll the bank
+        close_bank()
+        wait_for(lambda: not bank_is_open(), timeout=2.5, poll=(0.3, 0.5))
+    move_mouse(*COMPASS_SPOT, click=True)                      # face north
+    hwait(0.4, 0.3, lo=0.2, hi=1.0)
+    pyautogui.keyDown('up', _pause=False)                      # tilt all the way up
+    time.sleep(random.uniform(1.6, 2.3))
+    pyautogui.keyUp('up', _pause=False)
+    hwait(0.3, 0.3, lo=0.15, hi=0.8)
+    human_move(random.uniform(180, 420), random.uniform(220, 420))   # over the game view
+    hwait(0.2, 0.3, lo=0.1, hi=0.6)
+    if zoom_out == 'ctrl':                                     # Camera plugin: Ctrl resets the zoom
+        pyautogui.keyDown('ctrl', _pause=False)
+        time.sleep(random.uniform(0.06, 0.14))
+        pyautogui.keyUp('ctrl', _pause=False)
+        log_event('camera_reset', 'ctrl')
+        hwait(0.5, 0.3, lo=0.25, hi=1.2)
+        return True
+    left = random.randint(45, 55)                              # all the way in, in flicks
+    while left > 0:
+        flick = min(left, random.randint(7, 13))
+        wheel(flick)
+        left -= flick
+        time.sleep(human_wait(0.12, 0.4, lo=0.05, hi=0.3, mood=False))   # finger back for the next flick
+    hwait(0.3, 0.3, lo=0.15, hi=0.7)
+    left = zoom_out                                            # then out to the set zoom
+    while left > 0:
+        flick = min(left, random.randint(4, 9))
+        wheel(-flick)
+        left -= flick
+        time.sleep(human_wait(0.15, 0.4, lo=0.06, hi=0.35, mood=False))
+    log_event('camera_reset', zoom_out)
+    hwait(0.5, 0.3, lo=0.25, hi=1.2)
+    return True
+
+
+def close_ge_window():
+    """If the Grand Exchange window is open (e.g. a misclick hit the GE clerk beside the
+    banker), close it with Escape. Only when it's really open: Escape with no window
+    open would close your inventory. Returns True if it closed one."""
+    if not ge_open():
+        return False
+    say('Grand Exchange window is open - closing it')
+    log_event('ge_window_closed')
+    hwait(0.6, 0.4, lo=0.25, hi=2.0)                # "oops"
+    focus_game()
+    pyautogui.press('escape')
+    wait_for(lambda: not ge_open(), timeout=2.5, poll=(0.3, 0.5))
+    hwait(0.4, 0.35, lo=0.2, hi=1.2)
+    return True
+
+
+def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
+    """Click the banker (by habit 1-4 times, rarely missing first) and wait until the
+    bank is open. If it isn't open after all that (or it looked open and then wasn't),
+    click the banker again, like a person would - up to `attempts` rounds. Returns False
+    only if it never opens."""
+    if bank_is_open():
+        return True                                  # already open
+    say('Opening bank')
+    for attempt in range(attempts):
+        if attempt:
+            say(f'Bank still not open - clicking the banker again ({attempt + 1}/{attempts})')
+            close_ge_window()
+            reset_camera()                           # maybe the view changed (zoom / angle)
+            log_event('bank_reopen_try', attempt + 1, ', '.join(
+                f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None))
+            hwait(0.8, 0.4, lo=0.3, hi=2.5)
+        failsafe = 0
+        click_object(bank_bgr, region, spam=True, miss=(attempt == 0), label='banker',
+                     stop_when=bank_window_up)
+        while not bank_is_open() and failsafe < 20:
+            hwait(1.0, 0.3, lo=0.6, hi=2.0)         # poll while walking to the bank
+            failsafe += 1
+            if close_ge_window():                    # a misclick hit the GE clerk next door
+                click_object(bank_bgr, region, spam=True, label='banker', stop_when=bank_window_up)
+                continue
+            if bank_pin_screen():                    # first bank of the session
+                if not enter_bank_pin():
+                    break
+                failsafe = 0
+                continue
+            if failsafe == 10:
+                say('Bank still closed after ~10s, clicking banker again')
+                click_object(bank_bgr, region, spam=True, label='banker retry', stop_when=bank_window_up)
+        hwait(0.6, 0.35, lo=0.3, hi=2.0)            # react to the bank opening
+        # A few looks, not one: a single unlucky reading shouldn't end the run
+        if wait_for(bank_is_open, timeout=3, poll=(0.4, 0.7)):
+            # A banker click still on its way can close the bank for a moment (then it
+            # reopens). Look again a tick later before clicking anything inside it.
+            time.sleep(random.uniform(0.7, 1.0))
+            if bank_is_open() or wait_for(bank_is_open, timeout=2.5, poll=(0.3, 0.5)):
+                say('Bank open')
+                return True
+            log_event('bank_closed_again')
+    path = _save_unknown_screen('bank_failed')
+    scores = ', '.join(f'{k} {v:.2f}' for k, v in LAST_BANK_SCORES.items() if v is not None)
+    log_event('bank_failed', detail=f'{scores}; {path}')
+    return False
+
+
+def _inventory_shot(pad=6):
+    """One screenshot covering all 28 inventory slots plus `pad` pixels around them:
+    (image, left, top)."""
+    xs = [v for s_ in inventory_spots for v in s_[:2]]
+    ys = [v for s_ in inventory_spots for v in s_[2:]]
+    left, top = int(min(xs)) - pad, int(min(ys)) - pad
+    width, height = int(max(xs)) + pad - left, int(max(ys)) + pad - top
+    img = np.array(pyautogui.screenshot(region=(left, top, width, height)).convert('RGB'))
+    return img, left, top
+
+
+def _slots_with(mask, left, top, min_pixels):
+    out = []
+    for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
+        # the full slot (the click box is 5px inside each edge)
+        box = mask[int(y1) - 5 - top:int(y2) + 5 - top, int(x1) - 5 - left:int(x2) + 5 - left]
+        if box.sum() >= min_pixels:
+            out.append(i)
+    return out
+
+
+def occupied_slots():
+    """Inventory slots that hold an item. Every item sprite has a black outline, and the
+    inventory background never gets that dark, so a slot with a handful of near-black
+    pixels is occupied. Only the middle of each slot is checked: big sprites (rings, rune
+    stacks) hang a few pixels into the slot below, which made empty slots look full.
+    Measured on 5 of your screenshots: empty slots 0 such pixels, items 24-170.
+    The mouse pointer has a black outline too and shows in VM screenshots, so the area
+    under it is ignored."""
+    img, left, top = _inventory_shot()
+    dark = img.max(axis=2) < 25
+    mx, my = pyautogui.position()
+    px, py = int(mx) - left, int(my) - top
+    dark[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False   # pointer
+    out = []
+    for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
+        box = dark[int(y1) - 1 - top:int(y2) + 2 - top, int(x1) - 3 - left:int(x2) + 3 - left]
+        if box.sum() >= 8:
+            out.append(i)
+    return out
+
+
+def selected_slots():
+    """Inventory slots whose item is selected ("Use"): the game draws a white outline
+    around it. Unselected items have no pure-white pixels (checked on your screenshots:
+    0 in every slot), so a slot with a white outline stands out clearly.
+    The mouse pointer is white too, and in the VM it shows up in screenshots, so the
+    area under the pointer is ignored (otherwise the item you just clicked looks
+    'selected' because the pointer is sitting on it)."""
+    img, left, top = _inventory_shot()
+    white = img.min(axis=2) >= 235
+    mx, my = pyautogui.position()
+    px, py = int(mx) - left, int(my) - top
+    white[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False   # pointer: hotspot, down-right
+    return _slots_with(white, left, top, 15)
+
+
+def clear_selection(tries=2):
+    """If an item is selected, click an empty gap in the inventory to unselect it
+    (clicking empty space with an item selected cancels it). Returns True if clear."""
+    for _ in range(tries):
+        sel = selected_slots()
+        if not sel:
+            return True
+        say(f'Slot {sel[0]} is still selected - unselecting it')
+        log_event('clear_selection', sel[0])
+        gap = _gap_point(inventory_spots, sel[0], INV_GAP_X)
+        if gap is None:                               # no measured gaps: use it on itself
+            move_mouse(*inventory_spots[sel[0]], click=True)
+        else:
+            human_move(*gap)
+            human_click()
+        time.sleep(human_wait(0.35, 0.3, lo=0.2, hi=0.8, mood=False))
+    return not selected_slots()
+
+
+def _wait_selected(slot, want=True, timeout=1.6):
+    """Wait until `slot` is (want=True) or is no longer (want=False) selected.
+    Starts checking after ~0.25s and allows for the game's up-to-0.6s tick delay."""
+    time.sleep(random.uniform(0.22, 0.3))
+    if want:
+        return wait_for(lambda: slot in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
+    return wait_for(lambda: slot not in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
+
+
+def deposit_all(max_tries=3, keep=()):
+    """Bank must be open. Clicks deposit-all (by habit 1-4 times), then makes sure the
+    inventory really is empty, clicking again if not (e.g. after a missed click).
+    Returns False if it still isn't empty after max_tries. keep: slots that stay put
+    (locked inventory slots, which deposit-all skips) - they don't count as "not empty".
+    Sometimes misclicks first, but only inside DEPOSIT_MISS_ZONES (measured safe spots,
+    never the deposit-worn-items button)."""
+    for attempt in range(max_tries):
+        if not bank_is_open():
+            # With the bank closed, the deposit button's spot is the game floor: clicking
+            # it walks the character away. Open the bank again instead.
+            say('Bank is not open - opening it before depositing')
+            log_event('deposit_bank_closed', attempt + 1)
+            if not open_bank():
+                break
+        _deposit_click(allow_miss=attempt == 0)
+        if wait_for(lambda: not [x for x in occupied_slots() if x not in keep], timeout=2.5, poll=(0.25, 0.45)):
+            return True
+        left = len([x for x in occupied_slots() if x not in keep])
+        if attempt < max_tries - 1:
+            say(f'Inventory not empty after deposit-all ({left} items left) - clicking it again')
+            log_event('deposit_retry', left)
+            hwait(0.5, 0.4, lo=0.2, hi=1.5)
+    say('Could not empty the inventory')
+    log_event('deposit_failed')
+    return False
+
+
+def _deposit_click(allow_miss=True):
+    x1, x2, y1, y2 = special_spots['empty']
+    if allow_miss and random.random() < MISCLICK_RATE:
+        if DEPOSIT_MISS_ZONES:
+            zx1, zx2, zy1, zy2 = random.choice(DEPOSIT_MISS_ZONES)
+            human_move(random.uniform(zx1, zx2), random.uniform(zy1, zy2))
+            human_click()
+            log_event('misclick', detail='deposit-all (safe zone)')
+        else:
+            human_move((x1 + x2) / 2 + random.choice([-1, 1]) * random.uniform(12, 20),
+                       (y1 + y2) / 2 + random.uniform(-6, 6))
+            log_event('near_miss', detail='deposit-all (no click)')
+        _notice_miss()
+    move_mouse(x1, x2, y1, y2)
+    n = spam_click('deposit-all')
+    say('Deposited all' + (f' (x{n})' if n > 1 else ''))
+    hwait(0.3, 0.35, lo=0.15, hi=1.0)
+
+
+def withdraw(bank_slot_list, allow_misses=True):
+    """Bank must be open. Clicks each bank slot once, in order (does not close the bank).
+    Sometimes misses into the gap between two items first. Usually that's corrected right
+    away; sometimes it isn't noticed until after closing the bank (see withdraw_and_close).
+    Returns the slots that were missed and NOT corrected."""
+    say(f'Withdrawing bank slot(s) {bank_slot_list}')
+    missed = []
+    for slot in bank_slot_list:
+        if allow_misses and random.random() < MISCLICK_RATE:
+            gap = _gap_point(bank_spots, slot, BANK_GAP_X)
+            if gap:
+                human_move(*gap)
+                human_click()
+                if random.random() < 0.35:
+                    log_event('misclick', detail=f'bank slot {slot} (gap, not noticed yet)')
+                    missed.append(slot)
+                    hwait(0.25, 0.4, lo=0.08, hi=1.2)
+                    continue
+                log_event('misclick', detail=f'bank slot {slot} (gap)')
+                _notice_miss()
+        move_mouse(*bank_spots[slot], click=True)
+        bx, by = pyautogui.position()
+        log_event('withdraw_click', slot, f'{bx},{by}')
+        hwait(0.25, 0.4, lo=0.08, hi=1.2)
+    hwait(0.3, 0.4, lo=0.1, hi=1.2)
+    return missed
+
+
+# ---------------------------------------------------------------- Withdraw-X
+# Measured on your bank screenshots. The X quantity button is red when selected (~590
+# red pixels; 0 for the others). The right-click menu's "Withdraw-X" line is found by its
+# white/yellow text (the item name is orange), "Enter amount:" by its text.
+BANK_X_BUTTON = (264, 297, 606, 635)
+BANK_X_SPOT = (268, 293, 610, 630)
+MENU_WITHDRAW_X_IMAGE = 'menu_withdraw_x.png'     # mask of "aw-X" (1.0 on the line, <=0.78 others)
+ENTER_AMOUNT_IMAGE = 'enter_amount.png'
+NEED_WITHDRAW_X = [True]        # set X on the first withdraw of a run and after a pause
+
+
+def bank_x_mode():
+    x1, x2, y1, y2 = BANK_X_BUTTON
+    px = np.array(pyautogui.screenshot(region=(x1, y1, x2 - x1, y2 - y1)).convert('RGB')).astype(int)
+    return int(((px[..., 0] > 110) & (px[..., 1] < 60) & (px[..., 2] < 60)).sum()) >= 200
+
+
+def ensure_x_mode():
+    """Make sure the bank's quantity is X (1 / 5 / 10 / All would withdraw the wrong amount)."""
+    if bank_x_mode():
+        return True
+    say('Bank quantity is not X - clicking X')
+    log_event('bank_x_mode')
+    move_mouse(*BANK_X_SPOT, click=True)
+    return wait_for(bank_x_mode, timeout=2.5, poll=(0.3, 0.5))
+
+
+def enter_amount_prompt():
+    score = _template_score(ENTER_AMOUNT_IMAGE, CHATBOX_REGION)
+    return score is not None and score >= 0.85
+
+
+def _menu_withdraw_x_point():
+    """Screen point on the 'Withdraw-X' line of an open right-click menu, or None."""
+    t = _TEMPLATES.get('menu_x')
+    if t is None:
+        t = cv2.imread('images/' + MENU_WITHDRAW_X_IMAGE, cv2.IMREAD_GRAYSCALE)
+        if t is None:
+            return None
+        _TEMPLATES['menu_x'] = t = t.astype(np.float32)
+    mx, my = pyautogui.position()
+    left, top = max(0, int(mx) - 260), max(0, int(my) - 20)
+    right, bottom = min(865, int(mx) + 260), min(830, int(my) + 280)
+    px = np.array(pyautogui.screenshot(region=(left, top, right - left, bottom - top)).convert('RGB')).astype(int)
+    text = (((px[..., 0] > 180) & (px[..., 1] > 180)) * 255).astype(np.float32)
+    if text.shape[0] < t.shape[0] or text.shape[1] < t.shape[1]:
+        return None
+    res = cv2.matchTemplate(text, t, cv2.TM_CCOEFF_NORMED)
+    _, best, _, (bx, by) = cv2.minMaxLoc(res)
+    if best < 0.9:
+        return None
+    # template covers the end of "Withdraw-X"; aim at the word itself
+    return left + bx - random.uniform(18, 42), top + by + t.shape[0] / 2 + random.uniform(-1.5, 1.5)
+
+
+def set_withdraw_x(slot, amount):
+    """Right-click a bank slot, choose Withdraw-X, type the amount, Enter. That withdraws
+    `amount` of that item and makes left-clicks withdraw that many from now on.
+    Types only when the 'Enter amount:' prompt is showing and the game has keyboard focus,
+    so digits can't end up in chat. Returns True if it worked."""
+    for attempt in range(2):
+        x1, x2, y1, y2 = bank_spots[slot]
+        human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2))
+        time.sleep(human_wait(0.12, 0.4, lo=0.04, hi=0.4, mood=False))
+        pyautogui.mouseDown(button='right', _pause=False)
+        time.sleep(human_wait(0.09, 0.3, lo=0.05, hi=0.15, mood=False))
+        pyautogui.mouseUp(button='right', _pause=False)
+        time.sleep(human_wait(0.35, 0.35, lo=0.2, hi=0.9, mood=False))       # read the menu
+        point = _menu_withdraw_x_point()
+        if point is None:
+            say('Withdraw-X not found in the menu - moving off it')
+            log_event('withdraw_x_menu_missing', attempt + 1)
+            mx, my = pyautogui.position()
+            human_move(mx + random.choice([-1, 1]) * random.uniform(280, 330), my + random.uniform(-40, 40))
+            hwait(0.5, 0.3, lo=0.3, hi=1.2)
+            continue
+        human_move(*point, .15, .35)
+        human_click()
+        if not wait_for(enter_amount_prompt, timeout=2.5, poll=(0.25, 0.4)):
+            say('No "Enter amount" prompt - not typing')
+            log_event('withdraw_x_no_prompt', attempt + 1)
+            continue
+        hwait(0.5, 0.4, lo=0.2, hi=1.5)
+        for digit in str(amount):
+            focus_game()
+            if not _game_has_keyboard() or not enter_amount_prompt():
+                say('Stopped typing the amount (focus lost or prompt closed)')
+                log_event('withdraw_x_aborted')
+                return False
+            pyautogui.press(digit, _pause=False)
+            time.sleep(human_wait(0.14, 0.35, lo=0.06, hi=0.45, mood=False))
+        if not _game_has_keyboard() or not enter_amount_prompt():
+            return False
+        pyautogui.press('enter', _pause=False)
+        say(f'Set Withdraw-X to {amount}')
+        log_event('withdraw_x_set', amount)
+        NEED_WITHDRAW_X[0] = False
+        hwait(0.4, 0.4, lo=0.15, hi=1.2)
+        return True
+    return False
+
+
+EXPECTED_ITEMS = None   # learned on the first good trip: how many slots a withdraw fills
+
+
+def _inventory_ok(keep=()):
+    """(ok, count): the inventory has items, and at least as many as a normal trip.
+    keep: slots that always hold something (locked runes, a pouch) and don't count."""
+    def filled():
+        return len([x for x in occupied_slots() if x not in keep])
+    wait_for(lambda: filled() > 0, timeout=2.5, poll=(0.25, 0.45))
+    time.sleep(random.uniform(0.25, 0.4))            # items all arrive on the same tick
+    count = filled()
+    ok = count > 0 and (EXPECTED_ITEMS is None or count >= EXPECTED_ITEMS)
+    return ok, count
+
+
+def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
+                       before_close=None):
+    """Withdraw, check the inventory (while the bank is still open), close the bank.
+    - Nothing arrived: click the bank slots once more, like noticing nothing came out.
+    - Some but fewer than a normal trip: deposit everything and withdraw again once
+      (a withdraw click that didn't take).
+    - Still nothing, or still short: keep a screenshot of the open bank and stop (a
+      material ran out, bank scrolled...).
+    - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
+    The first good trip teaches it how many inventory slots a withdraw normally fills.
+    keep: locked inventory slots that never get deposited, so they aren't counted.
+    before_close (optional): called once the inventory is right, just before the bank closes.
+    Returns None if all went well, otherwise the reason to stop the run."""
+    global EXPECTED_ITEMS
+    if not bank_is_open():                 # bank slots are the game floor when it's closed
+        say('Bank is not open - opening it before withdrawing')
+        log_event('withdraw_bank_closed')
+        if not open_bank(bank_bgr):
+            return 'bank did not open'
+    problem = ensure_bank_tab()           # a stray click on a bank tab would withdraw the wrong things
+    if problem:
+        path = _save_unknown_screen('bank_tab')
+        close_bank(habit_rate)
+        return f'{problem} - see {path}'
+    if x_amount:                          # quantity X, and X = the amount (first trip / after a pause)
+        if not ensure_x_mode():
+            close_bank(habit_rate)
+            return 'could not switch the bank quantity to X'
+        if NEED_WITHDRAW_X[0] and bank_slot_list and set_withdraw_x(bank_slot_list[0], x_amount):
+            missed = withdraw(bank_slot_list[1:]) if len(bank_slot_list) > 1 else []
+        else:
+            missed = withdraw(bank_slot_list)
+    else:
+        missed = withdraw(bank_slot_list)
+    if not missed:
+        ok, count = _inventory_ok(keep)
+        if count == 0:
+            # nothing came out at all: most likely the clicks didn't take, so try once more.
+            # (Not when SOME items came: clicking again would just add more of what's left.)
+            say('Withdraw gave nothing - clicking the bank slots again')
+            log_event('withdraw_retry', count)
+            if bank_is_open():
+                withdraw(bank_slot_list, allow_misses=False)
+            ok, count = _inventory_ok(keep)
+        elif not ok and bank_is_open():
+            # Some came out but not all: probably one withdraw click didn't take. Clicking
+            # again would add more of what's already there, so put it all back and redo
+            # the whole withdraw once. Still short after that = a material really ran out.
+            say(f'Withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} - '
+                f'depositing and withdrawing again')
+            log_event('withdraw_redo', count)
+            hwait(0.7, 0.45, lo=0.25, hi=2.5)               # "huh, that's short"
+            if deposit_all(keep=keep):
+                ensure_bank_tab()
+                withdraw(bank_slot_list, allow_misses=False)
+                ok, count = _inventory_ok(keep)
+        if not ok:
+            path = _save_unknown_screen('withdraw_problem')
+            log_event('out_of_materials', count, path)
+            close_bank(habit_rate)
+            if count == 0:
+                return f'inventory empty after withdrawing (out of materials?) - see {path}'
+            return (f'withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} '
+                    f'(a material ran out?) - see {path}')
+        if EXPECTED_ITEMS is None:
+            EXPECTED_ITEMS = count
+            say(f'A normal trip fills {count} inventory slots - will check this every trip')
+        if before_close is not None:
+            before_close()
+    close_bank(habit_rate)
+    hwait(0.5, 0.35, lo=0.2, hi=1.5)
+    if missed:
+        hwait(0.9, 0.5, lo=0.3, hi=3.0)                # "wait, that's missing"
+        say(f'Noticed bank slot(s) {missed} were missed - reopening the bank')
+        log_event('reopen_bank', detail=str(missed))
+        if not open_bank(bank_bgr):
+            return 'bank did not open'
+        withdraw(missed, allow_misses=False)
+        ok, count = _inventory_ok(keep)
+        if not ok:
+            path = _save_unknown_screen('withdraw_problem')
+            log_event('out_of_materials', count, path)
+            close_bank(habit_rate)
+            return f'withdraw gave {count} items (a material ran out?) - see {path}'
+        if before_close is not None:
+            before_close()
+        close_bank(habit_rate)
+        hwait(0.5, 0.35, lo=0.2, hi=1.5)
+    return None
+
+
+CHATBOX_REGION = (12, 653, 525, 790)        # (left, top, right, bottom) of the chatbox
+CONTINUE_IMAGE = 'click_to_continue.png'    # "Click here to continue" crop, in images/
+
+
+def dialog_open():
+    """True if a 'Click here to continue' box (level-up, etc.) is showing in the chatbox."""
+    left, top, right, bottom = CHATBOX_REGION
+    return Image_count(CONTINUE_IMAGE, image='chatshot.png', threshold=0.85,
+                       left=left, top=top, right=right, bottom=bottom) > 0
+
+
+class _Attention:
+    """
+    Switches between 'focused' (watching the game: quick reactions, often hovering the
+    next target while waiting) and 'distracted' (watching something else: a few seconds
+    late, mouse mostly left alone). Each phase lasts a few minutes, varied.
+    """
+    PHASE_MIN = {'focused': (2, 20, 6), 'distracted': (3, 25, 8)}   # (shortest, longest, typical) minutes
+
+    def __init__(self):
+        self.mode = random.choice(['focused', 'distracted'])
+        self._new_phase(announce=False)
+
+    def _new_phase(self, announce=True):
+        lo, hi, typical = self.PHASE_MIN[self.mode]
+        mins = human_wait(typical, 0.5, lo=lo, hi=hi, mood=False)
+        self.until = time.time() + mins * 60
+        if announce:
+            say(f'Attention: {self.mode} for ~{mins:.0f} min')
+        log_event('attention', round(mins, 1), self.mode)
+
+    def state(self):
+        if time.time() >= self.until:
+            self.mode = 'distracted' if self.mode == 'focused' else 'focused'
+            self._new_phase()
+        return self.mode
+
+
+ATTENTION = None
+
+
+def attention():
+    """Current attention: 'focused' or 'distracted' (created on first use)."""
+    global ATTENTION
+    if ATTENTION is None:
+        ATTENTION = _Attention()
+    return ATTENTION.state()
+
+
+# What the idle hand does while waiting, by attention. Overall this matches your
+# recording: still in about half the waits, off the game window in about 1 in 10.
+IDLE_MOODS = {
+    'focused':    {'still': 30, 'fidget': 35, 'wander': 25, 'away': 10},
+    'distracted': {'still': 50, 'fidget': 25, 'wander': 10, 'away': 15},
+}
+# Chance of pre-moving toward the next target, and when (early / mid / late in the wait).
+PREMOVE_CHANCE = {'focused': 0.6, 'distracted': 0.15}
+PREMOVE_TIMING = [25, 58, 17]                    # recording: early 25%, mid 58%, late 17%
+HOVER_ONTO_CHANCE = {'focused': 0.7, 'distracted': 0.2}   # pre-move right onto the target vs near it
+REFOCUS_CLICK_CHANCE = 0.4                       # after the other screen, click a blank inventory gap
+
+
+SLOT_CHANGE_SHARE = 0.12     # share of the slot's pixels that must change clearly (12%)
+SLOT_CHANGE_PIXEL = 40       # how much a pixel must change (0-255) to count
+_slot_debug_saved = [0]
+
+
+def slot_watch(slot):
+    """
+    Returns a check that becomes True once inventory `slot` clearly looks different.
+    The game works through items in inventory order, so when the LAST slot of a batch
+    changes (item used up, or turned into the product), the batch is finished.
+
+    Made robust against false alarms and misses:
+      - compares colour, not just brightness (raw -> cooked often keeps the brightness)
+      - counts how many pixels clearly changed, instead of an average that a small
+        change can't move much
+      - ignores checks while the mouse is on or next to that slot (hover effects)
+      - takes its 'before' picture only once the mouse is away from the slot
+      - needs the change on two checks in a row
+    """
+    x1, x2, y1, y2 = inventory_spots[slot]
+    box = (int(x1), int(y1), int(x2 - x1), int(y2 - y1))
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    state = {'before': None, 'streak': 0, 'last_share': 0.0}
+
+    def grab():
+        return np.array(pyautogui.screenshot(region=box).convert('RGB'), dtype=np.int16)
+
+    def mouse_near():
+        mx, my = pyautogui.position()
+        return abs(mx - cx) < 45 and abs(my - cy) < 40
+
+    def changed():
+        if mouse_near():
+            state['streak'] = 0
+            return False
+        now = grab()
+        if state['before'] is None:
+            state['before'] = now
+            return False
+        share = float((np.abs(now - state['before']).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
+        state['last_share'] = share
+        state['streak'] = state['streak'] + 1 if share > SLOT_CHANGE_SHARE else 0
+        if state['streak'] >= 2:
+            if _slot_debug_saved[0] < 5:          # keep a few before/after pictures to check
+                _slot_debug_saved[0] += 1
+                os.makedirs('logs', exist_ok=True)
+                stamp = time.strftime('%H%M%S')
+                Image.fromarray(state['before'].astype(np.uint8)).resize((box[2] * 4, box[3] * 4)).save(
+                    f'logs/slot{slot}_{stamp}_before.png')
+                Image.fromarray(now.astype(np.uint8)).resize((box[2] * 4, box[3] * 4)).save(
+                    f'logs/slot{slot}_{stamp}_after.png')
+            log_event('slot_changed', round(share, 2), f'slot {slot}')
+            return True
+        return False
+
+    say(f'Watching inventory slot {slot} for the batch to finish')
+    changed()                                     # take the 'before' picture now if we can
+    return changed
+
+
+def started_watch(slots):
+    """
+    Returns a check that becomes True once ANY of `slots` clearly changes, i.e. the
+    first items of the batch have been processed, so the action really started.
+    Unlike slot_watch, slots under the mouse are NOT skipped: right after clicking, the
+    mouse usually sits on exactly these slots, and missing a real start would make us
+    redo (interrupt) an action that was working.
+    """
+    boxes = []
+    for slot in dict.fromkeys(slots):
+        if 0 <= slot < len(inventory_spots):
+            x1, x2, y1, y2 = inventory_spots[slot]
+            boxes.append(((int(x1), int(y1), int(x2 - x1), int(y2 - y1)), (x1 + x2) / 2, (y1 + y2) / 2))
+    before = {}
+    streak = [0]
+
+    def grab(box):
+        return np.array(pyautogui.screenshot(region=box).convert('RGB'), dtype=np.int16)
+
+    def changed():
+        hit = False
+        for box, cx, cy in boxes:
+            now = grab(box)
+            if box not in before:
+                before[box] = now
+                continue
+            share = float((np.abs(now - before[box]).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
+            if share > SLOT_CHANGE_SHARE:
+                hit = True
+        streak[0] = streak[0] + 1 if hit else 0
+        return streak[0] >= 2
+
+    changed()                                     # 'before' pictures
+    return changed
+
+
+def inv_change_watch(slots, need='all'):
+    """
+    Returns a check for several inventory slots at once (one screenshot per check).
+    need='all': True once EVERY slot has clearly changed (e.g. every salvage sorted,
+    whatever order the game does them in). need='any': True once any slot changed.
+    A slot counts as changed after two checks in a row show it; a changed slot stays
+    changed. Slots under the mouse pointer are skipped (the VM screenshot shows the
+    pointer). check.changed is the set of slots seen changing so far, check.last_change
+    when the latest one was first seen, check.shares the last measured change per slot.
+    """
+    slots = list(dict.fromkeys(s_ for s_ in slots if 0 <= s_ < len(inventory_spots)))
+    before, streak, changed = {}, {}, set()
+
+    def near_pointer(slot):
+        mx, my = pyautogui.position()
+        x1, x2, y1, y2 = inventory_spots[slot]
+        return abs(mx - (x1 + x2) / 2) < 45 and abs(my - (y1 + y2) / 2) < 40
+
+    def check():
+        if not slots:
+            return need == 'all'
+        img, left, top = _inventory_shot()
+        for slot in slots:
+            if slot in changed:
+                continue
+            if near_pointer(slot):
+                streak[slot] = 0
+                continue
+            x1, x2, y1, y2 = inventory_spots[slot]
+            now = img[int(y1) - top:int(y2) - top, int(x1) - left:int(x2) - left].astype(np.int16)
+            if slot not in before:
+                before[slot] = now
+                continue
+            share = float((np.abs(now - before[slot]).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
+            streak[slot] = streak.get(slot, 0) + 1 if share > SLOT_CHANGE_SHARE else 0
+            check.shares[slot] = round(share, 3)
+            if streak[slot] >= 2:
+                changed.add(slot)
+                check.last_change = time.time()
+        return bool(changed) if need == 'any' else len(changed) == len(slots)
+
+    check.changed = changed
+    check.last_change = None
+    check.shares = {}
+    check.before = before
+    check.slots = slots
+    check()                                       # 'before' pictures
+    return check
+
+
+# ---------------------------------------------------------------- spellbook
+# A spell you can cast right now is drawn in colour; without the runes (or on another
+# spellbook) its icon is a dark shape or missing, so it doesn't match the picture.
+SPELLBOOK_AREA = (620, 470, 816, 730)         # screen (left, top, right, bottom)
+
+
+def spell_box(image, threshold=0.85):
+    """Screen box (x1, x2, y1, y2) of a castable spell's icon, or None if it isn't showing."""
+    if image not in _TEMPLATES:
+        _TEMPLATES[image] = cv2.imread('images/' + image, cv2.IMREAD_GRAYSCALE)
+    t = _TEMPLATES[image]
+    if t is None:
+        raise FileNotFoundError(f'Template not found: images/{image}')
+    left, top, right, bottom = SPELLBOOK_AREA
+    shot = pyautogui.screenshot(region=(left, top, right - left, bottom - top))
+    gray = cv2.cvtColor(np.array(shot.convert('RGB')), cv2.COLOR_RGB2GRAY)
+    _, best, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED))
+    if best < threshold:
+        return None
+    return left + x, left + x + t.shape[1], top + y, top + y + t.shape[0]
+
+
+def find_spell(image, tries=3):
+    """Show the spellbook if it isn't already, and return the spell's box (or None).
+    Your keybinds: F6 is the spellbook. If F6 alone didn't do it, F1 first, so F6 can't
+    just close a spellbook that was already open."""
+    left, top, right, bottom = SPELLBOOK_AREA
+    x, y = pyautogui.position()
+    if left - 10 <= x <= right + 10 and top - 10 <= y <= bottom + 10:   # the pointer may hide the icon
+        human_move(random.uniform(160, 420), random.uniform(200, 460), .25, .6)
+    for attempt in range(tries + 1):
+        if wait_for(lambda: spell_box(image) is not None, timeout=1.2, poll=(0.15, 0.3)):
+            return spell_box(image)
+        if attempt == tries:
+            return None
+        say('Spell not showing - opening the spellbook')
+        log_event('spellbook_hidden', attempt + 1)
+        focus_game()
+        if attempt:
+            pyautogui.press('f1')
+            time.sleep(human_wait(0.35, 0.35, lo=0.15, hi=1.0, mood=False))
+        pyautogui.press('f6')
+        time.sleep(human_wait(0.4, 0.3, lo=0.25, hi=1.0, mood=False))
+
+
+def cast_spell(image, label='spell'):
+    """Click a spell once. Returns False if it isn't showing or can't be cast."""
+    box = find_spell(image)
+    if box is None:
+        return False
+    x1, x2, y1, y2 = box
+    move_mouse(x1 + 5, x2 - 5, y1 + 5, y2 - 5, click=True)
+    say(f'Cast {label}')
+    log_event('cast', detail=label)
+    return True
+
+
+# ---------------------------------------------------------------- dropping
+# Orders a person might drop a full inventory in (slot = row * 4 + column).
+def _drop_orders():
+    rows = [[r * 4 + c for c in range(4)] for r in range(7)]
+    cols = [[r * 4 + c for r in range(7)] for c in range(4)]
+    return {
+        'rows':          [s_ for row in rows for s_ in row],
+        'snake_rows':    [s_ for i, row in enumerate(rows) for s_ in (row if i % 2 == 0 else row[::-1])],
+        'columns':       [s_ for col in cols for s_ in col],
+        'snake_columns': [s_ for i, col in enumerate(cols) for s_ in (col if i % 2 == 0 else col[::-1])],
+        'pairs':         [r * 4 + c for r in range(7) for c in (0, 1)] + [r * 4 + c for r in range(7) for c in (2, 3)],
+    }
+
+
+DROP_ORDERS = _drop_orders()
+_DROP_BASE = {'rows': 1, 'snake_rows': 4, 'columns': 1, 'snake_columns': 9, 'pairs': 85}
+_DROP_HABIT = random.choices(list(_DROP_BASE), weights=[w * random.uniform(0.6, 1.4) for w in _DROP_BASE.values()])[0]
+DROP_SKIP_CHANCE = 0.015 * random.uniform(0.6, 1.4)   # skip a slot now and then; picked up after
+
+
+def _drop_pass(slots, order_name):
+    """One shift-drop pass over `slots` in the given order. Returns how many were clicked."""
+    wanted = set(slots)
+    order = [s_ for s_ in DROP_ORDERS[order_name] if s_ in wanted]
+    clicked = 0
+    pyautogui.keyDown('shift', _pause=False)
+    try:
+        time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.3, mood=False))
+        for slot in order:
+            if random.random() < DROP_SKIP_CHANCE:
+                log_event('drop_skip', slot)
+                continue
+            x1, x2, y1, y2 = inventory_spots[slot]
+            human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2), .08, .22)
+            time.sleep(human_wait(0.035, 0.4, lo=0.01, hi=0.15, mood=False))   # settle
+            _press()
+            clicked += 1
+            if random.random() < 0.04:                                       # tiny hesitation
+                time.sleep(human_wait(0.35, 0.5, lo=0.15, hi=1.2, mood=False))
+    finally:
+        time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.2, mood=False))
+        pyautogui.keyUp('shift', _pause=False)
+    return clicked
+
+
+def drop_slots(slots):
+    """Shift-drop just these slots (e.g. gems while mining), in this session's order."""
+    if not slots or not ensure_inventory():
+        return
+    _drop_pass(slots, _DROP_HABIT)
+
+
+def shift_drop(keep=()):
+    """
+    Drop everything in the inventory except the `keep` slots (needs the game's
+    shift-click drop setting on). Uses this session's drop order most of the time,
+    otherwise one picked by the _DROP_BASE weights. Afterwards it checks the inventory and
+    drops anything that was skipped or missed, in the same order (up to 2 more passes).
+    Returns the slots it couldn't drop.
+    """
+    keep = set(keep)
+    if not ensure_inventory():
+        say('Inventory is not showing - not dropping anything')
+        log_event('drop_blocked')
+        return [s_ for s_ in occupied_slots() if s_ not in keep]
+    targets = [s_ for s_ in occupied_slots() if s_ not in keep]
+    if not targets:
+        return []
+    order = _DROP_HABIT if random.random() < 0.8 else random.choices(list(_DROP_BASE), weights=list(_DROP_BASE.values()))[0]
+    say(f'Dropping {len(targets)} items ({order.replace("_", " ")})')
+    log_event('drop', len(targets), order)
+    _drop_pass(targets, order)
+    left = targets
+    for _ in range(2):
+        hwait(0.7, 0.3, lo=0.4, hi=1.6)                  # items vanish on the next tick
+        if not ensure_inventory():
+            return [s_ for s_ in targets]
+        left = [s_ for s_ in occupied_slots() if s_ in set(targets)]
+        if not left:
+            return []
+        say(f'{len(left)} item(s) still there - dropping them')
+        log_event('drop_cleanup', len(left))
+        _drop_pass(left, order)
+    hwait(0.7, 0.3, lo=0.4, hi=1.6)
+    return [s_ for s_ in occupied_slots() if s_ in set(targets)]
+
+
+def _refocus_click():
+    """Click a blank gap in the inventory, like clicking back into the game window."""
+    slot = random.randrange(len(inventory_spots))
+    gap = _gap_point(inventory_spots, slot, INV_GAP_X)
+    if gap:
+        human_move(*gap)
+        human_click()
+        log_event('refocus_click')
+
+
+def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
+    """One processing wait. Returns True if a level-up (or other dialog) interrupted it.
+
+    What the idle hand does depends on attention (focused / distracted): stay still,
+    fidget, wander over the game, or a short trip to the other screen; and, when
+    drift_bgr is given, sometimes a pre-move toward the next target (early, mid-way or
+    late in the wait). After a pre-move the hand rests near the target."""
+    start = time.time()
+    hit = {'dialog': False}
+
+    def stop():
+        # Ignore the first ~1.2s, so a dialog our own click is closing isn't counted
+        if watch_dialog and time.time() - start > 1.2 and dialog_open():
+            hit['dialog'] = True
+            return True
+        return done_check is not None and done_check()
+
+    def finished():
+        return hit['dialog'] or (done_check is not None and done_check())
+
+    check = stop if (watch_dialog or done_check is not None) else None
+    total = seconds * random.gauss(1.0, 0.04) + slack
+    att = attention()
+    moods = IDLE_MOODS[att]
+    mood = random.choices(list(moods), weights=list(moods.values()))[0]
+    premove = drift_bgr is not None and random.random() < PREMOVE_CHANCE[att]
+    say(f'Processing ~{total:.0f}s ({att}, idle: {mood}' + (', will pre-move' if premove else '') + ')')
+
+    def left():
+        return max(0.0, total - (time.time() - start))
+
+    if mood == 'away':
+        # A short trip to the other screen somewhere in the wait (recording: ~20% of it)
+        leave_at = total * random.uniform(0.05, 0.6)
+        if idle_wait(leave_at, done_check=check, mode='still') and check is not None and finished():
+            return hit['dialog']
+        _move_off_client()
+        log_event('away')
+        stay = min(left(), max(2.0, total * human_wait(0.2, 0.4, lo=0.08, hi=0.5, mood=False)))
+        if idle_wait(stay, done_check=check, mode='away') and check is not None and finished():
+            return hit['dialog']
+        if random.random() < REFOCUS_CLICK_CHANCE:
+            _refocus_click()
+        else:
+            _wander()
+        mood = 'fidget'
+
+    if premove:
+        when = random.choices([random.uniform(0.1, 0.35),     # early: start, then wait
+                               random.uniform(0.4, 0.7),      # mid-way
+                               random.uniform(0.75, 0.9)],    # near the end
+                              weights=PREMOVE_TIMING)[0]
+        pre_t = max(0.0, total * when - (time.time() - start))
+        idle_wait(pre_t, done_check=check, mode=mood)
+        if not finished():
+            onto = drift_toward_color(drift_bgr, onto=random.random() < HOVER_ONTO_CHANCE[att])
+            # hovering right on it: keep the hand still so it stays there; otherwise rest nearby
+            near_mode = 'still' if (onto or mood == 'still') else 'fidget'
+            idle_wait(left(), done_check=check, mode=near_mode)
+    else:
+        idle_wait(left(), done_check=check, mode=mood)
+    return hit['dialog']
+
+
+# ---------------------------------------------------------------- RuneLite skill box
+# The Woodcutting / Fishing / Mining plugins draw a box top-left whose title is pure green
+# (0,255,0) while you're gathering and pure red (255,0,0) ("NOT woodcutting") when you've
+# stopped. Several boxes can stack, so the area is tall. Only text-shaped pixels count:
+# a row of small letter-sized blobs, so a green or red highlight passing behind the boxes
+# (an outline is one long thin blob) doesn't fool it.
+SKILL_BOX_AREA = (5, 35, 205, 420)     # left, top, right, bottom (screen)
+
+
+def _title_rows(mask):
+    """How many rows of letter-shaped blobs (a title) are in a True/False mask."""
+    n, _, stats, cents = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    letters = [(cents[i][1], stats[i][0], stats[i][0] + stats[i][2])
+               for i in range(1, n)
+               if 4 <= stats[i][3] <= 13 and stats[i][2] <= 12 and stats[i][4] >= 3]
+    letters.sort()
+    rows, i = 0, 0
+    while i < len(letters):
+        j = i
+        while j + 1 < len(letters) and letters[j + 1][0] - letters[i][0] <= 4:
+            j += 1
+        group = letters[i:j + 1]
+        if len(group) >= 4 and max(g[2] for g in group) - min(g[1] for g in group) >= 20:
+            rows += 1
+        i = j + 1
+    return rows
+
+
+def skill_box_state():
+    """'active' if any skill box title is green, 'idle' if titles are only red,
+    None if no box is showing (plugin off, or timed out)."""
+    left, top, right, bottom = SKILL_BOX_AREA
+    px = np.array(pyautogui.screenshot(region=(left, top, right - left, bottom - top)).convert('RGB'))
+    r, g, b = px[..., 0], px[..., 1], px[..., 2]
+    if _title_rows((r == 0) & (g == 255) & (b == 0)):
+        return 'active'
+    if _title_rows((r == 255) & (g == 0) & (b == 0)):
+        return 'idle'
+    return None
+
+
+def _item_template(name):
+    """An item image in colour, cut to the item's black outline. The spare background around
+    the item doesn't match every slot, and it made the image too wide for the edge slots.
+    Loaded in colour because IMREAD_GRAYSCALE applies the gamma stored in some PNGs, which
+    made a sapphire's grey too different from the screenshot's to match."""
+    key = ('item', name)
+    if key not in _TEMPLATES:
+        t = cv2.imread('images/' + name, cv2.IMREAD_COLOR)
+        if t is not None:
+            ys, xs = np.where(t.max(axis=2) < 25)
+            if len(xs):
+                t = t[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        _TEMPLATES[key] = t
+    return _TEMPLATES[key]
+
+
+def find_item_slots(template_names, threshold=0.8):
+    """Inventory slots showing any of the given item images (e.g. uncut gems)."""
+    img, left, top = _inventory_shot(pad=16)      # items reach past the slot edges
+    bgr = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_RGB2BGR)
+    found = set()
+    for name in template_names:
+        t = _item_template(name)
+        if t is None or bgr.shape[0] < t.shape[0] or bgr.shape[1] < t.shape[1]:
+            continue
+        res = cv2.matchTemplate(bgr, t, cv2.TM_CCOEFF_NORMED)
+        for y, x in zip(*np.where(res >= threshold)):
+            cx, cy = x + left + t.shape[1] / 2, y + top + t.shape[0] / 2
+            for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
+                if x1 - 6 <= cx <= x2 + 6 and y1 - 6 <= cy <= y2 + 6:
+                    found.add(i)
+    return sorted(found)
+
+
+def _wait_until_quiet(action_secs, max_wait=60):
+    """Wait until no inventory slot changes for about 1.5 actions. Returns how many
+    times it caught the inventory still changing (0 = it really was finished)."""
+    still_going = 0
+    end = time.time() + max_wait
+    while time.time() < end:
+        watch = inv_change_watch(occupied_slots(), 'any')
+        if not idle_wait(action_secs * 1.5 + 0.6, done_check=watch, poll=(0.25, 0.45), mode='still'):
+            break                                    # quiet: really finished
+        still_going += 1
+        if still_going == 1:
+            say('Inventory is still changing - not finished yet, waiting')
+            log_event('finish_not_quiet')
+    return still_going
+
+
+def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
+                    resume=None, max_resumes=3, finish_slot=None,
+                    start_slots=None, restart=None, action_secs=None, start_watch=None,
+                    confirm_quiet=True):
+    """
+    Wait out a processing action like a person: jittered length, idle fidgets,
+    optional drift toward drift_bgr near the end, and an occasional distracted pause.
+    expected is in seconds. done_check (optional) ends the wait early.
+
+    resume (optional): a function that restarts the action. If given, a level-up
+    'Click here to continue' box is watched for; when it appears, we react like a
+    person, call resume(), and wait only for the time that was left.
+
+    finish_slot (optional): the inventory slot that is processed LAST. Once it changes,
+    the batch is done and we move on (the timer becomes just a backstop).
+
+    start_slots + restart + action_secs (optional): slots that change with the FIRST
+    action. If none of them changes within about two actions' time, nothing is being made
+    (e.g. a click didn't register), so we redo the action with restart(), like a person
+    noticing nothing happened. Up to 2 redos; then returns 'not_started' right away.
+    start_watch (optional): makes the start check instead of started_watch(start_slots).
+    confirm_quiet: when the batch looks finished early, first make sure the inventory has
+    stopped changing (nothing processed for ~1.5 actions) before moving on, so a wrong
+    'finished' reading can't send us to the bank in the middle of a batch.
+    Otherwise returns 'done'.
+    """
+    if finish_slot is not None:
+        slot_done = slot_watch(finish_slot)
+        if done_check is None:
+            done_check = slot_done
+        else:
+            other = done_check
+            done_check = lambda: other() or slot_done()
+    remaining = expected
+    if start_slots and restart is not None and action_secs:
+        for attempt in range(3):
+            started = (start_watch or started_watch)(start_slots)
+            t0 = time.time()
+            if idle_wait(action_secs * 2 + 2.5, done_check=started, mode='still'):
+                remaining = max(0.0, remaining - (time.time() - t0))
+                break
+            if attempt == 2:
+                say('Still nothing being made after 2 redos - giving up on this batch')
+                log_event('restart_gave_up')
+                clear_selection()
+                return 'not_started'
+            say('Nothing is being made - redoing it')
+            log_event('restart', attempt + 1)
+            hwait(0.8, 0.5, lo=0.3, hi=3.0)                      # "huh, it didn't start"
+            restart()
+    resumes = 0
+    while True:
+        start = time.time()
+        interrupted = _wait_once(remaining, done_check, drift_bgr, slack,
+                                 watch_dialog=resume is not None)
+        if not interrupted:
+            break
+        remaining = max(0.0, remaining - (time.time() - start))
+        if remaining < 1.5:
+            log_event('interrupted', round(remaining, 1), 'almost done, not resuming')
+            break                                    # it was the last item anyway
+        if resumes >= max_resumes:
+            log_event('interrupted', round(remaining, 1), 'too many resumes, moving on')
+            print('Interrupted too many times this batch, moving on')
+            break
+        resumes += 1
+        print(f'Level-up (or dialog) interrupted processing, about {remaining:.0f}s left. Resuming.')
+        log_event('interrupted', round(remaining, 1), f'resume {resumes}')
+        hwait(1.3, 0.5, lo=0.5, hi=6)                # notice it and read the message
+        resume()
+
+    if done_check is not None and done_check():
+        if confirm_quiet and action_secs:
+            _wait_until_quiet(action_secs)
+        log_event('finished_early')
+        say('Batch finished early (the inventory shows it is done)')
+    if random.random() < 0.04:                       # occasionally "distracted"
+        t = hwait(6, 0.5, lo=3, hi=20)
+        log_event('distracted', round(t, 1))
+    elif attention() == 'focused':
+        hwait(0.45, 0.4, lo=0.2, hi=1.5)             # watching: react quickly
+    else:
+        hwait(2.5, 0.5, lo=1.0, hi=8.0)              # watching something else: a few seconds late
+    return 'done'
+
+
+# =====================================================================
+#  SESSION LOG
+#  One CSV per run in logs/, plus a summary printed when the run ends.
+# =====================================================================
+
+class SessionLog:
+    FIELDS = ['time', 'elapsed_min', 'script', 'trip', 'event', 'value', 'detail']
+
+    def __init__(self, script, folder='logs'):
+        os.makedirs(folder, exist_ok=True)
+        self.path = os.path.join(folder, f"{script}_{time.strftime('%Y-%m-%d_%H%M%S')}.csv")
+        self.script = script
+        self.start = time.time()
+        self.trip = 0
+        self.trip_start = None
+        self.trip_times = []
+        self.counts = collections.Counter()
+        self.totals = collections.Counter()
+        self._file = open(self.path, 'w', newline='', encoding='utf-8')
+        self._writer = csv.DictWriter(self._file, fieldnames=self.FIELDS)
+        self._writer.writeheader()
+        self.reporter = None         # sends this run to the dashboard, if this VM is set up for it
+        print(f'Session log: {self.path}')
+
+    def event(self, event, value='', detail=''):
+        if self._file.closed:
+            return
+        self._writer.writerow({
+            'time': time.strftime('%H:%M:%S'),
+            'elapsed_min': round((time.time() - self.start) / 60, 2),
+            'script': self.script,
+            'trip': self.trip,
+            'event': event,
+            'value': value,
+            'detail': detail,
+        })
+        self._file.flush()  # so the file is complete even if the script crashes
+        if self.reporter:
+            self.reporter.event(event, value)
+        self.counts[(event, detail)] += 1
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            self.totals[event] += value
+
+    def start_trip(self):
+        self.trip += 1
+        self.trip_start = time.time()
+        self.event('trip_start')
+        say(f'--- Trip {self.trip} ---')
+
+    def end_trip(self):
+        if self.trip_start is None:
+            return
+        secs = time.time() - self.trip_start
+        self.trip_times.append(secs)
+        self.event('trip_end', round(secs, 1))
+        self.trip_start = None
+        say(f'Trip {self.trip} done in {secs:.0f}s')
+
+    def close(self, reason='finished'):
+        if self._file.closed:
+            return
+        self.event('stop', detail=reason)
+        self._file.close()
+        self.print_summary(reason)
+        if self.reporter:
+            self.reporter.finish(reason)
+
+    def print_summary(self, reason):
+        runtime = (time.time() - self.start) / 60
+        c = self.counts
+        lines = [
+            '=' * 44,
+            f'Session summary ({self.script}) - stopped: {reason}',
+            f'Runtime: {runtime:.1f} min, trips completed: {len(self.trip_times)}',
+        ]
+        if self.trip_times:
+            t = sorted(self.trip_times)
+            lines.append(f'Trip time: avg {sum(t) / len(t):.1f}s, min {t[0]:.1f}s, max {t[-1]:.1f}s')
+        lines.append(f"Short breaks: {c[('short_break', '')]} ({self.totals['short_break'] / 60:.1f} min total)")
+        if c[('pause', '')]:
+            lines.append(f"Paused by you: {c[('pause', '')]} times ({self.totals['resume'] / 60:.1f} min total)")
+        lines.append(f"Long breaks: {c[('long_break', '')]} ({self.totals['long_break'] / 60:.1f} min total)")
+        lines.append(f"Distracted pauses: {c[('distracted', '')]}, drifts toward target: {c[('drift', '')]}, "
+                     f"trips to other screen: {c[('away', '')]}")
+        multi = sum(n for (event, _), n in c.items() if event == 'multi_click')
+        misses = sum(n for (event, _), n in c.items() if event in ('misclick', 'near_miss'))
+        spaces = sum(n for (event, _), n in c.items() if event == 'multi_space')
+        redos = sum(n for (event, _), n in c.items() if event == 'restart')
+        if redos:
+            lines.append(f"Actions redone because nothing started (missed click etc.): {redos}")
+        fixes = sum(n for (e, _), n in c.items() if e in ('select_retry', 'use_retry', 'clear_selection'))
+        if fixes:
+            lines.append(f"Clicks that didn't take and were fixed (selection checks): {fixes}")
+        reopened = sum(n for (event, _), n in c.items() if event == 'reopen_bank')
+        lines.append(f"Batches finished early (inventory showed it was done): {c[('finished_early', '')]}"
+                     + (f", bank reopened after an unnoticed miss: {reopened}" if reopened else ''))
+        lines.append(f"Multi-clicks: {multi}, multi-space presses: {spaces}, "
+                     f"misclicks/near-misses corrected: {misses}")
+        resumed = sum(n for (event, detail), n in c.items()
+                      if event == 'interrupted' and detail.startswith('resume'))
+        if resumed:
+            lines.append(f"Level-up interruptions resumed: {resumed}")
+        if c[('close_bank', 'escape')] or c[('close_bank', 'x')]:
+            lines.append(f"Bank closed with Escape: {c[('close_bank', 'escape')]}, X button: {c[('close_bank', 'x')]}")
+        hops = sum(n for (e, _), n in c.items() if e == 'hop')
+        if hops:
+            found = sum(n for (e, _), n in c.items() if e in ('wreck_found', 'resource_found'))
+            lines.append(f"World hops: {hops}, found something right after a hop: {found}")
+        sorts = sum(n for (e, _), n in c.items() if e == 'sort')
+        if sorts:
+            lines.append(f"Inventories sorted: {sorts} ({self.totals['sort']} salvage), "
+                         f"items dropped: {self.totals['drop']}, missed drops picked up after: "
+                         f"{self.totals['drop_cleanup']}")
+        reclicks = sum(n for (e, _), n in c.items() if e == 'hook_reclick')
+        if reclicks:
+            lines.append(f"Hook clicked again after salvaging stalled: {reclicks}")
+        ge_visits = sum(n for (event, _), n in c.items() if event == 'ge_visit')
+        if ge_visits:
+            lines.append(f"Grand Exchange checks during breaks: {ge_visits}")
+        if c[('safety_tile_missing', '')]:
+            lines.append("Safety tile went missing - check where your character is!")
+        if c[('deposit_retry', '')] or sum(n for (e, _), n in c.items() if e == 'deposit_retry'):
+            lines.append(f"Deposit-all clicked again (inventory wasn't empty): "
+                         f"{sum(n for (e, _), n in c.items() if e == 'deposit_retry')}")
+        if any(e == 'out_of_materials' for (e, _) in c):
+            lines.append("Stopped: withdraw came up empty/short (see the screenshot in logs)")
+        bank_failed = sum(n for (e, _), n in c.items() if e == 'bank_failed')
+        if bank_failed:
+            lines.append(f"Bank failed to open: {bank_failed} times (screenshots in logs)")
+        disagree = sum(n for (e, _), n in c.items() if e == 'bank_check_disagree')
+        if disagree:
+            lines.append(f"Bank was open but the usual check missed it: {disagree} times")
+        lines.append(f'Log file: {self.path}')
+        lines.append('=' * 44)
+        print('\n'.join(lines))
+
+
+LOG = None
+
+
+def start_session_log(script):
+    """Call once at the start of a script. Everything after this gets logged."""
+    global LOG
+    LOG = SessionLog(script)
+    LOG.reporter = run_report.start(
+        os.path.splitext(os.path.basename(LOG.path))[0], script,
+        account=lambda: os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0],
+        online=lambda: game_state() in ('in_game', 'logout_panel', 'unknown'))
+    if os.environ.get('OSRS_ACCOUNT'):
+        log_event('account', detail=os.environ['OSRS_ACCOUNT'])
+    start_pause_hotkey()
+    return LOG
+
+
+# ---------------------------------------------------------------- pause / take over
+# Ctrl+Shift+P asks the script to pause at its next safe point (between trips /
+# inventories, or while it's just waiting), so you can take over - trade items, move
+# things - without killing the run. Ctrl+Shift+P again resumes. Pressed before the
+# pause starts, it cancels the request. Paused time doesn't count toward the run time.
+PAUSE_HOTKEY = '<ctrl>+<shift>+p'
+_PAUSE = {'state': 'running'}           # running / requested / paused
+
+
+def _toggle_pause():
+    if _PAUSE['state'] == 'running':
+        _PAUSE['state'] = 'requested'
+        print(f"[{time.strftime('%H:%M:%S')}] Pause requested - pausing at the next safe point "
+              f"(Ctrl+Shift+P again to cancel)", flush=True)
+    elif _PAUSE['state'] == 'requested':
+        _PAUSE['state'] = 'running'
+        print(f"[{time.strftime('%H:%M:%S')}] Pause cancelled", flush=True)
+    else:
+        _PAUSE['state'] = 'running'          # pause_point() sees this and carries on
+
+
+def start_pause_hotkey():
+    try:
+        from pynput import keyboard
+        listener = keyboard.GlobalHotKeys({PAUSE_HOTKEY: _toggle_pause})
+        listener.daemon = True
+        listener.start()
+        print('Pause / take over: Ctrl+Shift+P (again to resume)')
+    except Exception as error:
+        print(f'Pause hotkey not available ({error!r}) - pip install pynput to enable it')
+
+
+def pause_requested():
+    return _PAUSE['state'] == 'requested'
+
+
+def pause_point():
+    """Call at safe points. If a pause was asked for, wait here until resumed.
+    Returns the seconds spent paused (0 if no pause)."""
+    if _PAUSE['state'] != 'requested':
+        return 0.0
+    _PAUSE['state'] = 'paused'
+    try:
+        pyautogui.keyUp('shift')                    # never leave a key held for you
+    except Exception:
+        pass
+    say('PAUSED - the game is yours. Press Ctrl+Shift+P to resume.')
+    log_event('pause')
+    try:
+        import winsound
+        winsound.MessageBeep()
+    except Exception:
+        pass
+    started = time.time()
+    while _PAUSE['state'] == 'paused':
+        time.sleep(0.3)
+    paused = time.time() - started
+    say(f'Resuming after {paused / 60:.1f} min - taking a fresh look first')
+    log_event('resume', round(paused))
+    global START_TAB
+    START_TAB = None                               # you may have changed bank tabs
+    NEED_WITHDRAW_X[0] = True                      # ...or the Withdraw-X amount
+    focus_game()
+    hwait(1.0, 0.4, lo=0.4, hi=2.5)
+    return paused
+
+
+VERBOSE = True   # status lines while the script runs; set False for a quiet console
+
+
+def say(msg):
+    """One timestamped status line, e.g. [13:27:05] Bank open."""
+    if VERBOSE:
+        print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+
+
+# How some logged events show up in the console (others are printed where they happen)
+_EVENT_TEXT = {
+    'misclick':            lambda v, d: f'  misclick: {d} - correcting',
+    'near_miss':           lambda v, d: f'  overshot {d.split(" (")[0]} - correcting',
+    'drift':               lambda v, d: ('  hovering the next target' if d == 'onto'
+                                         else '  pre-moving toward the next target'),
+    'away':                lambda v, d: '  mouse to the other screen',
+    'distracted':          lambda v, d: f'  distracted pause {v}s',
+    'bank_failed':         lambda v, d: 'Bank did not open',
+    'safety_tile_missing': lambda v, d: 'Safety tile NOT found',
+}
+
+
+def log_event(event, value='', detail=''):
+    """Safe to call anywhere; records to the session log (if started) and prints a
+    status line for the events in _EVENT_TEXT."""
+    if LOG is not None:
+        LOG.event(event, value, detail)
+    if event in _EVENT_TEXT:
+        say(_EVENT_TEXT[event](value, detail))
