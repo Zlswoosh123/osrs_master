@@ -9,12 +9,12 @@ import pyautogui
 import random
 from PIL import Image, ImageGrab
 import functions
-import run_report
 import runtime_vars as v
 import math
 import os
 import csv
 import collections
+import run_report
 
 DEBUG = True  # flip False to quiet logs
 
