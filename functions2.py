@@ -2351,8 +2351,11 @@ def read_account_name(where):
             return None
         known = [os.path.splitext(os.path.basename(p))[0] for p in _glob.glob(os.path.join('accounts', '*.png'))]
         try:
+            import contextlib
+            import io
             import bank_pin
-            known = list(bank_pin.stored_accounts()) + known
+            with contextlib.redirect_stdout(io.StringIO()):     # no PINs on this VM is fine here
+                known = list(bank_pin.stored_accounts()) + known
         except (Exception, SystemExit):
             pass
         return name_reader.match(name, known) or name
@@ -2361,10 +2364,11 @@ def read_account_name(where):
 
 
 def _seen_account(name):
-    if SEEN_ACCOUNT[0] != name:
+    new = SEEN_ACCOUNT[0] != name
+    SEEN_ACCOUNT[0] = name                       # first: the event sends it to the dashboard
+    if new:
         say(f'Account: {name}')
         log_event('account', detail=name)
-    SEEN_ACCOUNT[0] = name
 
 
 def remember_account_in_game():
@@ -3752,6 +3756,7 @@ def start_session_log(script):
     """Call once at the start of a script. Everything after this gets logged."""
     global LOG
     LOG = SessionLog(script)
+    remember_account_in_game()                   # already in the game: send the name from the start
     LOG.reporter = run_report.start(
         os.path.splitext(os.path.basename(LOG.path))[0], script,
         account=lambda: os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0],
