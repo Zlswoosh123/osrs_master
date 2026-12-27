@@ -49,6 +49,7 @@ SCRIPTS = {                             # script -> its presets file
     'AIO_Gathering.py': 'gathering_presets.json',
     'gotr.py': 'gotr_presets.json',
     'herb_clean.py': 'herb_clean_presets.json',
+    'alch.py': 'alch_presets.json',
 }
 GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
 
