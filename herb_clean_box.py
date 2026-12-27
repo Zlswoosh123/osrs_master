@@ -1,10 +1,9 @@
 import os
 import sys
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import messagebox, ttk
 
-from ui_common import (load_presets, parse_count, parse_hours, parse_zoom, parse_minutes_range, parse_slots,
-                       save_presets)
+from ui_common import PresetBar, parse_count, parse_hours, parse_zoom, parse_minutes_range, parse_slots
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(HERE, "herb_clean_presets.json")
@@ -35,7 +34,7 @@ DEFAULTS = {
 # ------------------------------------------------------------------------ UI
 def get_user_inputs():
     result = {}
-    presets, last_used = load_presets(PRESETS_FILE)
+    preset_bar = PresetBar(PRESETS_FILE)
 
     window = tk.Tk()
     window.title("Degrime Settings")
@@ -45,7 +44,6 @@ def get_user_inputs():
         key: (tk.BooleanVar() if isinstance(value, bool) else tk.StringVar())
         for key, value in DEFAULTS.items()
     }
-    preset_var = tk.StringVar()
 
     def apply_values(values):
         for key, var in form.items():
@@ -114,54 +112,13 @@ def get_user_inputs():
         }
 
     # --------------------------------------------------------------- actions
-    def refresh_preset_list():
-        preset_box["values"] = sorted(presets, key=str.lower)
-
-    def on_preset_selected(_event=None):
-        name = preset_var.get()
-        if name in presets:
-            apply_values(presets[name])
-
-    def save_preset():
-        try:
-            parse_form()  # don't save a preset that couldn't be run
-        except ValueError as error:
-            messagebox.showerror("Invalid input", str(error), parent=window)
-            return
-        name = simpledialog.askstring(
-            "Save preset", "Preset name:", initialvalue=preset_var.get(), parent=window
-        )
-        if name is None or not name.strip():
-            return
-        name = name.strip()
-        if name in presets and not messagebox.askyesno(
-            "Overwrite preset", f'A preset named "{name}" already exists. Overwrite it?', parent=window
-        ):
-            return
-        presets[name] = snapshot()
-        save_presets(PRESETS_FILE, presets, name)
-        refresh_preset_list()
-        preset_var.set(name)
-
-    def delete_preset():
-        name = preset_var.get()
-        if name not in presets:
-            return
-        if not messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?', parent=window):
-            return
-        del presets[name]
-        save_presets(PRESETS_FILE, presets, "")
-        refresh_preset_list()
-        preset_var.set("")
-
     def submit(_event=None):
         try:
             result.update(parse_form())
         except ValueError as error:
             messagebox.showerror("Invalid input", str(error), parent=window)
             return
-        name = preset_var.get()
-        save_presets(PRESETS_FILE, presets, name if name in presets else "")
+        preset_bar.remember_choice()
         window.destroy()
 
     # ---------------------------------------------------------------- layout
@@ -181,13 +138,7 @@ def get_user_inputs():
         return entry
 
     # Presets
-    preset_frame = make_section("Presets")
-    preset_box = ttk.Combobox(preset_frame, textvariable=preset_var, state="readonly")
-    preset_box.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-    preset_box.bind("<<ComboboxSelected>>", on_preset_selected)
-    ttk.Button(preset_frame, text="Save...", command=save_preset, width=8).grid(row=0, column=1, padx=(0, 6))
-    ttk.Button(preset_frame, text="Delete", command=delete_preset, width=8).grid(row=0, column=2)
-    refresh_preset_list()
+    preset_bar.build(window, make_section, snapshot, apply_values, parse_form)
 
     # Each trip
     trip_frame = make_section("Each trip")
@@ -225,9 +176,7 @@ def get_user_inputs():
 
     # ----------------------------------------------------------- initial state
     apply_values(DEFAULTS)
-    if last_used in presets:
-        preset_var.set(last_used)
-        apply_values(presets[last_used])
+    preset_bar.select_last_used()
 
     window.bind("<Return>", submit)
 
@@ -242,11 +191,11 @@ def get_user_inputs():
     # Started by the rotation runner: load the named preset and go, no window
     auto_preset = os.environ.get("OSRS_PRESET")
     if auto_preset:
-        if auto_preset not in presets:
+        if auto_preset not in preset_bar.presets:
             print(f'Preset "{auto_preset}" not found in {PRESETS_FILE}')
             window.destroy()
             sys.exit(2)
-        apply_values(presets[auto_preset])
+        apply_values(preset_bar.presets[auto_preset])
         try:
             result.update(parse_form())
         except ValueError as error:

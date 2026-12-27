@@ -154,26 +154,32 @@ def split_address(address):
     return host, int(port or DEFAULT_PORT)
 
 
+def send(config, address, path, data, limit=2000):
+    """Send to one address and return the answer's text. The key only signs the message, it is
+    never sent. Raises Refused, OSError or HTTPException."""
+    body = json.dumps(dict(data, sent_at=time.time())).encode()
+    signature = hmac.new(config['key'].encode(), body, hashlib.sha256).hexdigest()
+    connection = http.client.HTTPConnection(*split_address(address), timeout=TIMEOUT)
+    try:
+        connection.request('POST', path, body, {'Content-Type': 'application/json',
+                                                'X-Signature': signature})
+        answer = connection.getresponse()
+        text = answer.read(limit).decode('utf-8', 'replace')
+    finally:
+        connection.close()
+    if answer.status != 200:
+        raise Refused(f'{answer.status} {text}')
+    return text
+
+
 def post(config, path, data):
-    """Send to the first address that answers (it's tried first from then on). The key only
-    signs the message, it is never sent."""
+    """Send to the first address that answers (it's tried first from then on)."""
     last = None
     for address in list(config['addresses']):
-        body = json.dumps(dict(data, sent_at=time.time())).encode()
-        signature = hmac.new(config['key'].encode(), body, hashlib.sha256).hexdigest()
-        connection = http.client.HTTPConnection(*split_address(address), timeout=TIMEOUT)
         try:
-            connection.request('POST', path, body, {'Content-Type': 'application/json',
-                                                    'X-Signature': signature})
-            answer = connection.getresponse()
-            text = answer.read(2000).decode('utf-8', 'replace')
-        except (OSError, http.client.HTTPException) as error:
+            send(config, address, path, data)
+        except (OSError, http.client.HTTPException, Refused) as error:
             last = error
-            continue
-        finally:
-            connection.close()
-        if answer.status != 200:
-            last = Refused(f'{answer.status} {text}')
             continue
         if config['addresses'][0] != address:
             config['addresses'].remove(address)

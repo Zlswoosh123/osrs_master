@@ -33,6 +33,8 @@ import pyautogui
 import win32con
 import win32gui
 
+import shared_presets
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'rotation.json')
 STATE = os.path.join(HERE, 'rotation_state.json')
@@ -178,11 +180,9 @@ def setup():
         cv2.imwrite(os.path.join(ACCOUNTS_DIR, f'{name}.png'), read_name_area())
         print(f'Which script should {name} run?')
         script = choose('Script', list(SCRIPTS))
-        try:
-            with open(os.path.join(HERE, SCRIPTS[script])) as f:
-                presets = sorted(json.load(f).get('presets', {}))
-        except Exception:
-            presets = []
+        presets_file = os.path.join(HERE, SCRIPTS[script])
+        shared_presets.sync(presets_file)
+        presets = sorted(shared_presets.read_file(presets_file)['presets'])
         if not presets:
             print(f'No presets saved for {script} yet - run it by hand once, save a preset, then setup again.')
             continue

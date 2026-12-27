@@ -1,7 +1,9 @@
-"""Shared helpers for the settings windows (message_box.py, processing_box.py)."""
-import json
+"""Shared helpers for the settings windows (the *_box.py files)."""
 import random
-from tkinter import messagebox
+import tkinter as tk
+from tkinter import messagebox, simpledialog, ttk
+
+import shared_presets
 
 
 # ------------------------------------------------------------------- parsing
@@ -96,24 +98,119 @@ def parse_minutes_range(text, label, max_value=None):
     return lo, hi
 
 
-# ---------------------------------------------------------------- presets I/O
-def load_presets(path):
-    """Return (presets_dict, last_used_name). Never raises on a bad file."""
-    try:
-        with open(path, "r", encoding="utf-8") as file:
-            data = json.load(file)
-        presets = data.get("presets", {})
-        last_used = data.get("last_used", "")
-        if not isinstance(presets, dict):
-            return {}, ""
-        return presets, last_used
-    except (OSError, ValueError, AttributeError):
-        return {}, ""
+# ------------------------------------------------------------------- presets
+class PresetBar:
+    """The Presets section of a settings window: pick, save, delete, share with all VMs."""
 
+    def __init__(self, path, title="Presets", name_prompt="Preset name:"):
+        self.path, self.title, self.name_prompt = path, title, name_prompt
+        self.offline = shared_presets.sync(path)    # None, or why shared presets can't be reached
+        self._read()
+        if self.offline and self.shared:
+            print(f"Shared presets not updated: {self.offline}. Using the copies on this VM.")
 
-def save_presets(path, presets, last_used=""):
-    try:
-        with open(path, "w", encoding="utf-8") as file:
-            json.dump({"presets": presets, "last_used": last_used}, file, indent=4)
-    except OSError as error:
-        messagebox.showerror("Could not save presets", str(error))
+    def _read(self):
+        data = shared_presets.read_file(self.path)
+        self.presets, self.last_used, self.shared = data["presets"], data["last_used"], data["shared"]
+
+    def build(self, window, make_section, snapshot, apply_values, parse_form):
+        """Add the section. The other arguments are the window's own functions."""
+        self.window, self.snapshot = window, snapshot
+        self.apply_values, self.parse_form = apply_values, parse_form
+        self.name = tk.StringVar()
+        self.share_ticked = tk.BooleanVar()
+        frame = make_section(self.title)
+        self.box = ttk.Combobox(frame, textvariable=self.name, state="readonly")
+        self.box.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.box.bind("<<ComboboxSelected>>", self._selected)
+        ttk.Button(frame, text="Save...", command=self._save, width=8).grid(row=0, column=1, padx=(0, 6))
+        ttk.Button(frame, text="Delete", command=self._delete, width=8).grid(row=0, column=2)
+        self.share_box = ttk.Checkbutton(frame, text="Share with all VMs", variable=self.share_ticked,
+                                         command=self._share_clicked)
+        self.share_box.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self._refresh("")
+
+    def _refresh(self, name):
+        """Show what the file holds now, with this preset selected ("" = none)."""
+        self._read()
+        self.box["values"] = sorted(self.presets, key=str.lower)
+        self.name.set(name)
+        self.share_ticked.set(name in self.shared)
+        self.share_box.config(state="normal" if name in self.presets else "disabled")
+
+    def select_last_used(self):
+        if self.last_used in self.presets:
+            self._refresh(self.last_used)
+            self.apply_values(self.presets[self.last_used])
+
+    def remember_choice(self):
+        """Start was pressed: open with this preset next time."""
+        data = shared_presets.read_file(self.path)
+        data["last_used"] = self.name.get() if self.name.get() in data["presets"] else ""
+        self._try(lambda: shared_presets.write_file(self.path, data))
+
+    def _try(self, action):
+        """(True, what it returned), or (False, None) after telling the user what went wrong."""
+        try:
+            return True, action()
+        except shared_presets.Unavailable as error:
+            messagebox.showerror("Can't reach the shared presets", f"Nothing was changed: {error}.",
+                                 parent=self.window)
+        except OSError as error:
+            messagebox.showerror("Could not save presets", str(error), parent=self.window)
+        return False, None
+
+    def _selected(self, _event=None):
+        name = self.name.get()
+        self._refresh(name)
+        if name in self.presets:
+            self.apply_values(self.presets[name])
+
+    def _save(self):
+        try:
+            self.parse_form()  # don't save a preset that couldn't be run
+        except ValueError as error:
+            messagebox.showerror("Invalid input", str(error), parent=self.window)
+            return
+        name = simpledialog.askstring("Save preset", self.name_prompt, initialvalue=self.name.get(),
+                                      parent=self.window)
+        if name is None or not name.strip():
+            return
+        name = name.strip()
+        self._read()
+        where = " It changes on all VMs." if name in self.shared else ""
+        if name in self.presets and not messagebox.askyesno(
+                "Overwrite preset", f'A preset named "{name}" already exists. Overwrite it?{where}',
+                parent=self.window):
+            return
+        done, problem = self._try(lambda: shared_presets.save(self.path, name, self.snapshot()))
+        if not done:
+            return
+        self._refresh(name)
+        if problem:
+            messagebox.showwarning("Saved on this VM only for now",
+                                   f"Saved here, but {problem}.\n\nThe other VMs get it once a script "
+                                   "opens here while the main PC is on.", parent=self.window)
+
+    def _delete(self):
+        name = self.name.get()
+        if name not in self.presets:
+            return
+        where = " from ALL VMs" if name in self.shared else ""
+        if not messagebox.askyesno("Delete preset", f'Delete the preset "{name}"{where}?', parent=self.window):
+            return
+        done, _ = self._try(lambda: shared_presets.unshare(self.path, name, keep=False))
+        self._refresh("" if done else name)
+
+    def _share_clicked(self):
+        name = self.name.get()
+        if self.share_ticked.get():
+            done, shared = self._try(lambda: shared_presets.share(self.path, name))
+            if done and not shared and messagebox.askyesno(
+                    "Already shared", f'Another VM already shares a different "{name}". Replace that one on '
+                    "all VMs with this one?", parent=self.window):
+                self._try(lambda: shared_presets.share(self.path, name, force=True))
+        elif messagebox.askyesno("Stop sharing", f'Remove "{name}" from the other VMs? It stays on this one.',
+                                 parent=self.window):
+            self._try(lambda: shared_presets.unshare(self.path, name, keep=True))
+        self._refresh(name)
