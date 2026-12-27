@@ -10,14 +10,14 @@
   --page: #f6f6f5; --surface: #ffffff; --line: #e4e4e2; --track: #ededeb; --shade: #0000000d;
   --text: #191919; --muted: #666666;
   --playing: #257de0; --break: #f47230; --paused: #00b894;
-  --ink-on-fill: #ffffff;
+  --bad: #ec4647;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --page: #111111; --surface: #191919; --line: #2e2e2e; --track: #2a2a2a; --shade: #ffffff12;
     --text: #efefef; --muted: #9c9c9c;
-    --playing: #338ced; --break: #e76624; --paused: #00a888;
+    --playing: #338ced; --break: #e76624; --paused: #00a888; --bad: #eb6263;
   }
 }
 * { box-sizing: border-box; }
@@ -36,6 +36,10 @@ table { border-collapse: collapse; width: 100%; }
 th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 10px 6px 0; white-space: nowrap; }
 td { padding: 7px 10px 7px 0; border-top: 1px solid var(--line); vertical-align: middle; }
 td.num, th.num { padding-right: 22px; }
+tr .ban { font-size: 12px; padding: 0 7px; margin-left: 8px; color: var(--muted); }
+.banned { display: inline-block; font-weight: 600; font-size: 12px; border: 1px solid var(--bad); border-radius: 4px; padding: 0 6px; margin-right: 6px; }
+.banned::before { content: '\2715'; color: var(--bad); margin-right: 4px; }
+td input[type=date] { font-size: 12px; padding: 0 5px; }
 .extra { font-weight: 400; font-size: 12px; margin-left: 8px; } .extra button { padding: 0 7px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .name { font-weight: 600; white-space: nowrap; }
@@ -96,6 +100,9 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
     <p class="muted">Your accounts, one per line. Names read off the game screen are matched to this list; anything else is marked "not on your list".</p>
     <textarea id="list" rows="8" aria-label="Account names, one per line" spellcheck="false"></textarea>
     <div class="bar"><button id="save-list">Save list</button><span class="muted" id="list-note"></span></div></section>
+  <section><h2>Start fresh</h2>
+    <p class="muted">Clears all runs and hours. Your account list and bans stay, and a copy of the old history is kept next to dashboard.py. Older runs that a VM sends later are ignored.</p>
+    <div class="bar"><button id="fresh">Clear history</button><button id="fresh-yes" hidden>Yes, clear it</button><button id="fresh-no" hidden>Cancel</button><span class="muted" id="fresh-note"></span></div></section>
 </main>
 <div id="tip" hidden></div>
 <script>
@@ -140,14 +147,15 @@ const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '
 
 function drawAccounts() {
   const body = data.accounts.map(a => {
-    const r = a.run, live = r.live;
+    const r = a.run, live = r && r.live;
     const status = live ? (a.state === 'offline' ? 'Logged out for now' : a.state === 'break' ? 'On break' : LABEL[a.state])
-                        : `Stopped ${when(r.end)}`;
+                        : r ? `Stopped ${when(r.end)}` : 'No runs yet';
     return el('tr', {},
-      el('td', {className: 'name'}, a.name, r.known && !a.listed && data.list.length ? unlisted(a.name) : null),
-      el('td', {}, el('span', {className: 'dot ' + (live ? a.state : '')}), status),
-      el('td', {}, live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`)),
-      el('td', {}, r.vm),
+      el('td', {className: 'name'}, a.name, r && r.known && !a.listed && data.list.length ? unlisted(a.name) : null),
+      el('td', {}, ...banControl(a), ...(a.banned && !live ? [] : [el('span', {className: 'dot ' + (live ? a.state : '')}), status]),
+        a.banned || (r && !r.known) ? null : banButton(a)),
+      el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`)),
+      el('td', {}, r ? r.vm : ''),
       el('td', {className: 'num', tip: split(a.today) || 'Not online today'}, hm(online(a.today))),
       el('td', {className: 'num', tip: split(a.last24) || 'Not online'}, hm(online(a.last24))),
       el('td', {tip: `${hm(online(a.last24))} of the last 24 hours\n${split(a.last24)}`},
@@ -160,6 +168,20 @@ function drawAccounts() {
     el('tbody', {}, ...body)) : el('p', {className: 'muted'}, 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
 }
 
+const setBan = async (name, day) => { if (await send('/api/banned', {account: name, day})) { document.activeElement.blur(); load(); } };
+function banButton(a) {
+  const b = el('button', {className: 'ban', 'aria-label': `Mark ${a.name} as banned`}, 'Mark banned');
+  b.addEventListener('click', () => setBan(a.name, isoDay(new Date())));
+  return b;
+}
+function banControl(a) {
+  if (!a.banned) return [];
+  const day = el('input', {type: 'date', value: a.banned, max: isoDay(new Date()), 'aria-label': `Day ${a.name} was banned`});
+  day.addEventListener('blur', () => { if (day.value && day.value !== a.banned) setBan(a.name, day.value); });
+  const undo = el('button', {className: 'ban', 'aria-label': `Remove the ban from ${a.name}`}, 'Undo');
+  undo.addEventListener('click', () => setBan(a.name, null));
+  return [el('span', {className: 'banned'}, 'Banned'), day, undo, ' '];
+}
 function unlisted(name) {
   const b = el('button', {title: 'Add this name to your account list'}, 'Add');
   b.addEventListener('click', () => saveList([...data.list, name]));
@@ -244,7 +266,7 @@ function drawRuns() {
     : el('p', {className: 'muted'}, 'No runs.'));
 }
 function accountPicker(run) {
-  const names = [...new Set([...data.list, ...data.accounts.filter(a => a.run.known).map(a => a.name)])];
+  const names = [...new Set([...data.list, ...data.accounts.filter(a => !a.run || a.run.known).map(a => a.name)])];
   const s = el('select', {'aria-label': 'Account for this run'}, el('option', {value: ''}, run.picked ? 'Unknown' : 'Pick account'),
     ...names.map(n => el('option', {value: n}, n)), el('option', {value: '+'}, 'New name...'));
   s.value = run.picked ? run.account : '';
@@ -265,7 +287,7 @@ async function send(path, body) {
   try {
     const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (!r.ok) throw new Error('error ' + r.status);
-    return true;
+    return await r.json();
   } catch (e) { problem('Not saved: ' + e.message); return false; }
 }
 let listEdited = false;
@@ -275,10 +297,13 @@ async function saveList(names) {
 }
 function problem(text) { $('problem').textContent = text || ''; $('problem').hidden = !text; }
 function draw() {
-  const live = data.accounts.filter(a => a.run.live).length, known = data.accounts.filter(a => a.run.known).length;
-  $('summary').textContent = `${live} running now, ${known} accounts`;
+  const live = data.accounts.filter(a => a.run && a.run.live).length, known = data.accounts.filter(a => !a.run || a.run.known);
+  const banned = known.filter(a => a.banned).length;
+  $('summary').textContent = `${live} running now, ${known.length} accounts` + (banned ? `, ${banned} banned` : '');
   $('updated').textContent = 'updated ' + clock(data.now);
-  drawAccounts(); drawTimeline(); drawHistory();
+  const busy = document.activeElement;
+  if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
+  drawTimeline(); drawHistory();
   if (!listEdited) $('list').value = data.list.join('\n');
   if (!$('runs').contains(document.activeElement)) drawRuns();      // don't close a list you're using
 }
@@ -298,6 +323,14 @@ $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {classN
   el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--muted)', verticalAlign: '4px'}}), LABEL.offline));
 $('list').addEventListener('input', () => { listEdited = true; $('list-note').textContent = 'Not saved yet'; });
 $('save-list').addEventListener('click', () => saveList($('list').value.split('\n')));
+function askFresh(on) { $('fresh').hidden = on; $('fresh-yes').hidden = $('fresh-no').hidden = !on; }
+$('fresh').addEventListener('click', () => { $('fresh-note').textContent = ''; askFresh(true); $('fresh-no').focus(); });
+$('fresh-no').addEventListener('click', () => askFresh(false));
+$('fresh-yes').addEventListener('click', async () => {
+  askFresh(false);
+  const done = await send('/api/fresh', {});
+  if (done) { $('fresh-note').textContent = `Cleared. The old history is in ${done.copy}`; load(); }
+});
 function setDay(day) { view.day = day; load(); }
 function step(n) { const d = new Date((view.day || isoDay(new Date())) + 'T12:00'); d.setDate(d.getDate() + n); setDay(isoDay(d)); }
 $('rolling').addEventListener('click', () => setDay(''));

@@ -8,7 +8,8 @@ The VMs send their runs here (run_report.py); the page is http://localhost:8765 
 this PC can open it. On start it prints the one line to paste on each VM.
 
 Files (not in git): dashboard.json (settings and the key the VMs sign with) and
-dashboard.db (all the history: copy this file to back it up).
+dashboard.db (all the history: copy this file to back it up). "Start fresh" on the page empties
+the history and leaves the old file beside it as dashboard.db.before-<date>.
 Settings in dashboard.json: "port", "blackout" (hours shaded on the timeline, this PC's
 clock, null for none) and "view_from_network" (true lets other devices at home open the page).
 """
@@ -77,6 +78,8 @@ def create_tables():
             CREATE TABLE IF NOT EXISTS stretches (
                 run_id TEXT, state TEXT, start REAL, end REAL);
             CREATE TABLE IF NOT EXISTS listed_accounts (name TEXT);     -- your master list
+            CREATE TABLE IF NOT EXISTS banned (key TEXT PRIMARY KEY, name TEXT, day TEXT);
+            CREATE TABLE IF NOT EXISTS fresh_start (at REAL);           -- nothing before this counts
             CREATE INDEX IF NOT EXISTS stretches_run ON stretches (run_id);
             CREATE INDEX IF NOT EXISTS stretches_end ON stretches (end);
             CREATE INDEX IF NOT EXISTS runs_as_of ON runs (as_of);
@@ -100,6 +103,10 @@ def save_run(run, sent_at):
         stretches.append((run_id, state, float(start) + shift, float(end) + shift))
     ended = float(run['ended']) + shift if run.get('ended') else None
     with database() as db:
+        fresh = db.execute('SELECT MAX(at) AS at FROM fresh_start').fetchone()['at'] or 0
+        if as_of <= fresh:
+            return                          # from before the fresh start: a late update or an import
+        stretches = [(i, state, max(a, fresh), b) for i, state, a, b in stretches if b > fresh]
         old = db.execute('SELECT as_of, ended FROM runs WHERE id = ?', (run_id,)).fetchone()
         if old and ended is None and (old['ended'] or old['as_of'] > as_of):
             return                          # an older update arriving late
@@ -113,7 +120,7 @@ def save_run(run, sent_at):
                 started = excluded.started, reason = excluded.reason, trips = excluded.trips,
                 as_of = excluded.as_of''',
                    (run_id, text('vm'), text('script'), text('preset'), text('account') or None,
-                    float(run['started']) + shift, ended, text('reason') or None,
+                    max(float(run['started']) + shift, fresh), ended, text('reason') or None,
                     int(run.get('trips') or 0), as_of))
         db.execute('DELETE FROM stretches WHERE run_id = ?', (run_id,))
         db.executemany('INSERT INTO stretches VALUES (?, ?, ?, ?)', stretches)
@@ -136,6 +143,31 @@ def save_list(names):
 
 def load_list(db):
     return {name_key(r['name']): r['name'] for r in db.execute('SELECT name FROM listed_accounts')}
+
+
+def set_banned(name, day):
+    """day: 'YYYY-MM-DD', or None to take the ban back."""
+    name = str(name).strip()[:60]
+    if not name_key(name):
+        raise ValueError('no name')
+    with database() as db:
+        db.execute('DELETE FROM banned WHERE key = ?', (name_key(name),))
+        if day:
+            db.execute('INSERT INTO banned VALUES (?, ?, ?)',
+                       (name_key(name), name, dt.date.fromisoformat(day).isoformat()))
+
+
+def start_fresh():
+    """Empty the run history. The account list and bans stay; the old history is kept in a
+    copy, whose name is returned. A run that is going on counts from now."""
+    copy = f'{DATABASE}.before-{time.strftime("%Y-%m-%d_%H%M%S")}'
+    with database() as db:
+        with contextlib.closing(sqlite3.connect(copy)) as backup:
+            db.backup(backup)
+        db.execute('DELETE FROM runs')
+        db.execute('DELETE FROM stretches')
+        db.execute('INSERT INTO fresh_start VALUES (?)', (time.time(),))
+    return os.path.basename(copy)
 
 
 # ------------------------------------------------------------------ what the page shows
@@ -199,7 +231,10 @@ def page_data(day=None, days=14):
             old = latest.get(name)
             if old is None or is_live(row, now) or not is_live(old, now):
                 latest[name] = row
-        names = sorted(latest, key=lambda n: (n.startswith('Unknown ('), n.lower()))
+        banned = {r['key']: r for r in db.execute('SELECT * FROM banned')}
+        everyone = {name_key(n): n for n in [r['name'] for r in banned.values()] + list(latest)}
+        everyone.update(listed)             # accounts without any runs show up too
+        names = sorted(everyone.values(), key=lambda n: (n.startswith('Unknown ('), name_key(n) in banned, n.lower()))
         states = {}
         for name, row in latest.items():
             if is_live(row, now):
@@ -229,7 +264,9 @@ def page_data(day=None, days=14):
     config = load_config()
     return {
         'now': now, 'list': sorted(listed.values(), key=str.lower), 'blackout': config['blackout'],
-        'accounts': [{'name': n, 'state': states.get(n), 'run': describe(latest[n], now, listed), 'listed': name_key(n) in listed,
+        'accounts': [{'name': n, 'state': states.get(n), 'listed': name_key(n) in listed,
+                      'run': describe(latest[n], now, listed) if n in latest else None,
+                      'banned': banned[name_key(n)]['day'] if name_key(n) in banned else None,
                       'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
         'timeline': {'start': line_start, 'end': line_end, 'stretches': line, 'runs': line_runs},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
@@ -307,13 +344,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(413, {'error': 'bad size'})
         body = self.rfile.read(size)
         try:
-            if self.path in ('/api/account', '/api/list'):      # from the page
+            if self.path in ('/api/account', '/api/list', '/api/banned', '/api/fresh'):      # from the page
                 if not self.may_view() or self.headers.get('Content-Type') != 'application/json':
                     return self.answer(403, {'error': 'not allowed'})
                 data = json.loads(body)
                 if self.path == '/api/list':
                     save_list(data['names'])
                     return self.answer(200, {})
+                if self.path == '/api/banned':
+                    set_banned(data['account'], data['day'])
+                    return self.answer(200, {})
+                if self.path == '/api/fresh':
+                    return self.answer(200, {'copy': start_fresh()})
                 return self.answer(200 if pick_account(data['run'], data['account']) else 404, {})
             signature = hmac.new(self.config['key'].encode(), body, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(signature.encode(), (self.headers.get('X-Signature') or '').encode()):

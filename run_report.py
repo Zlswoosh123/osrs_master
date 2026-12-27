@@ -4,6 +4,7 @@ Tell the dashboard on the main PC what this VM is running (see dashboard.py).
     python run_report.py setup ADDRESSES KEY --vm NAME   # once per VM; dashboard.py prints this line
     python run_report.py import                          # once: send the runs already in logs/
     python run_report.py test                            # can this VM reach the dashboard?
+    python run_report.py clear-logs                      # delete this VM's old logs (asks first)
 
 Nothing else to do: every script that keeps a session log (functions2.start_session_log)
 then reports its start, a progress update every minute, and why it stopped. A VM that was
@@ -36,6 +37,7 @@ LOG_DIR = os.path.join(HERE, 'logs')
 DEFAULT_PORT = 8765
 EVERY_SECONDS = 60
 TIMEOUT = 3                     # seconds to wait for each address
+CLEAR_KEEP_SECONDS = 600        # clear-logs leaves files this new alone
 ASLEEP_AFTER = 300              # no update for this long = the VM was suspended, not playing
 
 
@@ -385,6 +387,33 @@ def import_logs(config):
           + (f' {unknown} have no account name; pick it on the dashboard.' if unknown else ''))
 
 
+# ------------------------------------------------------------------ clearing logs
+def clear_logs():
+    """Delete the session logs, rotation logs and screenshots in logs/. A run that is going on
+    keeps its files: Windows won't delete an open log, and anything from the last few minutes
+    is left alone. Today's hours in the rotation are not in logs/, so they stay."""
+    old, recent = [], 0
+    for path in glob.glob(os.path.join(LOG_DIR, '*.csv')) + glob.glob(os.path.join(LOG_DIR, '*.png')):
+        if time.time() - os.path.getmtime(path) < CLEAR_KEEP_SECONDS:
+            recent += 1
+        else:
+            old.append(path)
+    if old:
+        size = sum(os.path.getsize(p) for p in old) / 1e6
+        answer = input(f'Delete {len(old)} files ({size:.1f} MB) from {LOG_DIR}? This cannot be undone. (y/n): ')
+        if answer.strip().lower() not in ('y', 'yes'):
+            print('Nothing deleted.')
+            return
+    deleted = 0
+    for path in old:
+        try:
+            os.remove(path)
+            deleted += 1
+        except OSError:
+            recent += 1
+    print(f'Deleted {deleted} file(s).' + (f' Kept {recent} that are in use or only minutes old.' if recent else ''))
+
+
 # ------------------------------------------------------------------ command line
 def main():
     parser = argparse.ArgumentParser(description='Report runs to the dashboard on the main PC')
@@ -395,7 +424,10 @@ def main():
     s.add_argument('--vm', default=socket.gethostname(), help='a different name for every VM')
     commands.add_parser('test')
     commands.add_parser('import')
+    commands.add_parser('clear-logs')
     args = parser.parse_args()
+    if args.command == 'clear-logs':
+        return clear_logs()
 
     if args.command == 'setup':
         config = {'addresses': [a.strip() for a in args.addresses.split(',') if a.strip()],
