@@ -17,3 +17,5 @@ dashboard.json
 dashboard.db*
 run_report.json
 run_reports_unsent/
+# Presets saved in the settings windows (shared ones are on the main PC, see shared_presets.py)
+*presets.json

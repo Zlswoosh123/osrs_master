@@ -10,7 +10,7 @@ The VMs send their runs here (run_report.py); the page is http://localhost:8765 
 this PC can open it. On start it prints the one line to paste on each VM.
 
 Files (not in git): dashboard.json (settings and the key the VMs sign with) and
-dashboard.db (all the history: copy this file to back it up). "Start fresh" on the page empties
+dashboard.db (all the history and the shared presets: copy this file to back it up). "Start fresh" on the page empties
 the history and leaves the old file beside it as dashboard.db.before-<date>.
 Settings in dashboard.json: "port", "blackout" (hours shaded on the timeline, this PC's
 clock, null for none) and "view_from_network" (true lets other devices at home open the page).
@@ -104,6 +104,10 @@ def create_tables():
                 run_id TEXT, state TEXT, start REAL, end REAL);
             CREATE TABLE IF NOT EXISTS listed_accounts (name TEXT);     -- your master list
             CREATE TABLE IF NOT EXISTS banned (key TEXT PRIMARY KEY, name TEXT, day TEXT);
+            CREATE TABLE IF NOT EXISTS shared_presets (     -- shared_presets.py on the VMs
+                script TEXT, name TEXT,
+                settings TEXT,          -- JSON, NULL = deleted, so the VMs drop it too
+                changed REAL, vm TEXT, PRIMARY KEY (script, name));
             CREATE TABLE IF NOT EXISTS fresh_start (at REAL);           -- nothing before this counts
             CREATE INDEX IF NOT EXISTS stretches_run ON stretches (run_id);
             CREATE INDEX IF NOT EXISTS stretches_end ON stretches (end);
@@ -182,8 +186,32 @@ def set_banned(name, day):
                        (name_key(name), name, dt.date.fromisoformat(day).isoformat()))
 
 
+def shared_presets(script):
+    """{name: settings, or None for a deleted one}"""
+    with database() as db:
+        rows = db.execute('SELECT name, settings FROM shared_presets WHERE script = ?', (str(script),))
+        return {r['name']: json.loads(r['settings']) if r['settings'] else None for r in rows}
+
+
+def save_shared_preset(script, name, settings, base, force, vm):
+    """settings None deletes. False, and nothing changes, if the preset is no longer what the
+    VM last saw (base) - unless force."""
+    if not script or not name or not isinstance(settings, (dict, type(None))):
+        raise ValueError('bad preset')
+    with database() as db:
+        row = db.execute('SELECT settings FROM shared_presets WHERE script = ? AND name = ?',
+                         (str(script), str(name))).fetchone()
+        now = json.loads(row['settings']) if row and row['settings'] else None
+        if now is not None and now not in (base, settings) and not force:
+            return False
+        db.execute('INSERT OR REPLACE INTO shared_presets VALUES (?, ?, ?, ?, ?)',
+                   (str(script), str(name), None if settings is None else json.dumps(settings),
+                    time.time(), str(vm)[:300]))
+        return True
+
+
 def start_fresh():
-    """Empty the run history. The account list and bans stay; the old history is kept in a
+    """Empty the run history. The account list, bans and shared presets stay; the old history is kept in a
     copy, whose name is returned. A run that is going on counts from now."""
     copy = f'{DATABASE}.before-{time.strftime("%Y-%m-%d_%H%M%S")}'
     with database() as db:
@@ -385,6 +413,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hmac.compare_digest(signature.encode(), (self.headers.get('X-Signature') or '').encode()):
                 return self.answer(403, {'error': 'wrong key - run the setup line from dashboard.py again'})
             data = json.loads(body)
+            if self.path == '/api/presets/list':
+                return self.answer(200, {'presets': shared_presets(data['script'])})
+            if self.path == '/api/presets/save':
+                return self.answer(200, {'saved': save_shared_preset(
+                    data['script'], data['name'], data['settings'], data['base'], data['force'], data['vm'])})
             if self.path == '/api/run':
                 save_run(data['run'], data['sent_at'])
             elif self.path != '/api/ping':
