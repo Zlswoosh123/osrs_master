@@ -50,6 +50,12 @@ SCRIPTS = {                             # script -> its presets file
     'gotr.py': 'gotr_presets.json',
     'herb_clean.py': 'herb_clean_presets.json',
     'alch.py': 'alch_presets.json',
+    'ardy_knight.py': 'ardy_knight_presets.json',
+    'blisterwood_trees.py': 'blisterwood_trees_presets.json',
+    'MM_Main_Game.py': 'mm_main_game_presets.json',
+    'Blast_Furnace.py': 'blast_furnace_presets.json',
+    'Giants_Foundry.py': 'giants_foundry_presets.json',
+    'gem_crab.py': 'gem_crab_presets.json',
 }
 GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
 

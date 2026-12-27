@@ -2722,11 +2722,13 @@ def _wait_selected(slot, want=True, timeout=1.6):
     return wait_for(lambda: slot not in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
 
 
-def deposit_all(max_tries=3, keep=()):
+def deposit_all(max_tries=3, keep=(), bank_bgr=PINK_BGR, bank_region=SEARCH_REGION):
     """Bank must be open. Clicks deposit-all (by habit 1-4 times), then makes sure the
     inventory really is empty, clicking again if not (e.g. after a missed click).
     Returns False if it still isn't empty after max_tries. keep: slots that stay put
     (locked inventory slots, which deposit-all skips) - they don't count as "not empty".
+    bank_bgr, bank_region: the banker's highlight and where it is on screen, in case the
+    bank has to be opened again.
     Sometimes misclicks first, but only inside DEPOSIT_MISS_ZONES (measured safe spots,
     never the deposit-worn-items button)."""
     for attempt in range(max_tries):
@@ -2735,7 +2737,7 @@ def deposit_all(max_tries=3, keep=()):
             # it walks the character away. Open the bank again instead.
             say('Bank is not open - opening it before depositing')
             log_event('deposit_bank_closed', attempt + 1)
-            if not open_bank():
+            if not open_bank(bank_bgr, region=bank_region):
                 break
         _deposit_click(allow_miss=attempt == 0)
         if wait_for(lambda: not [x for x in occupied_slots() if x not in keep], timeout=2.5, poll=(0.25, 0.45)):
@@ -2915,7 +2917,7 @@ def _inventory_ok(keep=()):
 
 
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
-                       before_close=None):
+                       before_close=None, bank_region=SEARCH_REGION):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
     - Some but fewer than a normal trip: deposit everything and withdraw again once
@@ -2925,13 +2927,14 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
     - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
     The first good trip teaches it how many inventory slots a withdraw normally fills.
     keep: locked inventory slots that never get deposited, so they aren't counted.
+    bank_region: where the banker is on screen, in case the bank has to be opened again.
     before_close (optional): called once the inventory is right, just before the bank closes.
     Returns None if all went well, otherwise the reason to stop the run."""
     global EXPECTED_ITEMS
     if not bank_is_open():                 # bank slots are the game floor when it's closed
         say('Bank is not open - opening it before withdrawing')
         log_event('withdraw_bank_closed')
-        if not open_bank(bank_bgr):
+        if not open_bank(bank_bgr, region=bank_region):
             return 'bank did not open'
     problem = ensure_bank_tab()           # a stray click on a bank tab would withdraw the wrong things
     if problem:
@@ -2966,7 +2969,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
                 f'depositing and withdrawing again')
             log_event('withdraw_redo', count)
             hwait(0.7, 0.45, lo=0.25, hi=2.5)               # "huh, that's short"
-            if deposit_all(keep=keep):
+            if deposit_all(keep=keep, bank_bgr=bank_bgr, bank_region=bank_region):
                 ensure_bank_tab()
                 withdraw(bank_slot_list, allow_misses=False)
                 ok, count = _inventory_ok(keep)
@@ -2989,7 +2992,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         hwait(0.9, 0.5, lo=0.3, hi=3.0)                # "wait, that's missing"
         say(f'Noticed bank slot(s) {missed} were missed - reopening the bank')
         log_event('reopen_bank', detail=str(missed))
-        if not open_bank(bank_bgr):
+        if not open_bank(bank_bgr, region=bank_region):
             return 'bank did not open'
         withdraw(missed, allow_misses=False)
         ok, count = _inventory_ok(keep)
