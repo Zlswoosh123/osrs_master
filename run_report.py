@@ -234,6 +234,7 @@ class Reporter:
         self.last_tick = time.time()
         self.reachable = True
         self.over = threading.Event()
+        self.wake = threading.Event()       # send now instead of at the next minute
         self.run = {'id': f"{config['vm']}/{run_id}", 'vm': config['vm'], 'script': script,
                     'preset': os.environ.get('OSRS_PRESET') or '', 'account': None,
                     'started': time.time(), 'ended': None, 'reason': None, 'trips': 0}
@@ -246,6 +247,8 @@ class Reporter:
             self.timeline.event(event, value, time.time())
             if event == 'trip_end':
                 self.run['trips'] += 1
+        if event == 'account':              # don't lose the name if the script is killed soon
+            self.wake.set()
 
     def _snapshot(self):
         with self.lock:
@@ -276,6 +279,7 @@ class Reporter:
 
     def _loop(self):
         while True:
+            self.wake.clear()
             over = self.over.is_set()
             try:
                 self._tick()
@@ -285,7 +289,7 @@ class Reporter:
                 self.reachable = False
             if over:
                 return
-            self.over.wait(EVERY_SECONDS)
+            self.wake.wait(EVERY_SECONDS)
 
     def finish(self, reason):
         with self.lock:
@@ -294,6 +298,7 @@ class Reporter:
             self.run['ended'] = time.time()
             self.run['reason'] = reason
         self.over.set()
+        self.wake.set()
         self.thread.join(15)
 
 
