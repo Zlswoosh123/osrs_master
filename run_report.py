@@ -172,20 +172,26 @@ def send(config, address, path, data, limit=2000):
     return text
 
 
-def post(config, path, data):
-    """Send to the first address that answers (it's tried first from then on)."""
+def ask(config, path, data, limit=2000):
+    """Send to the first address that answers (it's tried first from then on). Returns that
+    address and the answer's text."""
     last = None
     for address in list(config['addresses']):
         try:
-            send(config, address, path, data)
+            text = send(config, address, path, data, limit)
         except (OSError, http.client.HTTPException, Refused) as error:
             last = error
             continue
         if config['addresses'][0] != address:
             config['addresses'].remove(address)
             config['addresses'].insert(0, address)
-        return address
+        return address, text
     raise last or OSError('no address to send to')
+
+
+def post(config, path, data):
+    """Send, when only the address that answered matters."""
+    return ask(config, path, data)[0]
 
 
 def unsent_path(run_id):

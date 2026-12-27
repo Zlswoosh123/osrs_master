@@ -6,11 +6,13 @@ Run dashboard for every account on every VM. Runs on the main PC; needs only Pyt
 
 On Windows it keeps running in the background, so the window can be closed.
 
+The "Rotation" part of the page steers rotate.py on the VMs: script, preset, hold.
 The VMs send their runs here (run_report.py); the page is http://localhost:8765 and only
 this PC can open it. On start it prints the one line to paste on each VM.
 
 Files (not in git): dashboard.json (settings and the key the VMs sign with) and
-dashboard.db (all the history and the shared presets: copy this file to back it up). "Start fresh" on the page empties
+dashboard.db (all the history, the shared presets and what the page last
+knew of the rotations: copy this file to back it up). "Start fresh" on the page empties
 the history and leaves the old file beside it as dashboard.db.before-<date>.
 Settings in dashboard.json: "port", "blackout" (hours shaded on the timeline, this PC's
 clock, null for none) and "view_from_network" (true lets other devices at home open the page).
@@ -42,6 +44,8 @@ CONFIG = os.path.join(HERE, 'dashboard.json')
 DATABASE = os.path.join(HERE, 'dashboard.db')
 PAGE = os.path.join(HERE, 'dashboard.html')
 DEFAULTS = {'port': 8765, 'key': '', 'blackout': [2, 7], 'view_from_network': False}
+ROTATION_QUIET = 45             # seconds without a word before rotate.py counts as not running
+ROTATION_FORGET = 14 * 86400    # a VM that hasn't rotated for this long leaves the page
 QUIET_AFTER = 200               # seconds without an update before a run counts as lost
 CLOCK_SLACK = 90                # correct a VM's clock when it is off by more than this
 MAX_BODY = 5_000_000
@@ -108,6 +112,11 @@ def create_tables():
                 script TEXT, name TEXT,
                 settings TEXT,          -- JSON, NULL = deleted, so the VMs drop it too
                 changed REAL, vm TEXT, PRIMARY KEY (script, name));
+            CREATE TABLE IF NOT EXISTS rotations (          -- what rotate.py on each VM last said
+                vm TEXT PRIMARY KEY, info TEXT, seen REAL);
+            CREATE TABLE IF NOT EXISTS rotation_orders (    -- changes from the page, until the VM did them
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                vm TEXT, account TEXT, action TEXT, value TEXT);
             CREATE TABLE IF NOT EXISTS fresh_start (at REAL);           -- nothing before this counts
             CREATE INDEX IF NOT EXISTS stretches_run ON stretches (run_id);
             CREATE INDEX IF NOT EXISTS stretches_end ON stretches (end);
@@ -210,6 +219,76 @@ def save_shared_preset(script, name, settings, base, force, vm):
         return True
 
 
+# ------------------------------------------------------------------ steering the rotations
+def rotation_exchange(vm, info, done, sent_at):
+    """rotate.py on a VM says how things are (every few seconds) and which orders it carried
+    out. Returns the orders still to do."""
+    vm = str(vm).strip()[:300]
+    if not vm:
+        raise ValueError('no VM name')
+    off = time.time() - float(sent_at)
+    since = float(info['doing'].get('since') or sent_at) + (off if abs(off) > CLOCK_SLACK else 0)
+    clean = {                               # exactly what the page expects, whatever was sent
+        'doing': {'since': since, **{k: str(info['doing'].get(k) or '')
+                                     for k in ('what', 'account', 'script', 'preset')}},
+        'daily_hours': float(info['daily_hours']),
+        'notes': {str(k): str(v)[:300] for k, v in info['notes'].items()},
+        'accounts': [{'name': str(a['name']), 'script': str(a['script']), 'preset': str(a['preset']),
+                      'hold': bool(a['hold']), 'hours': float(a['hours']),
+                      'benched': str(a['benched'])[:300] if a['benched'] else None} for a in info['accounts']],
+        'presets': {str(script): {'file': str(names['file']), 'here': [str(n) for n in names['here']],
+                                  'linked': [str(n) for n in names['linked']]}
+                    for script, names in info['presets'].items()}}
+    with database() as db:
+        db.execute('INSERT OR REPLACE INTO rotations VALUES (?, ?, ?)', (vm, json.dumps(clean), time.time()))
+        db.executemany('DELETE FROM rotation_orders WHERE vm = ? AND id = ?', [(vm, int(i)) for i in done])
+        return [{'id': r['id'], 'account': r['account'], 'action': r['action'], 'value': json.loads(r['value'])}
+                for r in db.execute('SELECT * FROM rotation_orders WHERE vm = ? ORDER BY id', (vm,))]
+
+
+def order_rotation(vm, account, action, value):
+    """A change made on the page. The VM fetches it within seconds, or when rotate.py starts
+    there. A newer change of the same kind replaces one that wasn't fetched yet."""
+    if action == 'job':
+        value = {'script': str(value['script']), 'preset': str(value['preset'])}
+    elif action in ('hold', 'again'):
+        value = bool(value)
+    else:
+        raise ValueError('unknown action')
+    with database() as db:
+        row = db.execute('SELECT info FROM rotations WHERE vm = ?', (str(vm),)).fetchone()
+        if not row or account not in [a['name'] for a in json.loads(row['info'])['accounts']]:
+            raise ValueError('no such account in the rotation')
+        db.execute('DELETE FROM rotation_orders WHERE vm = ? AND account = ? AND action = ?', (vm, account, action))
+        db.execute('INSERT INTO rotation_orders (vm, account, action, value) VALUES (?, ?, ?, ?)',
+                   (vm, account, action, json.dumps(value)))
+
+
+def rotation_data(db, now):
+    out = []
+    shared = {}
+    for r in db.execute('SELECT script, name FROM shared_presets WHERE settings IS NOT NULL'):
+        shared.setdefault(r['script'], []).append(r['name'])
+    for row in db.execute('SELECT * FROM rotations WHERE seen > ? ORDER BY vm', (now - ROTATION_FORGET,)):
+        info = json.loads(row['info'])
+        jobs = []
+        for script, names in info['presets'].items():
+            # presets shared from another VM that this one hasn't fetched yet; it does when picked
+            more = [n for n in shared.get(names['file'], [])
+                    if n not in names['linked'] and n not in names['here']]
+            jobs.append([script, sorted(names['here'] + more, key=str.lower)])
+        waiting = {}
+        for o in db.execute('SELECT account, action, value FROM rotation_orders WHERE vm = ?', (row['vm'],)):
+            waiting.setdefault(o['account'], {})[o['action']] = json.loads(o['value'])
+        for a in info['accounts']:
+            a['waiting'] = waiting.get(a['name'], {})
+            a['note'] = info['notes'].get(a['name'])
+        out.append({'vm': row['vm'], 'seen': row['seen'], 'jobs': jobs, 'accounts': info['accounts'],
+                    'doing': info['doing'], 'daily_hours': info['daily_hours'],
+                    'running': now - row['seen'] < ROTATION_QUIET and info['doing'].get('what') != 'stopped'})
+    return out
+
+
 def start_fresh():
     """Empty the run history. The account list, bans and shared presets stay; the old history is kept in a
     copy, whose name is returned. A run that is going on counts from now."""
@@ -309,6 +388,7 @@ def page_data(day=None, days=14):
         runs = [describe(r, now, listed) for r in db.execute(
             'SELECT * FROM runs WHERE as_of > ? ORDER BY started DESC LIMIT ?', (midnight(dates[0]), RUN_LIMIT))]
         played = {}
+        rotations = rotation_data(db, now)
         for row in db.execute('SELECT run_id, state, SUM(end - start) AS secs FROM stretches '
                               'WHERE end > ? GROUP BY run_id, state', (midnight(dates[0]) - 86400,)):
             played.setdefault(row['run_id'], {})[row['state']] = row['secs'] / 3600
@@ -323,6 +403,7 @@ def page_data(day=None, days=14):
                       'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
         'timeline': {'start': line_start, 'end': line_end, 'stretches': line, 'runs': line_runs},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
+        'rotations': rotations,
         'runs': runs, 'runs_cut': len(runs) == RUN_LIMIT,
     }
 
@@ -396,7 +477,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(413, {'error': 'bad size'})
         body = self.rfile.read(size)
         try:
-            if self.path in ('/api/account', '/api/list', '/api/banned', '/api/fresh'):      # from the page
+            if self.path in ('/api/account', '/api/list', '/api/banned', '/api/fresh', '/api/order'):      # from the page
                 if not self.may_view() or self.headers.get('Content-Type') != 'application/json':
                     return self.answer(403, {'error': 'not allowed'})
                 data = json.loads(body)
@@ -405,6 +486,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.answer(200, {})
                 if self.path == '/api/banned':
                     set_banned(data['account'], data['day'])
+                    return self.answer(200, {})
+                if self.path == '/api/order':
+                    order_rotation(data['vm'], data['account'], data['action'], data['value'])
                     return self.answer(200, {})
                 if self.path == '/api/fresh':
                     return self.answer(200, {'copy': start_fresh()})
@@ -418,6 +502,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.path == '/api/presets/save':
                 return self.answer(200, {'saved': save_shared_preset(
                     data['script'], data['name'], data['settings'], data['base'], data['force'], data['vm'])})
+            if self.path == '/api/rotation':
+                return self.answer(200, {'orders': rotation_exchange(data['vm'], data['rotation'], data['done'],
+                                                                            data['sent_at'])})
             if self.path == '/api/run':
                 save_run(data['run'], data['sent_at'])
             elif self.path != '/api/ping':

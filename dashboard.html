@@ -76,6 +76,12 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .heat th.day { text-align: center; padding: 0 2px 2px; font-weight: 400; }
 .heat td.total { padding-left: 10px; text-align: right; }
 #tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--surface); border-radius: 6px; padding: 7px 10px; font-size: 12px; max-width: 320px; white-space: pre-line; }
+.vm { margin-bottom: 14px; } .vm:last-child { margin-bottom: 0; }
+.vm .head { margin: 4px 0; } .vm .head b { margin-right: 8px; }
+.call { border: 1px solid var(--break); border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-weight: 600; }
+.vm select { max-width: 330px; }
+.vm label { white-space: nowrap; cursor: pointer; } .vm input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px; }
+.vm small { display: block; font-size: 12px; color: var(--muted); }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -85,6 +91,9 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
   <div id="problem" role="status" hidden></div>
   <section><div class="bar"><h2>Now, today and the last 24 hours</h2><div class="legend right" id="legend"></div></div>
     <div class="scroll" id="accounts"></div></section>
+  <section><h2>Rotation</h2>
+    <p class="muted">Changes count from the account's next turn. A running session is never interrupted. Hold: when the account's turn comes, its client is brought to the front and that VM's rotation waits until you untick it.</p>
+    <div class="scroll" id="rotations"></div></section>
   <section><div class="bar"><h2 id="line-title">Timeline</h2>
       <span class="right"></span>
       <button id="rolling">Last 24 hours</button><button id="back" aria-label="Previous day">&#8249;</button>
@@ -111,7 +120,7 @@ const $ = id => document.getElementById(id);
 const STATES = ['playing', 'break', 'paused'];
 const LABEL = {playing: 'Playing', break: 'On break, logged in', paused: 'Paused (you took over)', offline: 'Logged out, script running'};
 const view = {day: '', days: 14, who: ''};
-let data = null, request = 0;
+let data = null, request = 0, soon = 0;
 
 // names come from the VMs: always set as text, never as HTML
 function el(tag, attrs = {}, ...kids) {
@@ -186,6 +195,49 @@ function unlisted(name) {
   const b = el('button', {title: 'Add this name to your account list'}, 'Add');
   b.addEventListener('click', () => saveList([...data.list, name]));
   return el('span', {className: 'muted extra'}, 'not on your list ', b);
+}
+
+function drawRotations() {
+  $('rotations').replaceChildren(...(data.rotations.length ? data.rotations.map(drawRotation)
+    : [el('p', {className: 'muted'}, 'No rotation yet. It shows up here once "python rotate.py" runs on a VM that is linked to this page.')]));
+}
+function drawRotation(v) {
+  const d = v.doing, held = v.running && d.what === 'hold';
+  const now = !v.running ? `rotate.py is not running (last seen ${when(v.seen)}). Changes are applied when it starts.`
+    : d.what === 'playing' ? `${d.account} is playing since ${when(d.since)}`
+    : held ? '' : d.what === 'done_today' ? 'Every account is done for today' : 'Between sessions';
+  const order = async (a, action, value) => {
+    if (await send('/api/order', {vm: v.vm, account: a.name, action, value})) { document.activeElement.blur(); load(); }
+    else drawRotations();
+  };
+  return el('div', {className: 'vm'},
+    el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now)),
+    held ? el('div', {className: 'call'}, `Waiting for you since ${when(d.since)}: it's ${d.account}'s turn. Untick Hold when you're done.`) : null,
+    el('table', {}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Today'].map(t => el('th', {}, t)))),
+      el('tbody', {}, ...v.accounts.map(a => rotationRow(v, a, order)))));
+}
+function rotationRow(v, a, order) {
+  const w = a.waiting, job = w.job || a, d = v.doing, id = (s, p) => JSON.stringify([s, p]);
+  const playing = v.running && d.what === 'playing' && d.account === a.name;
+  const pick = el('select', {'aria-label': `Script and preset for ${a.name}`}, ...v.jobs.filter(([, presets]) => presets.length).map(([script, presets]) =>
+    el('optgroup', {label: script.replace(/\.py$/, '')}, ...presets.map(p => el('option', {value: id(script, p)}, `${script.replace(/\.py$/, '')}: ${p}`)))));
+  if (!v.jobs.some(([s, presets]) => s === job.script && presets.includes(job.preset)))
+    pick.prepend(el('option', {value: id(job.script, job.preset)}, `${job.script.replace(/\.py$/, '')}: ${job.preset} (not found on ${v.vm})`));
+  pick.value = id(job.script, job.preset);
+  pick.addEventListener('change', () => { const [script, preset] = JSON.parse(pick.value); order(a, 'job', {script, preset}); });
+  const hold = el('input', {type: 'checkbox', checked: 'hold' in w ? w.hold : a.hold, 'aria-label': `Hold ${a.name} at its next turn`});
+  hold.addEventListener('change', () => order(a, 'hold', hold.checked));
+  const sent = v.running ? `Sent, waiting for ${v.vm}` : `Applied when rotate.py starts on ${v.vm}`;
+  const again = el('button', {className: 'ban', disabled: 'again' in w}, 'Play again today');
+  again.addEventListener('click', () => order(a, 'again', true));
+  const left = v.daily_hours - a.hours;
+  return el('tr', {}, el('td', {className: 'name'}, a.name),
+    el('td', {}, pick, w.job ? el('small', {}, sent) : playing && (d.script !== a.script || d.preset !== a.preset)
+        ? el('small', {}, `From its next turn. Now running ${d.script.replace(/\.py$/, '')}: ${d.preset}`) : null,
+      a.note ? el('small', {}, `Not changed: ${a.note}`) : null),
+    el('td', {}, el('label', {}, hold, v.running && d.what === 'hold' && d.account === a.name ? 'Waiting for you' : 'Hold at its turn'), 'hold' in w ? el('small', {}, sent) : null),
+    el('td', {}, `${hm(a.hours)} of ${hm(v.daily_hours)}`, a.benched ? el('small', {}, `Sits out today: ${a.benched} `, again)
+      : left < 0.25 ? el('small', {}, 'Done for today') : null));
 }
 
 function drawTimeline() {
@@ -303,7 +355,10 @@ function draw() {
   $('updated').textContent = 'updated ' + clock(data.now);
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
+  if (!$('rotations').contains(busy)) drawRotations();              // don't close a list you're using
   drawTimeline(); drawHistory();
+  const calls = data.rotations.filter(v => v.running && v.doing.what === 'hold').map(v => v.vm);
+  document.title = (calls.length ? `(${calls.join(', ')} waiting) ` : '') + 'Account dashboard';
   if (!listEdited) $('list').value = data.list.join('\n');
   if (!$('runs').contains(document.activeElement)) drawRuns();      // don't close a list you're using
 }
@@ -322,6 +377,8 @@ async function load() {
   if (mine !== request) return;
   if (!('outdated' in fresh)) return problem(RESTART);        // a copy from before this check
   data = fresh; problem(fresh.outdated ? RESTART : ''); $('tip').hidden = true;
+  clearTimeout(soon);                 // a change is on its way to a VM: look again quickly
+  if (data.rotations.some(v => v.running && v.accounts.some(a => Object.keys(a.waiting).length))) soon = setTimeout(load, 3000);
   try { draw(); } catch (e) { problem(`The page hit an error (${e.message}). Reload it; if it stays, tell Claude what this says.`); }
 }
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),

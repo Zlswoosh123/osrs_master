@@ -15,6 +15,12 @@ name on the welcome screen ("Play Now / <name>").
 Per account per day: at most DAILY_HOURS online (breaks included; the scripts' own
 real-time cap is lowered to what's left). An account whose session ends with a problem
 (not "run time reached" and the like) sits out the rest of the day.
+
+From the dashboard on the main PC you can switch an account's script and preset, let one that
+sits out play again, and hold an account: when its turn comes its client is brought to the
+front and the whole rotation waits (accounts on one VM share the mouse) while you move or
+resupply it. It goes on when you untick Hold, or press Enter in this window.
+Script and preset changes count from the account's next turn; edits to rotation.json too.
 Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
 """
 import csv
@@ -25,6 +31,7 @@ import os
 import random
 import subprocess
 import sys
+import threading
 import time
 
 import cv2
@@ -33,6 +40,7 @@ import pyautogui
 import win32con
 import win32gui
 
+import rotation_link
 import shared_presets
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +61,7 @@ SCRIPTS = {                             # script -> its presets file
     'herb_clean.py': 'herb_clean_presets.json',
     'alch.py': 'alch_presets.json',
 }
+FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
 GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
 
 
@@ -195,10 +204,41 @@ def setup():
     with open(CONFIG, 'w') as f:
         json.dump({'accounts': accounts, 'daily_hours': DAILY_HOURS}, f, indent=2)
     print(f'Saved {CONFIG}: rotation order is {", ".join(a["name"] for a in accounts)}.')
-    print('Edit that file to change the order, scripts, presets or daily_hours.')
+    print('Edit that file to change the order or daily_hours; switch scripts and presets on the dashboard.')
 
 
 # ------------------------------------------------------------------ run
+def read_config():
+    """rotation.json, or None if it's missing or damaged."""
+    try:
+        with open(CONFIG, encoding='utf-8-sig') as f:
+            config = json.load(f)
+        if config['accounts'] and all(a['name'] and a['script'] and a['preset'] for a in config['accounts']):
+            return config
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def change_account(name, **changes):
+    """Change one account in rotation.json. False if it isn't in there. Raises OSError."""
+    with FILES:
+        config = read_config()
+        account = next((a for a in config['accounts'] if a['name'] == name), None) if config else None
+        if not account:
+            return False
+        account.update(changes)
+        shared_presets.write_file(CONFIG, config)
+        return True
+
+
+def play_again(name):
+    with FILES:
+        state = load_state([name])
+        if state['benched'].pop(name, None):
+            save_state(state)
+
+
 def load_state(names):
     today = datetime.date.today().isoformat()
     try:
@@ -322,26 +362,131 @@ def run_session(account, hwnd, hours_left):
 
 
 TOTALS = Totals()
+DOING = {'what': 'starting'}                # what the dashboard shows the rotation is doing
+
+
+# ------------------------------------------------------------------ steered from the dashboard
+def doing(what, **more):
+    global DOING
+    DOING = {'what': what, 'since': time.time(), **more}
+    LINK.tell()
+
+
+def status():
+    config = read_config() or {'accounts': []}
+    accounts = config['accounts']
+    with FILES:
+        state = load_state([a['name'] for a in accounts])
+    return {'doing': DOING, 'daily_hours': float(config.get('daily_hours', DAILY_HOURS)),
+            'accounts': [{'name': a['name'], 'script': a['script'], 'preset': a['preset'],
+                          'hold': bool(a.get('hold')), 'hours': state['hours'][a['name']],
+                          'benched': state['benched'].get(a['name'])} for a in accounts],
+            'presets': rotation_link.presets_here(SCRIPTS, lambda file: os.path.join(HERE, file))}
+
+
+def apply_change(name, action, value):
+    """Carry out one change made on the dashboard. Returns None, or why it can't be done."""
+    if action == 'hold':
+        done = change_account(name, hold=bool(value))
+        what = 'hold at its next turn' if value else 'no longer on hold'
+    elif action == 'again':
+        done = any(a['name'] == name for a in (read_config() or {'accounts': []})['accounts'])
+        if done:
+            play_again(name)
+        what = 'can play again today'
+    elif action == 'job':
+        script, preset = value['script'], value['preset']
+        if script not in SCRIPTS:
+            return f"{script} can't be run by the rotation on this VM - update the scripts here"
+        path = os.path.join(HERE, SCRIPTS[script])
+        if preset not in shared_presets.read_file(path)['presets']:
+            shared_presets.sync(path)               # maybe shared from another VM just now
+            if preset not in shared_presets.read_file(path)['presets']:
+                return f'there is no preset "{preset}" for {script} on this VM'
+        done = change_account(name, script=script, preset=preset)
+        if done:
+            play_again(name)                        # it sat out because of the old script
+        what = f'{script} "{preset}" from its next turn'
+    else:
+        return 'the rotation on this VM is an older version - update it'
+    if not done:
+        return 'this account is not in rotation.json on this VM'
+    say(f'From the dashboard: {name} - {what}')
+    rotation_log('dashboard', name, what)
+    return None
+
+
+LINK = rotation_link.Link(status, apply_change)
+
+
+def enter_pressed():
+    """Was Enter pressed in this window since the last call?"""
+    try:
+        import msvcrt
+    except ImportError:
+        return False
+    pressed = False
+    while msvcrt.kbhit():
+        pressed = msvcrt.getwch() in '\r\n' or pressed
+    return pressed
+
+
+def on_hold(name):
+    config = read_config()                          # a file being edited: keep waiting
+    return config is None or any(a['name'] == name and a.get('hold') for a in config['accounts'])
+
+
+def wait_while_held(name, hwnd):
+    """This account's turn has come, but you want to do something with it first."""
+    if hwnd and win32gui.IsWindow(hwnd):
+        bring_to_front(hwnd, runelite_windows())
+    say(f"ON HOLD: it's {name}'s turn, the rotation waits for you. "
+        f'Untick Hold on the dashboard or press Enter here to go on.')
+    rotation_log('hold_start', name)
+    doing('hold', account=name)
+    enter_pressed()                                 # forget anything typed before
+    while on_hold(name):
+        if enter_pressed():
+            try:
+                change_account(name, hold=False)
+            except OSError as error:
+                say(f"Couldn't save rotation.json ({error}) - press Enter again")
+        time.sleep(1)
+    play_again(name)
+    say(f'{name} is no longer on hold - going on')
+    rotation_log('hold_end', name)
+    doing('between')
 
 
 def run():
-    try:
-        with open(CONFIG) as f:
-            config = json.load(f)
-    except Exception:
-        print('No rotation.json yet - run "python rotate.py setup" first.')
+    config = read_config()
+    if not config:
+        print('No usable rotation.json - run "python rotate.py setup" first.')
         return
-    accounts = config['accounts']
-    names = [a['name'] for a in accounts]
-    cap = float(config.get('daily_hours', DAILY_HOURS))
-    say(f"Rotating {', '.join(names)} (fixed order, max {cap:g}h each per day)")
+    for file in SCRIPTS.values():                   # so the page can offer the shared presets
+        if shared_presets.sync(os.path.join(HERE, file)):
+            break                                   # main PC not there: the copies here will do
+    LINK.start()
+    config = read_config() or config
+    names = [a['name'] for a in config['accounts']]
+    say(f"Rotating {', '.join(names)} (fixed order, max {float(config.get('daily_hours', DAILY_HOURS)):g}h each per day)")
     windows = identify(names)
     missing = [n for n in names if n not in windows]
     if missing:
         say(f"Can't find a client for {', '.join(missing)} - they'll be skipped until found")
 
     while True:
-        state = load_state(names)
+        LINK.changed.clear()
+        new = read_config()                         # changed from the dashboard, or by hand
+        if new:
+            config = new
+        else:
+            say("rotation.json can't be read - going on with what it said before")
+        accounts = config['accounts']
+        names = [a['name'] for a in accounts]
+        cap = float(config.get('daily_hours', DAILY_HOURS))
+        with FILES:
+            state = load_state(names)
         ready = [a for a in accounts
                  if a['name'] not in state['benched'] and cap - state['hours'][a['name']] >= 0.25]
         if not ready:
@@ -349,24 +494,33 @@ def run():
                                                  datetime.time(0, 5))
             say(f'Every account is done for today - waiting until {tomorrow:%a %H:%M}')
             rotation_log('all_done_today')
-            time.sleep(max(60, (tomorrow - datetime.datetime.now()).total_seconds()))
+            doing('done_today')
+            while datetime.datetime.now() < tomorrow and not LINK.changed.is_set():
+                time.sleep(1)                        # not changed.wait(): on Windows Ctrl+C can't end that
             continue
         # next in fixed order, skipping accounts that are done for the day
         for step in range(len(accounts)):
             account = accounts[(state['next'] + step) % len(accounts)]
             if account in ready:
-                state['next'] = (accounts.index(account) + 1) % len(accounts)
                 break
-        save_state(state)                            # remember whose turn is next
         name = account['name']
         hwnd = windows.get(name)
+        if account.get('hold'):
+            wait_while_held(name, hwnd)
+            continue                                 # still its turn, maybe with another script
+        with FILES:
+            state = load_state(names)
+            state['next'] = (accounts.index(account) + 1) % len(accounts)
+            save_state(state)                        # remember whose turn is next
         if not hwnd or not win32gui.IsWindow(hwnd):
             windows = identify(names)                # a client was reopened, or the handle changed
             hwnd = windows.get(name)
         if not hwnd:
             say(f'No client found for {name} - skipping it today')
-            state['benched'][name] = 'client not found'
-            save_state(state)
+            with FILES:
+                state = load_state(names)
+                state['benched'][name] = 'client not found'
+                save_state(state)
             continue
 
         bring_to_front(hwnd, runelite_windows())
@@ -376,19 +530,22 @@ def run():
             windows = identify(names)
             continue
 
+        doing('playing', account=name, script=account['script'], preset=account['preset'])
         hours, reason, stats = run_session(account, hwnd, cap - state['hours'][name])
         TOTALS.add(name, hours, reason, stats, reason.startswith(GOOD_ENDINGS))
         TOTALS.show()
-        state = load_state(names)
-        state['hours'][name] += hours
-        if reason.startswith('stopped by you'):
+        stopped = reason.startswith('stopped by you')
+        with FILES:
+            state = load_state(names)
+            state['hours'][name] += hours
+            if not stopped and not reason.startswith(GOOD_ENDINGS):
+                state['benched'][name] = reason
+                say(f'{name} sits out the rest of today ({reason})')
             save_state(state)
+        if stopped:
             say('Stopped by you - ending the rotation')
             return
-        if not reason.startswith(GOOD_ENDINGS):
-            state['benched'][name] = reason
-            say(f'{name} sits out the rest of today ({reason})')
-        save_state(state)
+        doing('between')
 
         if to_login_screen(hwnd) in ('in_game', 'logout_panel'):
             say(f'{name} is still logged in - logging out')
@@ -422,7 +579,11 @@ if __name__ == '__main__':
         elif len(sys.argv) > 1 and sys.argv[1] == 'setup':
             setup()
         else:
-            run()
+            try:
+                run()
+            finally:
+                doing('stopped')
+                LINK.close()
     except KeyboardInterrupt:
         say('Stopped by you (Ctrl+C)')
     finally:
