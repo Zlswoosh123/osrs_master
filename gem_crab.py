@@ -1,114 +1,222 @@
-import re
-from threading import Thread
-import win32gui
-import numpy as np
-import cv2
-import pyautogui
+"""Fight the Gemstone Crab, following it through the caves (needs Children of the Sun).
+
+Before you press Start:
+  - tag every version of the crab PINK (NPC Indicators) and the three cave entrances BLUE
+    (Object Markers)
+  - boss health bar on (the script looks for the name "Gemstone Crab" at the top)
+  - auto retaliate on, camera zoomed far out
+  - special attack: the weapon in the inventory slot you set. "Boosts you right away" is for
+    weapons like the dragon battleaxe: swap, click the orb, swap back. "Hits the crab" is for
+    the rest: swap, attack with specials until the energy or your maximum is used, swap back
+  - if you want it to eat: food tagged GREEN (Inventory Tags)
+
+The crab burrows about every 10 minutes. Breaks, and the end of the run, wait for that
+moment: the game doesn't let you log out during a fight.
+"""
 import random
 import time
-import argparse
-import os
-import yaml
-import requests
-import simplejson
 
-global hwnd
-global iflag
-global icoord
-import datetime
-import pytesseract
-from PIL import Image, ImageGrab
-from functions import Image_to_Text, findarea_attack_quick
-from functions import resizeImage
-from functions import image_Rec_clicker
-from functions import Image_to_Text_combat, resizeImage_combat, offscreen_mouse
-import functions
-import core
+import bot_run as b
 import functions2 as f2
-import runtime_vars as v
+import gem_crab_box as m   # shows the settings window when imported
 
-def gfindWindow(data):  # find window name returns PID of the window
-    global hwnd
-    hwnd = win32gui.FindWindow(None, data)
-    # hwnd = win32gui.GetForegroundWindow()860
-    #print('findWindow:', hwnd)
-    win32gui.SetActiveWindow(hwnd)
-    # win32gui.ShowWindow(hwnd)
-    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
+b.place_window()
+s = m.settings
+SPEC_HIT_SECS = 8         # a special has to land (and use energy) within this long
+MAX_LOST = 6              # trips through the cave without finding the crab before giving up
+ARRIVE_SECS = 20          # the crawl and the walk to the crab
 
-print('test')
-with open("pybot-config.yaml", "r") as yamlfile:
-    data = yaml.load(yamlfile, Loader=yaml.FullLoader)
-
-try:
-    gfindWindow(data[0]['Config']['client_title'])
-except BaseException:
-    print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
-    core.printWindows()
-    pass
-
-try:
-    x_win, y_win, w_win, h_win = core.getWindow(data[0]['Config']['client_title'])
-except BaseException:
-    print("Unable to find window:", data[0]['Config']['client_title'], "| Please see list of window names below:")
-    core.printWindows()
-    pass
+run = {'crabs': 0, 'specs': 0, 'hit_at': 0.0, 'spec_at': 0.0, 'between': True, 'lost': 0, 'fighting': False,
+       'eat_at': None, 'weapon': None}
 
 
-def bar_check_green(name='gf_arrow_green'):
-    return f2.Image_count(name + '.png','gf_bar_green', threshold=0.8, left=165, top=80, right=222, bottom=105)
+def crab_here():
+    """The crab's name is on the health bar at the top of the screen."""
+    return f2.onscreen_check('gemcrab_name.PNG') > 0
 
 
-def spec_wep():
-    f2.move_mouse(*f2.inventory_spots[20], click=True)  # move to spec wep
-    f2.random_wait(.75, 1.5)
-    f2.move_mouse(*f2.special_spots['spec_orb'], click=True)
-    f2.random_wait(.75, 1.5)
-    f2.move_mouse(*f2.inventory_spots[20], click=True)
-    f2.random_wait(.75, 1.5)
-    # click_object()
-    # f2.random_wait(.05, .2)
+def attack():
+    if not b.click(f2.PINK_BGR, 'crab'):
+        return False
+    run['hit_at'] = time.time() + random.uniform(*s['reclick_every'])
+    return True
+
+
+def hit_with_specials():
+    """Use specials on the crab, up to the maximum per swap. The energy shows whether one
+    really went off, so a click never switches a waiting special off again."""
+    energy = b.special_energy()
+    if energy is None:
+        f2.say("Can't read the special attack energy - using one special")
+    for n in range(s['spec_count'] if energy is not None else 1):
+        f2.move_mouse(*f2.special_spots['spec_orb'], click=True)
+        f2.hwait(0.5, 0.3, lo=0.3, hi=1.2)
+        if not attack():
+            return
+        if energy is None:
+            f2.hwait(4.5, 0.15, lo=3.8, hi=6)
+            return
+        if not f2.wait_for(lambda: (b.special_energy() or energy) < energy, timeout=SPEC_HIT_SECS):
+            f2.say(f'{n} special(s) used, {energy}% energy left')      # not enough for another
+            return
+        energy = b.special_energy() or 0
+        f2.log_event('spec_hit', n + 1, f'{energy}% left')
+        f2.hwait(0.5, 0.35, lo=0.25, hi=1.5)
+
+
+def weapon_in_slot():
+    """True if the special attack weapon is in its inventory slot, so your own is in hand."""
+    slot = s['spec_slot']
+    return slot in f2.occupied_slots() and not b.looks_different(run['weapon'], b.slot_picture(slot))
+
+
+def own_weapon_back():
+    """Put the special attack weapon back in its slot if it's still in hand."""
+    for attempt in range(4):
+        f2.human_move(random.uniform(560, 610), random.uniform(300, 600))    # pointer off the slot
+        if weapon_in_slot():
+            return
+        if attempt:
+            f2.say('Your own weapon is not back yet - clicking again')
+            f2.log_event('spec_swap_retry')
+        b.click_slot(s['spec_slot'], 'your own weapon')
+        f2.hwait(0.9, 0.25, lo=0.7, hi=1.6)
+
+
+def special_attack():
+    """Swap in the weapon, click the orb, swap back. Checks the slot really changed, so a
+    click that got lost can't leave you fighting with the wrong weapon."""
+    run['spec_at'] = time.time() + random.uniform(*s['spec_every'])
+    slot = s['spec_slot']
+    if s['spec_kind'] != 'Hits the crab' and (b.special_energy() or 100) < 100:
+        run['spec_at'] = time.time() + random.uniform(10, 30)    # boosts need the full bar
+        return
+    if not f2.ensure_inventory():
+        return
+    f2.human_move(random.uniform(300, 560), random.uniform(200, 460))    # pointer off the slot
+    if slot not in f2.occupied_slots():
+        f2.say(f'No weapon in slot {slot} - skipping the special attack')
+        f2.log_event('spec_no_weapon', slot)
+        return
+    if run['weapon'] is None:
+        run['weapon'] = b.slot_picture(slot)         # what the slot looks like normally
+    if not weapon_in_slot():
+        own_weapon_back()
+    b.click_slot(slot, 'special attack weapon')
+    f2.hwait(1.0, 0.25, lo=0.75, hi=1.8)
+    f2.human_move(random.uniform(560, 610), random.uniform(200, 300))
+    if weapon_in_slot():
+        f2.say('The weapon did not swap - leaving it for next time')
+        f2.log_event('spec_no_swap')
+        return
+    if s['spec_kind'] == 'Hits the crab':
+        hit_with_specials()
+    else:
+        f2.move_mouse(*f2.special_spots['spec_orb'], click=True)
+        f2.hwait(1.0, 0.25, lo=0.75, hi=1.8)
+    own_weapon_back()
+    run['specs'] += 1
+    f2.log_event('spec')
+    run['hit_at'] = 0.0                              # swapping stops the fight: attack again
+
+
+def check_health():
+    """Eat if low. None, or a reason to stop."""
+    if not s['eat_below']:
+        return None
+    if run['eat_at'] is None:
+        run['eat_at'] = random.randint(*s['eat_below'])
+    hp = b.hitpoints()
+    if hp is None or hp >= run['eat_at']:
+        return None
+    f2.say(f'{hp} HP - eating')
+    run['eat_at'] = None
+    if b.eat():
+        run['hit_at'] = 0.0                          # eating interrupts the fight
+        return None
+    f2.say('No food left - walking away to the cave')
+    b.click(f2.BLUE_BGR, 'cave')
+    time.sleep(random.uniform(12, 15))               # out of the fight, so logging out works
+    return f'low on hitpoints ({hp}) and no green-tagged food left'
+
+
+def fight():
+    """Stay on the crab until something needs doing. None, or a reason to stop."""
+    if not run['fighting']:
+        run['fighting'], run['lost'] = True, 0
+        f2.LOG.start_trip()
+        b.react()
+        if run['weapon'] is not None and f2.ensure_inventory() and not weapon_in_slot():
+            own_weapon_back()                        # logged out halfway through a special attack
+    if s['use_spec'] and time.time() >= run['spec_at']:
+        special_attack()
+    if time.time() >= run['hit_at'] and not attack():
+        f2.say('The crab is up but not highlighted pink on screen')
+        run['hit_at'] = time.time() + 15
+    problem = check_health()
+    if problem:
+        return problem
+
+    misses = [0]
+
+    def gone():
+        if f2.pause_requested():
+            return True
+        misses[0] = 0 if crab_here() else misses[0] + 1
+        return misses[0] >= 3                        # three looks in a row, not one
+
+    due = min(run['hit_at'], run['spec_at'] if s['use_spec'] else run['hit_at'])
+    b.idle(min(max(1.0, due - time.time()), random.uniform(20, 45)), gone)
+    if misses[0] >= 3:
+        f2.say('The crab burrowed')
+        run['crabs'] += 1
+        run['fighting'], run['between'] = False, True
+        f2.LOG.end_trip()
+        b.react()
+    return None
+
+
+def follow():
+    """Crawl through the cave: it always leads to where the crab is now."""
+    f2.hwait(8, 0.5, lo=3, hi=25)                    # it takes about 18 seconds to surface
+    if crab_here():
+        run['between'] = False
+        return None
+    if not b.click(f2.BLUE_BGR, 'cave'):
+        f2.say('No blue cave on screen')
+        f2.reset_camera()
+    b.idle(ARRIVE_SECS, crab_here)
+    if not crab_here() and run['lost'] and b.see(f2.PINK_BGR):
+        # Not on the first try: right after it burrows, the pink could be its empty shell
+        f2.say('No health bar, but something pink is here - trying that')
+        attack()
+        f2.wait_for(crab_here, timeout=8)
+    if crab_here():
+        run['between'] = False
+        return None
+    run['lost'] += 1
+    f2.log_event('crab_not_found', run['lost'])
+    if run['lost'] >= MAX_LOST:
+        return f"could not find the crab - see {f2._save_unknown_screen('no_crab')}"
+    return None
+
+
+def step():
+    if crab_here():
+        run['between'] = False
+        return fight()
+    if run['fighting']:                              # gone while we weren't looking
+        run['fighting'] = False
+        f2.LOG.end_trip()
+    return follow()
+
+
+def fresh():
+    run['hit_at'] = 0.0
+    run['fighting'] = False
+
 
 if __name__ == "__main__":
-    print('Startup Directions: Ensure Crab is tagged pink (all versions) and the entrances (3) are tagged Blue')
-    print('Zoom out far for safety')
-    # Colors (B, G, R)
-    BLUE_BGR  = (255, 0, 0)
-    PINK_BGR  = (240, 0, 255)
-    GREEN_BGR = (0, 255, 0)
-    PURPLE_BGR = (65, 4, 41)
-
-    SEARCH_REGION = [0, 130, 600, 635]  # f2.SEARCH_REGION  # [0, 130, 600, 640]
-    ACTIVE_BOUNDS = (SEARCH_REGION[0], SEARCH_REGION[1], SEARCH_REGION[2], SEARCH_REGION[3])
-
-    Run_Duration_hours = v.run_duration_hours
-    t_end = time.time() + (60 * 60 * Run_Duration_hours)
-    failsafe = 0
-    local_check = time.time()
-    spec_timer = time.time() - 1
-    while time.time() < t_end and failsafe < 5:
-        if time.time() > spec_timer and v.gc_spec:
-            print('Spec time!')
-            spec_wait = random.randint(310, 400)
-            spec_wep()
-            f2.click_color_bgr_in_region(target_bgr=PINK_BGR)
-            spec_timer = time.time() + spec_wait
-        print('Starting cycle!')
-        wait = random.randint(5,25)
-        # If name is found, look for pink color and click it
-        name_check = f2.onscreen_check('gemcrab_name.png')
-        if name_check:
-            print('found crab name')
-            if time.time() > local_check:
-                print('clicking crab')
-                f2.click_color_bgr_in_region(target_bgr=PINK_BGR)
-                local_check = time.time() + random.randint(200,290)
-            print('Waiting for: ', wait)
-            time.sleep(wait)
-            failsafe = 0
-        else:
-            print('Could not find grab, seeking blue. Failsafe is: ', failsafe)
-            f2.click_color_bgr_in_region(target_bgr=BLUE_BGR)
-            local_check = time.time()
-            time.sleep(random.randint(10,25))
-            failsafe += 1
+    b.run('gem_crab', s, step, fresh=fresh, resting=lambda: run['between'],
+          totals=lambda: [(run['crabs'], 'crabs fought')],
+          about='Gemstone Crab' + (f", special attack from slot {s['spec_slot']}" if s['use_spec'] else ''))
