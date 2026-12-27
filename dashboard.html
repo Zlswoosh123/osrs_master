@@ -307,17 +307,22 @@ function draw() {
   if (!listEdited) $('list').value = data.list.join('\n');
   if (!$('runs').contains(document.activeElement)) drawRuns();      // don't close a list you're using
 }
+const RESTART = 'The dashboard was updated, but the old version is still running. On this PC, run "python dashboard.py" in the osrs_master folder to restart it.';
 async function load() {
   const mine = ++request;
+  let fresh;
   try {
     const r = await fetch(`/api/data?day=${view.day}&days=${view.days}`);
     if (!r.ok) throw new Error('error ' + r.status);
-    const fresh = await r.json();
-    if (mine !== request) return;
-    data = fresh; problem(''); $('tip').hidden = true; draw();
+    fresh = await r.json();
   } catch (e) {
     if (mine === request) problem(`Can't reach dashboard.py (${e.message}). What you see may be old; trying again every 30 seconds.`);
+    return;
   }
+  if (mine !== request) return;
+  if (!('outdated' in fresh)) return problem(RESTART);        // a copy from before this check
+  data = fresh; problem(fresh.outdated ? RESTART : ''); $('tip').hidden = true;
+  try { draw(); } catch (e) { problem(`The page hit an error (${e.message}). Reload it; if it stays, tell Claude what this says.`); }
 }
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
   el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--muted)', verticalAlign: '4px'}}), LABEL.offline));
