@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account dashboard</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f5; --surface: #ffffff; --line: #e4e4e2; --track: #ededeb; --shade: #0000000d;
+  --text: #191919; --muted: #666666;
+  --playing: #257de0; --break: #f47230; --paused: #00b894;
+  --ink-on-fill: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111111; --surface: #191919; --line: #2e2e2e; --track: #2a2a2a; --shade: #ffffff12;
+    --text: #efefef; --muted: #9c9c9c;
+    --playing: #338ced; --break: #e76624; --paused: #00a888;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 20px 20px 60px; }
+header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 0; }
+.muted { color: var(--muted); }
+#problem { color: var(--text); background: var(--surface); border: 1px solid var(--break); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+.bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.bar .right { margin-left: auto; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 10px 6px 0; white-space: nowrap; }
+td { padding: 7px 10px 7px 0; border-top: 1px solid var(--line); vertical-align: middle; }
+td.num, th.num { padding-right: 22px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.name { font-weight: 600; white-space: nowrap; }
+button, select, input { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
+button { cursor: pointer; }
+button:disabled { opacity: .4; cursor: default; }
+button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--playing); }
+:focus-visible { outline: 2px solid var(--playing); outline-offset: 1px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; border: 2px solid var(--muted); vertical-align: 0; }
+.swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.playing { background: var(--playing); border-color: var(--playing); }
+.break { background: var(--break); border-color: var(--break); }
+.paused { background: var(--paused); border-color: var(--paused); }
+.meter { display: flex; gap: 2px; width: 160px; height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
+.meter span { height: 100%; }
+.row { display: grid; grid-template-columns: 130px 1fr 56px; gap: 12px; align-items: center; min-width: 640px; }
+.row .name { overflow: hidden; text-overflow: ellipsis; }
+.track { position: relative; height: 30px; border-top: 1px solid var(--line); overflow: hidden; }
+.track > * { position: absolute; }
+.shade { top: 0; bottom: 0; background: var(--shade); }
+.tick { top: 0; bottom: 0; width: 1px; background: var(--line); }
+.span { top: 14px; height: 2px; background: var(--muted); }
+.piece { top: 7px; height: 16px; min-width: 1px; }
+.hit { top: 0; bottom: 0; min-width: 10px; cursor: default; }
+.hit:hover { background: var(--shade); }
+.axis { position: relative; height: 20px; font-size: 12px; color: var(--muted); }
+.axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.axis span.first { transform: none; } .axis span.last { transform: translateX(-100%); }
+.heat { border-collapse: separate; border-spacing: 2px; width: auto; }
+.heat td { border: 0; padding: 5px 0; min-width: 42px; text-align: center; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.heat th { padding: 0 8px 2px 0; }
+.heat th.day { text-align: center; padding: 0 2px 2px; font-weight: 400; }
+.heat td.total { padding-left: 10px; text-align: right; }
+#tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--surface); border-radius: 6px; padding: 7px 10px; font-size: 12px; max-width: 320px; white-space: pre-line; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Account dashboard</h1><span id="summary"></span><span class="muted" id="updated"></span></header>
+  <div id="problem" role="status" hidden></div>
+  <section><div class="bar"><h2>Now, today and the last 24 hours</h2><div class="legend right" id="legend"></div></div>
+    <div class="scroll" id="accounts"></div></section>
+  <section><div class="bar"><h2 id="line-title">Timeline</h2>
+      <span class="right"></span>
+      <button id="rolling">Last 24 hours</button><button id="back" aria-label="Previous day">&#8249;</button>
+      <input type="date" id="day" aria-label="Day on the timeline"><button id="forward" aria-label="Next day">&#8250;</button></div>
+    <div class="scroll" id="timeline"></div></section>
+  <section><div class="bar"><h2>Hours online per day</h2><span class="right"></span>
+      <select id="days" aria-label="How many days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option><option value="90">90 days</option></select></div>
+    <div class="scroll" id="history"></div></section>
+  <section><div class="bar"><h2>Runs</h2><span class="muted" id="run-count"></span><span class="right"></span>
+      <select id="who" aria-label="Account"></select></div>
+    <div class="scroll" id="runs"></div></section>
+</main>
+<div id="tip" hidden></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const STATES = ['playing', 'break', 'paused'];
+const LABEL = {playing: 'Playing', break: 'On break, logged in', paused: 'Paused (you took over)', offline: 'Logged out, script running'};
+const view = {day: '', days: 14, who: ''};
+let data = null, request = 0;
+
+// names come from the VMs: always set as text, never as HTML
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'style') Object.assign(e.style, v);
+    else if (k === 'tip') tip(e, v);
+    else if (k in e) e[k] = v; else e.setAttribute(k, v);
+  }
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+function tip(e, text) {
+  const show = (x, y) => {
+    const t = $('tip'); t.textContent = text; t.hidden = false;
+    t.style.left = Math.max(4, Math.min(x + 12, innerWidth - t.offsetWidth - 8)) + 'px';
+    t.style.top = (y + 16 + t.offsetHeight > innerHeight ? y - t.offsetHeight - 10 : y + 16) + 'px';
+  };
+  e.addEventListener('mousemove', ev => show(ev.clientX, ev.clientY));
+  e.addEventListener('mouseleave', () => { $('tip').hidden = true; });
+}
+const date = s => new Date(s * 1000);
+const clock = s => date(s).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+const dayName = (s, o = {month: 'short', day: 'numeric'}) => date(s).toLocaleDateString([], o);
+const when = s => (date(s).toDateString() === date(data.now).toDateString() ? '' : dayName(s) + ', ') + clock(s);
+const online = h => h ? STATES.reduce((n, s) => n + (h[s] || 0), 0) : 0;
+function hm(hours) {
+  const m = Math.round(hours * 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
+}
+const split = h => STATES.filter(s => h && h[s] > 1 / 120).map(s => `${LABEL[s]}: ${hm(h[s])}`).join('\n');
+const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function drawAccounts() {
+  const body = data.accounts.map(a => {
+    const r = a.run, live = r.live;
+    const status = live ? (a.state === 'offline' ? 'Logged out for now' : a.state === 'break' ? 'On break' : LABEL[a.state])
+                        : `Stopped ${when(r.end)}`;
+    return el('tr', {},
+      el('td', {className: 'name'}, a.name),
+      el('td', {}, el('span', {className: 'dot ' + (live ? a.state : '')}), status),
+      el('td', {}, live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`)),
+      el('td', {}, r.vm),
+      el('td', {className: 'num', tip: split(a.today) || 'Not online today'}, hm(online(a.today))),
+      el('td', {className: 'num', tip: split(a.last24) || 'Not online'}, hm(online(a.last24))),
+      el('td', {tip: `${hm(online(a.last24))} of the last 24 hours\n${split(a.last24)}`},
+        el('div', {className: 'meter', role: 'img', 'aria-label': `${hm(online(a.last24))} of 24 hours`},
+          ...STATES.filter(s => a.last24[s]).map(s => el('span', {className: s, style: {width: a.last24[s] / 24 * 100 + '%'}})))));
+  });
+  $('accounts').replaceChildren(body.length ? el('table', {},
+    el('thead', {}, el('tr', {}, ...['Account', 'Status', 'Script', 'VM'].map(t => el('th', {}, t)),
+      el('th', {className: 'num'}, 'Online today'), el('th', {className: 'num'}, 'Last 24 h'), el('th', {}, 'Share of 24 h'))),
+    el('tbody', {}, ...body)) : el('p', {className: 'muted'}, 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
+}
+
+function drawTimeline() {
+  const {start, end, stretches, runs} = data.timeline, pos = t => (Math.min(end, Math.max(start, t)) - start) / (end - start) * 100;
+  $('line-title').textContent = 'Timeline: ' + (view.day ? dayName(start, {weekday: 'long', month: 'short', day: 'numeric'}) : 'last 24 hours');
+  const hours = [], first = date(start); first.setMinutes(0, 0, 0);
+  for (let t = first.getTime() / 1000; t <= end; t += 3600) if (t >= start && date(t).getHours() % 3 === 0) hours.push(t);
+  const shades = [];
+  if (data.blackout) for (let n = -1; n <= 1; n++) {
+    const at = h => { const d = date(start); d.setDate(d.getDate() + n); d.setHours(h, 0, 0, 0); return d.getTime() / 1000; };
+    const a = at(data.blackout[0]), b = at(data.blackout[1]);
+    if (b > start && a < end) shades.push([a, b]);
+  }
+  const place = (a, b) => ({left: pos(a) + '%', width: pos(b) - pos(a) + '%'});
+  const names = data.accounts.map(a => a.name).filter(n => (stretches[n] || []).length);
+  const rows = names.map(name => {
+    const mine = runs.filter(r => r.account === name), total = {};
+    for (const [s, a, b] of stretches[name]) total[s] = (total[s] || 0) + (b - a) / 3600;
+    return el('div', {className: 'row'}, el('div', {className: 'name', title: name}, name),
+      el('div', {className: 'track'},
+        ...shades.map(([a, b]) => el('div', {className: 'shade', style: place(a, b)})),
+        ...hours.map(t => el('div', {className: 'tick', style: {left: pos(t) + '%'}})),
+        ...mine.map(r => el('div', {className: 'span', style: place(r.start, r.end)})),
+        ...stretches[name].filter(x => x[0] !== 'offline').map(([s, a, b]) => el('div', {className: 'piece ' + s, style: place(a, b)})),
+        ...mine.map(r => el('div', {className: 'hit', style: place(r.start, r.end),
+          tip: `${name} on ${r.vm}\n${r.script}${r.preset ? ` (${r.preset})` : ''}\n${when(r.start)} to ${r.live ? 'now' : when(r.end)}\n${r.live ? 'Still running' : 'Stopped: ' + r.reason}`}))),
+      el('div', {className: 'num', tip: split(total)}, hm(online(total))));
+  });
+  $('timeline').replaceChildren(...(rows.length ? [...rows, el('div', {className: 'row'}, el('div'),
+    el('div', {className: 'axis'}, ...hours.map(t => el('span', {className: pos(t) < 3 ? 'first' : pos(t) > 97 ? 'last' : '', style: {left: pos(t) + '%'}},
+      date(t).toLocaleTimeString([], {hour: 'numeric'})))), el('div', {className: 'num muted'}, 'online'))]
+    : [el('p', {className: 'muted'}, 'Nobody was online.')]));
+  $('rolling').classList.toggle('on', !view.day);
+  $('day').value = view.day; $('day').max = isoDay(date(data.now));
+  $('forward').disabled = !view.day || view.day >= isoDay(date(data.now));
+}
+
+// one blue, light to dark = 0 to 12+ hours; dark mode runs the other way so low stays near the background
+const RAMP = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
+function heat(hours) {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const i = Math.min(RAMP.length - 1, Math.floor(hours / 2)), n = dark ? RAMP.length - 1 - i : i;
+  return {background: RAMP[n], color: n >= 4 ? '#ffffff' : '#191919'};
+}
+function drawHistory() {
+  const {days, hours} = data.history, at = d => new Date(d + 'T12:00').getTime() / 1000;
+  const names = data.accounts.map(a => a.name).filter(n => hours[n].some(Boolean));
+  $('history').replaceChildren(names.length ? el('table', {className: 'heat'},
+    el('thead', {}, el('tr', {}, el('th', {}, 'Account'), ...days.map(d => el('th', {className: 'day'},
+      dayName(at(d), {weekday: 'short'}), el('br'), dayName(at(d), {month: 'numeric', day: 'numeric'}))),
+      el('th', {className: 'num'}, 'Total'), el('th', {className: 'num'}, 'Per day online'))),
+    el('tbody', {}, ...names.map(n => {
+      const per = hours[n].map(online), used = per.filter(h => h > 0), sum = used.reduce((a, b) => a + b, 0);
+      return el('tr', {}, el('td', {className: 'name', style: {textAlign: 'left', paddingRight: '10px'}}, n),
+        ...per.map((h, i) => h > 0
+          ? el('td', {style: heat(h), tip: `${n}, ${dayName(at(days[i]))}: ${hm(h)}\n${split(hours[n][i])}`}, h.toFixed(1))
+          : el('td', {className: 'muted', tip: `${n}, ${dayName(at(days[i]))}: not online`}, '·')),
+        el('td', {className: 'total'}, sum.toFixed(1)), el('td', {className: 'total'}, (sum / used.length).toFixed(1)));
+    }))) : el('p', {className: 'muted'}, 'No hours in these days.'));
+}
+
+function drawRuns() {
+  const names = data.accounts.map(a => a.name);
+  if (view.who && !names.includes(view.who)) view.who = '';
+  $('who').replaceChildren(el('option', {value: ''}, 'All accounts'), ...names.map(n => el('option', {value: n}, n)));
+  $('who').value = view.who;
+  const runs = data.runs.filter(r => !view.who || r.account === view.who);
+  $('run-count').textContent = `${runs.length} in the last ${view.days} days` + (data.runs_cut ? ' (newest only)' : '');
+  $('runs').replaceChildren(runs.length ? el('table', {},
+    el('thead', {}, el('tr', {}, ...['Account', 'Started', 'Ended'].map(t => el('th', {}, t)), el('th', {className: 'num'}, 'Online'),
+      el('th', {className: 'num'}, 'Playing'), ...['Script', 'VM', 'Why it stopped'].map(t => el('th', {}, t)))),
+    el('tbody', {}, ...runs.map(r => el('tr', {},
+      el('td', {className: 'name'}, r.known && !r.picked ? r.account : accountPicker(r)),
+      el('td', {}, when(r.start)), el('td', {}, r.live ? 'running' : when(r.end)),
+      el('td', {className: 'num', tip: split(r.hours) || 'Never in the game'}, hm(online(r.hours))),
+      el('td', {className: 'num'}, hm(r.hours.playing || 0)),
+      el('td', {}, r.script + (r.preset ? ` (${r.preset})` : '')), el('td', {}, r.vm), el('td', {}, r.reason || '')))))
+    : el('p', {className: 'muted'}, 'No runs.'));
+}
+function accountPicker(run) {
+  const names = data.accounts.map(a => a.name).filter(n => !n.startsWith('Unknown ('));
+  const s = el('select', {'aria-label': 'Account for this run'}, el('option', {value: ''}, run.picked ? 'Unknown' : 'Pick account'),
+    ...names.map(n => el('option', {value: n}, n)), el('option', {value: '+'}, 'New name...'));
+  s.value = run.picked ? run.account : '';
+  const save = async name => {
+    try {
+      const r = await fetch('/api/account', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({run: run.id, account: name})});
+      if (!r.ok) throw new Error(r.status);
+    } catch (e) { return problem('That account was not saved: ' + e.message); }
+    s.blur(); load();
+  };
+  s.addEventListener('change', () => {
+    if (s.value !== '+') return save(s.value);
+    const box = el('input', {placeholder: 'Account name, then Enter', maxLength: 60});
+    box.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && box.value.trim()) { const v = box.value; box.blur(); save(v); }
+      if (e.key === 'Escape') { box.blur(); drawRuns(); }
+    });
+    s.replaceWith(box); box.focus();
+  });
+  return s;
+}
+
+function problem(text) { $('problem').textContent = text || ''; $('problem').hidden = !text; }
+function draw() {
+  const live = data.accounts.filter(a => a.run.live).length, known = data.accounts.filter(a => a.run.known).length;
+  $('summary').textContent = `${live} running now, ${known} accounts`;
+  $('updated').textContent = 'updated ' + clock(data.now);
+  drawAccounts(); drawTimeline(); drawHistory();
+  if (!$('runs').contains(document.activeElement)) drawRuns();      // don't close a list you're using
+}
+async function load() {
+  const mine = ++request;
+  try {
+    const r = await fetch(`/api/data?day=${view.day}&days=${view.days}`);
+    if (!r.ok) throw new Error('error ' + r.status);
+    const fresh = await r.json();
+    if (mine !== request) return;
+    data = fresh; problem(''); $('tip').hidden = true; draw();
+  } catch (e) {
+    if (mine === request) problem(`Can't reach dashboard.py (${e.message}). What you see may be old; trying again every 30 seconds.`);
+  }
+}
+$('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
+  el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--muted)', verticalAlign: '4px'}}), LABEL.offline));
+function setDay(day) { view.day = day; load(); }
+function step(n) { const d = new Date((view.day || isoDay(new Date())) + 'T12:00'); d.setDate(d.getDate() + n); setDay(isoDay(d)); }
+$('rolling').addEventListener('click', () => setDay(''));
+$('back').addEventListener('click', () => step(-1));
+$('forward').addEventListener('click', () => step(1));
+$('day').addEventListener('change', () => setDay($('day').value));
+$('days').addEventListener('change', () => { view.days = +$('days').value; load(); });
+$('who').addEventListener('change', () => { view.who = $('who').value; drawRuns(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => data && draw());
+load(); setInterval(load, 30000);
+</script>
+</body>
+</html>

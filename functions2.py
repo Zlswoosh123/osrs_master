@@ -9,6 +9,7 @@ import pyautogui
 import random
 from PIL import Image, ImageGrab
 import functions
+import run_report
 import runtime_vars as v
 import math
 import os
@@ -504,6 +505,7 @@ class BreakScheduler:
         back = time.strftime('%I:%M %p', time.localtime(time.time() + mins * 60)).lstrip('0')
         print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
         start = time.time()
+        log_event('long_break_start')
         ge = _ge_when(GE_LONG_BREAK_CHANCE)
         if ge == 'start':
             visit_ge()                               # check prices, then step away
@@ -672,6 +674,8 @@ def ensure_logged_in():
       - still can't get in after waiting 1, 3 and 10 minutes between tries
     """
     if in_game():
+        if LOG is not None and LOG.reporter:
+            LOG.reporter.event('seen_in_game')   # e.g. you logged back in by hand
         return None
     # 'unknown' can be a passing thing (a loading screen, something over the minimap)
     if not wait_for(lambda: game_state() != 'unknown', timeout=UNKNOWN_RECHECK_SECS, poll=(0.4, 0.8)):
@@ -2350,6 +2354,7 @@ def remember_account():
         if best and best_score >= 0.9:
             if SEEN_ACCOUNT[0] != best:
                 say(f'Account: {best}')
+                log_event('account', detail=best)
             SEEN_ACCOUNT[0] = best
     except Exception:
         pass
@@ -3582,6 +3587,7 @@ class SessionLog:
         self._file = open(self.path, 'w', newline='', encoding='utf-8')
         self._writer = csv.DictWriter(self._file, fieldnames=self.FIELDS)
         self._writer.writeheader()
+        self.reporter = None         # sends this run to the dashboard, if this VM is set up for it
         print(f'Session log: {self.path}')
 
     def event(self, event, value='', detail=''):
@@ -3597,6 +3603,8 @@ class SessionLog:
             'detail': detail,
         })
         self._file.flush()  # so the file is complete even if the script crashes
+        if self.reporter:
+            self.reporter.event(event, value)
         self.counts[(event, detail)] += 1
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             self.totals[event] += value
@@ -3622,6 +3630,8 @@ class SessionLog:
         self.event('stop', detail=reason)
         self._file.close()
         self.print_summary(reason)
+        if self.reporter:
+            self.reporter.finish(reason)
 
     def print_summary(self, reason):
         runtime = (time.time() - self.start) / 60
@@ -3700,6 +3710,12 @@ def start_session_log(script):
     """Call once at the start of a script. Everything after this gets logged."""
     global LOG
     LOG = SessionLog(script)
+    LOG.reporter = run_report.start(
+        os.path.splitext(os.path.basename(LOG.path))[0], script,
+        account=lambda: os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0],
+        online=lambda: game_state() in ('in_game', 'logout_panel', 'unknown'))
+    if os.environ.get('OSRS_ACCOUNT'):
+        log_event('account', detail=os.environ['OSRS_ACCOUNT'])
     start_pause_hotkey()
     return LOG
 
