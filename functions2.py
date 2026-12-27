@@ -2590,12 +2590,13 @@ def open_bank(bank_bgr=PINK_BGR, region=SEARCH_REGION, attempts=3):
     return False
 
 
-def _inventory_shot():
-    """One screenshot covering all 28 inventory slots: (image, left, top)."""
+def _inventory_shot(pad=6):
+    """One screenshot covering all 28 inventory slots plus `pad` pixels around them:
+    (image, left, top)."""
     xs = [v for s_ in inventory_spots for v in s_[:2]]
     ys = [v for s_ in inventory_spots for v in s_[2:]]
-    left, top = int(min(xs)) - 6, int(min(ys)) - 6
-    width, height = int(max(xs)) + 6 - left, int(max(ys)) + 6 - top
+    left, top = int(min(xs)) - pad, int(min(ys)) - pad
+    width, height = int(max(xs)) + pad - left, int(max(ys)) + pad - top
     img = np.array(pyautogui.screenshot(region=(left, top, width, height)).convert('RGB'))
     return img, left, top
 
@@ -3424,18 +3425,32 @@ def skill_box_state():
     return None
 
 
+def _item_template(name):
+    """An item image in colour, cut to the item's black outline. The spare background around
+    the item doesn't match every slot, and it made the image too wide for the edge slots.
+    Loaded in colour because IMREAD_GRAYSCALE applies the gamma stored in some PNGs, which
+    made a sapphire's grey too different from the screenshot's to match."""
+    key = ('item', name)
+    if key not in _TEMPLATES:
+        t = cv2.imread('images/' + name, cv2.IMREAD_COLOR)
+        if t is not None:
+            ys, xs = np.where(t.max(axis=2) < 25)
+            if len(xs):
+                t = t[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        _TEMPLATES[key] = t
+    return _TEMPLATES[key]
+
+
 def find_item_slots(template_names, threshold=0.8):
     """Inventory slots showing any of the given item images (e.g. uncut gems)."""
-    img, left, top = _inventory_shot()
-    gray = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_RGB2GRAY)
+    img, left, top = _inventory_shot(pad=16)      # items reach past the slot edges
+    bgr = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_RGB2BGR)
     found = set()
     for name in template_names:
-        if name not in _TEMPLATES:
-            _TEMPLATES[name] = cv2.imread('images/' + name, cv2.IMREAD_GRAYSCALE)
-        t = _TEMPLATES[name]
-        if t is None or gray.shape[0] < t.shape[0] or gray.shape[1] < t.shape[1]:
+        t = _item_template(name)
+        if t is None or bgr.shape[0] < t.shape[0] or bgr.shape[1] < t.shape[1]:
             continue
-        res = cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED)
+        res = cv2.matchTemplate(bgr, t, cv2.TM_CCOEFF_NORMED)
         for y, x in zip(*np.where(res >= threshold)):
             cx, cy = x + left + t.shape[1] / 2, y + top + t.shape[0] / 2
             for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
