@@ -26,7 +26,8 @@ WAIT_FOR_TRADE = 120                     # seconds to wait for the trade window
 TRIES = 3                                # clicks on one item before leaving it
 CLIENT_AREA = (0, 0, 865, 830)           # screen (left, top, right, bottom)
 DECLINE_IMAGE = 'trade_decline.png'      # the Decline button
-TRADE_IMAGE = 'trade_you_offer.png'      # "You offer:" on the first trade screen
+ACCEPT_IMAGE = 'trade_accept.png'        # the Accept button, straight above it
+ACCEPT_ABOVE = 73                        # how far above, at interface size 1.0
 TABS_IMAGE = 'trade_side_tabs.png'       # the blank tabs under the inventory during a trade
 OFFER_ALL_IMAGE = 'menu_offer_all.png'   # mask of the "Offer-All" menu text
 TEXT_BRIGHT = 150                        # red and green of menu text above this: not an item name
@@ -65,15 +66,21 @@ def best_match(picture, template, scales):
 
 
 def trade_open():
-    """The first trade screen is showing: the Decline button, plus "You offer:". The button
-    gives the interface size; the thin text alone blurs too much in stretched mode."""
+    """The first trade screen is showing: the Decline button with Accept straight above it.
+    Only the buttons are checked, because the headings change during a trade ("You offer:"
+    becomes "Your offer:" once something is offered)."""
     gray = cv2.cvtColor(client_shot(), cv2.COLOR_RGB2GRAY)
     scales = [screen['scale']] if screen['scale'] else SCALES
-    score, scale, _, _ = best_match(gray, image(DECLINE_IMAGE), scales)
+    score, scale, x, y = best_match(gray, image(DECLINE_IMAGE), scales)
     if score < 0.9:
         return False
-    near = [1.0] if scale == 1 else [scale + 0.005 * i for i in range(-6, 7)]
-    if best_match(gray, image(TRADE_IMAGE), near)[0] < (0.9 if scale == 1 else 0.75):
+    top = y - ACCEPT_ABOVE * scale
+    if top < 4 or x < 4:
+        return False
+    accept = image(ACCEPT_IMAGE)
+    h, w = accept.shape
+    there = gray[int(top) - 4:int(top + h * scale) + 6, x - 4:int(x + w * scale) + 6]
+    if best_match(there, accept, [scale])[0] < 0.8:
         return False
     screen['scale'] = scale
     return True
@@ -141,7 +148,7 @@ def offer_everything():
     order = f2.DROP_ORDERS[f2._DROP_HABIT]
     tries = dict.fromkeys(order, 0)
     while True:
-        if not trade_open():
+        if not trade_open() and not f2.wait_for(trade_open, timeout=1.5):   # not just a redraw
             return 'the trade window closed', []
         full = f2.occupied_slots()
         todo = [slot for slot in order if slot in full and tries[slot] < TRIES]
