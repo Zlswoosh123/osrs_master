@@ -2828,36 +2828,34 @@ def withdraw(bank_slot_list, allow_misses=True):
 # white/yellow text (the item name is orange), "Enter amount:" by its text.
 BANK_X_BUTTON = (264, 297, 606, 635)
 BANK_X_SPOT = (268, 293, 610, 630)
-BANK_ALL_BUTTON = (301, 334, 606, 635)          # next to X
-BANK_ALL_SPOT = (305, 330, 610, 630)
+BANK_QUANTITY = {'1': 153, 'All': 301}          # left edges of the other quantity buttons, 34px wide
 MENU_WITHDRAW_X_IMAGE = 'menu_withdraw_x.png'     # mask of "aw-X" (1.0 on the line, <=0.78 others)
 ENTER_AMOUNT_IMAGE = 'enter_amount.png'
 NEED_WITHDRAW_X = [True]        # set X on the first withdraw of a run and after a pause
 
 
-def _quantity_selected(button):
-    x1, x2, y1, y2 = button
+def _quantity_selected(x1, x2, y1, y2):
     px = np.array(pyautogui.screenshot(region=(x1, y1, x2 - x1, y2 - y1)).convert('RGB')).astype(int)
     return int(((px[..., 0] > 110) & (px[..., 1] < 60) & (px[..., 2] < 60)).sum()) >= 200
 
 
 def bank_x_mode():
-    return _quantity_selected(BANK_X_BUTTON)
+    return _quantity_selected(*BANK_X_BUTTON)
 
 
-def bank_all_mode():
-    return _quantity_selected(BANK_ALL_BUTTON)
+def ensure_quantity(name):
+    """Make sure the bank's quantity is '1' or 'All'."""
+    left = BANK_QUANTITY[name]
 
-
-def ensure_all_mode():
-    """Make sure the bank's quantity is All."""
-    if bank_all_mode():
+    def selected():
+        return _quantity_selected(left, left + 33, 606, 635)
+    if selected():
         return True
-    say('Bank quantity is not All - clicking All')
-    log_event('bank_all_mode')
+    say(f'Bank quantity is not {name} - clicking {name}')
+    log_event('bank_quantity', name)
     for _ in range(2):
-        move_mouse(*BANK_ALL_SPOT, click=True)
-        if wait_for(bank_all_mode, timeout=2.5, poll=(0.3, 0.5)):
+        move_mouse(left + 4, left + 29, 610, 630, click=True)
+        if wait_for(selected, timeout=2.5, poll=(0.3, 0.5)):
             return True
     return False
 
@@ -2877,16 +2875,17 @@ def enter_amount_prompt():
     return score is not None and score >= 0.85
 
 
-def _menu_withdraw_x_point():
-    """Screen point on the 'Withdraw-X' line of an open right-click menu, or None."""
-    t = _TEMPLATES.get('menu_x')
+def _find_menu_text(image, above=20):
+    """(x, y, width, height) of a line's text in the open right-click menu, or None.
+    above: how far over the mouse to look (the menu moves up near the bottom of the game)."""
+    t = _TEMPLATES.get(image)
     if t is None:
-        t = cv2.imread('images/' + MENU_WITHDRAW_X_IMAGE, cv2.IMREAD_GRAYSCALE)
+        t = cv2.imread('images/' + image, cv2.IMREAD_GRAYSCALE)
         if t is None:
             return None
-        _TEMPLATES['menu_x'] = t = t.astype(np.float32)
+        _TEMPLATES[image] = t = t.astype(np.float32)
     mx, my = pyautogui.position()
-    left, top = max(0, int(mx) - 260), max(0, int(my) - 20)
+    left, top = max(0, int(mx) - 260), max(0, int(my) - above)
     right, bottom = min(865, int(mx) + 260), min(830, int(my) + 280)
     px = np.array(pyautogui.screenshot(region=(left, top, right - left, bottom - top)).convert('RGB')).astype(int)
     text = (((px[..., 0] > 180) & (px[..., 1] > 180)) * 255).astype(np.float32)
@@ -2896,8 +2895,102 @@ def _menu_withdraw_x_point():
     _, best, _, (bx, by) = cv2.minMaxLoc(res)
     if best < 0.9:
         return None
+    return left + bx, top + by, t.shape[1], t.shape[0]
+
+
+def _menu_withdraw_x_point():
+    """Screen point on the 'Withdraw-X' line of an open right-click menu, or None."""
+    found = _find_menu_text(MENU_WITHDRAW_X_IMAGE)
+    if found is None:
+        return None
+    x, y, _, height = found
     # template covers the end of "Withdraw-X"; aim at the word itself
-    return left + bx - random.uniform(18, 42), top + by + t.shape[0] / 2 + random.uniform(-1.5, 1.5)
+    return x - random.uniform(18, 42), y + height / 2 + random.uniform(-1.5, 1.5)
+
+
+def _right_click(x1, x2, y1, y2):
+    """Right-click inside a box and take a moment to read the menu."""
+    human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2))
+    time.sleep(human_wait(0.12, 0.4, lo=0.04, hi=0.4, mood=False))
+    pyautogui.mouseDown(button='right', _pause=False)
+    time.sleep(human_wait(0.09, 0.3, lo=0.05, hi=0.15, mood=False))
+    pyautogui.mouseUp(button='right', _pause=False)
+    time.sleep(human_wait(0.35, 0.35, lo=0.2, hi=0.9, mood=False))
+
+
+# ---------------------------------------------------------------- locked inventory slots
+# With the bank open, a locked slot has a thin pure red frame, and the item's right-click
+# menu says "Unlock-slot" (or "Lock-slot"). Measured on your screenshots.
+MENU_LOCK_IMAGE = 'menu_lock_slot.png'            # "Lock-s"
+MENU_UNLOCK_IMAGE = 'menu_unlock_slot.png'        # "Unlock-s"
+
+
+def locked_slots():
+    """Inventory slots that are locked. The bank must be open."""
+    img, left, top = _inventory_shot(pad=8)
+    img = img.astype(int)
+    red = (img[..., 0] > 200) & (img[..., 1] < 40) & (img[..., 2] < 40)
+    out = []
+    for i, (x1, x2, y1, y2) in enumerate(inventory_spots):
+        x1, x2, y1, y2 = int(x1) - left, int(x2) - left, int(y1) - top, int(y2) - top
+        sides = (red[y1 - 6, x1:x2].mean(), red[y1:y2, x1 - 7].mean(), red[y1:y2, x2 + 2].mean())
+        if sum(s >= 0.7 for s in sides) >= 2:     # the mouse pointer may cover one
+            out.append(i)
+    return out
+
+
+def set_slot_lock(slot, lock):
+    """Lock or unlock the inventory slot of an item by its right-click menu. The bank must be
+    open. Returns True once the slot's frame shows it worked."""
+    word = 'Lock' if lock else 'Unlock'
+
+    def right():
+        return (slot in locked_slots()) == lock
+    for attempt in range(4):
+        if right():
+            return True
+        if not bank_is_open():
+            return False
+        say(f'{word}ing inventory slot {slot}')
+        _right_click(*inventory_spots[slot])
+        found = _find_menu_text(MENU_LOCK_IMAGE if lock else MENU_UNLOCK_IMAGE, above=280)
+        if found is None:
+            say(f'"{word}-slot" not found in the menu - moving off it')
+            log_event('lock_menu_missing', attempt + 1, word)
+            mx, my = pyautogui.position()
+            human_move(mx - random.uniform(280, 330), my + random.uniform(-40, 40))
+            hwait(0.5, 0.3, lo=0.3, hi=1.2)
+            continue
+        x, y, width, height = found
+        human_move(x + random.uniform(4, width - 2), y + height / 2 + random.uniform(-2, 2), .15, .35)
+        human_click()
+        log_event('slot_lock', slot, word)
+        if wait_for(right, timeout=2.5, poll=(0.25, 0.45)):
+            return True
+    return right()
+
+
+def take_tool(tab, bank_slot, slot):
+    """Withdraw one item from this bank tab and slot into the (first free) inventory slot
+    `slot`, and lock it there. The bank must be open. Returns None, or what went wrong."""
+    use_bank_tab(tab)
+    where = f'{bank_tab_name(tab)}, bank slot {bank_slot}'
+    problem = ensure_bank_tab()
+    if problem:
+        return problem
+    if not ensure_quantity('1'):
+        return 'could not switch the bank quantity to 1'
+    for _ in range(3):
+        if not bank_is_open():
+            return 'the bank closed while taking a tool out'
+        withdraw([bank_slot], allow_misses=False)
+        if wait_for(lambda: slot in occupied_slots(), timeout=2.5, poll=(0.25, 0.45)):
+            break
+    else:
+        return f'the tool did not come out of the bank ({where}) - is it there?'
+    if not set_slot_lock(slot, True):
+        return f'could not lock inventory slot {slot} for the tool'
+    return None
 
 
 def set_withdraw_x(slot, amount):
@@ -2906,13 +2999,7 @@ def set_withdraw_x(slot, amount):
     Types only when the 'Enter amount:' prompt is showing and the game has keyboard focus,
     so digits can't end up in chat. Returns True if it worked."""
     for attempt in range(2):
-        x1, x2, y1, y2 = bank_spots[slot]
-        human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2))
-        time.sleep(human_wait(0.12, 0.4, lo=0.04, hi=0.4, mood=False))
-        pyautogui.mouseDown(button='right', _pause=False)
-        time.sleep(human_wait(0.09, 0.3, lo=0.05, hi=0.15, mood=False))
-        pyautogui.mouseUp(button='right', _pause=False)
-        time.sleep(human_wait(0.35, 0.35, lo=0.2, hi=0.9, mood=False))       # read the menu
+        _right_click(*bank_spots[slot])
         point = _menu_withdraw_x_point()
         if point is None:
             say('Withdraw-X not found in the menu - moving off it')
@@ -3002,7 +3089,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         else:
             missed = withdraw(bank_slot_list)
     else:
-        if take_all and not ensure_all_mode():
+        if take_all and not ensure_quantity('All'):
             close_bank(habit_rate)
             return 'could not switch the bank quantity to All'
         missed = withdraw(bank_slot_list)

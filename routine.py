@@ -6,6 +6,11 @@ in, and how long to do it (minutes, an amount, or until the materials run out). 
 repeat in order until the run time is up. When a step runs out of materials, or won't start
 3 trips in a row, the next one goes on; if it fails again on its next turn it's left out.
 
+Tools: a step whose preset has locked slots (a knife, say) can name the place of its tool in
+the bank. The script then takes the tool out and locks it when that step starts, and unlocks
+and banks it when the next step doesn't use it. Without such a place, a tool you locked
+yourself stays in the inventory during all steps.
+
 Start at the bank with everything highlighted that the presets need.
 """
 import random
@@ -27,6 +32,7 @@ class Step:
         self.label = f"step {number}, {settings['preset']}"
         self.settings = settings
         self.tab = settings['tab']
+        self.tools = settings['tools']  # {inventory slot: (bank tab, bank slot)}
         if settings['kind'] == 'Crafting':
             self.work = Crafting(settings['settings'], keep=keep)
         else:
@@ -94,6 +100,43 @@ def next_step(steps, current):
     return next((s for s in steps[at + 1:] + steps[:at + 1] if not s.used_up), None)
 
 
+class Tools:
+    """The locked tools in the inventory: changes them when a step needs others."""
+
+    def __init__(self, swap):
+        self.swap = swap
+        self.held = None                # like Step.tools; None = not known
+
+    def fetch(self, step):
+        """Have this step's tools in the inventory, and no others. False if the game logged out."""
+        if not self.swap or self.held == step.tools:
+            return True
+        self.held = None
+        problem = self._change(step)
+        if problem is None:
+            self.held = step.tools
+            f2.use_bank_tab(step.tab, step.expected_items)      # back to the materials
+            return True
+        if not f2.in_game():
+            return False
+        raise UsedUp(problem)
+
+    @staticmethod
+    def _change(step):
+        if not f2.open_bank(step.work.bank_bgr):
+            return 'bank did not open'
+        for slot in f2.locked_slots():
+            if not f2.set_slot_lock(slot, False):
+                return f'could not unlock inventory slot {slot}'
+        if f2.occupied_slots() and not f2.deposit_all():
+            return 'could not empty the inventory'
+        for slot, (tab, bank_slot) in sorted(step.tools.items()):
+            problem = f2.take_tool(tab, bank_slot, slot)
+            if problem:
+                return problem
+        return None
+
+
 def put_away(work):
     """Bank what's left of a step before the next one starts. False if the game logged out."""
     if not [x for x in f2.occupied_slots() if x not in work.keep]:
@@ -109,7 +152,7 @@ def put_away(work):
     raise Stop(problem)
 
 
-def run(steps, settings, log):
+def run(steps, tools, settings, log):
     """Returns why it stopped."""
     t_end = time.time() + 60 * 60 * settings['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
@@ -141,7 +184,7 @@ def run(steps, settings, log):
             step.begin()
 
         try:
-            made = step.work.trip(log)
+            made = step.work.trip(log) if tools.fetch(step) else None
         except UsedUp as why:
             step.cannot_go_on(str(why))
             continue
@@ -163,9 +206,11 @@ def run(steps, settings, log):
 
 def main():
     settings = routine_box.ask()             # the settings window
-    # A tool locked in the inventory for one step stays there during the others
-    keep = {slot for s in settings['steps'] for slot in s['settings'].get('keep_slots', ())}
-    steps = [Step(i, s, keep) for i, s in enumerate(settings['steps'], start=1)]
+    locked = [set(s['settings'].get('keep_slots', ())) for s in settings['steps']]
+    if not settings['swap_tools']:           # a tool locked for one step stays there during the others
+        locked = [set().union(*locked)] * len(locked)
+    steps = [Step(i, s, keep) for i, (s, keep) in enumerate(zip(settings['steps'], locked), start=1)]
+    tools = Tools(settings['swap_tools'])
 
     print('Startup: start next to the bank, with the banker and the processor highlighted.')
     print(f"Running for {settings['run_hours']} hours")
@@ -175,11 +220,11 @@ def main():
             print(f'No safety tile set in {step.label}: '
                   f'the script cannot tell if your character wanders off during it.')
     log = f2.start_session_log('routine')
-    log.event('settings', detail=f"run_hours={settings['run_hours']} keep={sorted(keep)} "
+    log.event('settings', detail=f"run_hours={settings['run_hours']} swap_tools={settings['swap_tools']} "
                                  f"steps: {'; '.join(s.label for s in steps)} habits: {f2.describe_habits()}")
     reason = 'finished'
     try:
-        reason = run(steps, settings, log)
+        reason = run(steps, tools, settings, log)
     except Stop as stop:
         reason = str(stop)
     except KeyboardInterrupt:

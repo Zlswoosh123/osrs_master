@@ -6,7 +6,7 @@ from tkinter import messagebox, ttk
 import message_box
 import processing_box
 import shared_presets
-from ui_common import PresetBar, parse_count, parse_hours, parse_minutes_range
+from ui_common import PresetBar, parse_count, parse_hours, parse_minutes_range, parse_slots
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routine_presets.json")
 SCREEN_MARGIN = 40
@@ -15,7 +15,9 @@ MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay und
 KINDS = {"Crafting": message_box, "Processing": processing_box}     # whose presets a step can use
 TABS = ["Main tab"] + [f"Tab {n}" for n in range(1, 10)]     # as the bank's title bar says it
 
-STEP_FIELDS = ("preset", "tab", "minutes", "count")   # preset: "Crafting: NAME" / "Processing: NAME"
+# preset: "Crafting: NAME" / "Processing: NAME". tool_slots, tool_tab: where in the bank the tools
+# are that the preset keeps in its locked slots (no tab = the step's tab)
+STEP_FIELDS = ("preset", "tab", "minutes", "count", "tool_slots", "tool_tab")
 DEFAULTS = {
     "steps": [],
     "run_hours": "1-5.5",
@@ -59,7 +61,34 @@ def parse_step(number, raw, step_presets):
     if raw["count"]:
         parse_count(raw["count"], f"{where} how many")      # the number is picked when the step starts
     return {"preset": raw["preset"], "kind": kind, "settings": settings,
-            "tab": TABS.index(raw["tab"]) + 1, "minutes": minutes, "count": raw["count"]}
+            "tab": TABS.index(raw["tab"]) + 1, "minutes": minutes, "count": raw["count"],
+            "tools": parse_tools(where, raw, settings)}
+
+
+def parse_tools(where, raw, settings):
+    """{inventory slot: (bank tab, bank slot)} for the step's locked slots, {} if not filled in."""
+    if not raw["tool_slots"]:
+        return {}
+    locked = sorted(settings.get("keep_slots", ()))
+    if not locked:
+        raise ValueError(f'{where}: "{raw["preset"]}" has no locked slots, so it needs no tool slot.')
+    try:
+        places = parse_slots(raw["tool_slots"], hi=3)
+    except ValueError:
+        raise ValueError(f"{where}: the tool must be in bank slot 0, 1, 2 or 3 of its tab.")
+    if len(places) != len(locked):
+        raise ValueError(f"{where}: the preset has {len(locked)} locked slot(s), so give {len(locked)} "
+                         f"tool slot(s), in the same order.")
+    if locked != list(range(len(locked))):
+        raise ValueError(f"{where}: to swap tools, the preset's locked slots must be the first ones "
+                         f"(0, 1, ...), because that's where a tool from the bank lands.")
+    tab = raw["tool_tab"] or raw["tab"]
+    if tab not in TABS:
+        raise ValueError(f"{where}: pick the tool's bank tab from the list.")
+    if tab == raw["tab"] and set(places) & set(settings["bank_slots"]):
+        raise ValueError(f"{where}: the tool slot is also one of the preset's bank slots for materials. "
+                         f"Tool and materials need places of their own.")
+    return {slot: (TABS.index(tab) + 1, place) for slot, place in zip(locked, places)}
 
 
 def slots_used(step):
@@ -70,20 +99,28 @@ def slots_used(step):
 
 
 def check_together(steps):
-    """The steps share one inventory and one bank spot: raise ValueError if they can't."""
+    """The steps share one inventory and one bank spot: raise ValueError if they can't.
+    Returns whether the script swaps the locked tools between steps."""
     colors = {i: s["settings"].get("bank_color", "PINK") for i, s in enumerate(steps, start=1)}
     if len(set(colors.values())) > 1:
         listed = ", ".join(f"step {i} {color}" for i, color in colors.items())
         raise ValueError(f"All steps use the same bank, so its highlight color must be the same ({listed}). "
                          "Processing always uses PINK.")
+    swap = any(step["tools"] for step in steps)
     for j, other in enumerate(steps, start=1):
         locked = set(other["settings"].get("keep_slots", ()))
+        if not locked or other["tools"]:
+            continue
+        how = (f"Put step {j}'s tool in one of the first 4 places of a bank tab and fill in its Tool slot "
+               f"(0-3). The script then banks the tool and takes it out again when needed.")
+        if swap:
+            raise ValueError(f"Step {j} has a locked tool too, so it also needs a Tool slot. {how}")
         for i, step in enumerate(steps, start=1):
             clash = (locked - set(step["settings"].get("keep_slots", ()))) & slots_used(step)
             if clash:
-                raise ValueError(
-                    f"Inventory slot(s) {sorted(clash)} stay locked for step {j}'s tool, but step {i} puts "
-                    f"materials there. Change step {i}'s preset to leave them free.")
+                raise ValueError(f"Step {i} puts materials in inventory slot(s) {sorted(clash)}, where step {j} "
+                                 f"keeps its tool.\n\n{how}")
+    return swap
 
 
 def parse_values(values, step_presets):
@@ -96,7 +133,7 @@ def parse_values(values, step_presets):
             steps.append(parse_step(i, raw, step_presets))
     if not steps:
         raise ValueError("Fill in at least one step.")
-    check_together(steps)
+    swap_tools = check_together(steps)
     try:
         run_hours = parse_hours(values["run_hours"])
     except ValueError:
@@ -105,7 +142,7 @@ def parse_values(values, step_presets):
     break_length = parse_minutes_range(values["long_break_length"], "Long break length", MAX_BREAK_MIN)
     if (break_every is None) != (break_length is None):
         raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
-    return {"steps": steps, "run_hours": run_hours,
+    return {"steps": steps, "swap_tools": swap_tools, "run_hours": run_hours,
             "long_break_every": break_every, "long_break_length": break_length}
 
 
@@ -148,6 +185,9 @@ def get_user_inputs():
                      values=[""] + TABS).grid(row=grid_row, column=2, padx=3)
         ttk.Entry(table, textvariable=row["minutes"], width=9).grid(row=grid_row, column=3, padx=3)
         ttk.Entry(table, textvariable=row["count"], width=9).grid(row=grid_row, column=4, padx=3)
+        ttk.Entry(table, textvariable=row["tool_slots"], width=8).grid(row=grid_row, column=5, padx=3)
+        ttk.Combobox(table, textvariable=row["tool_tab"], state="readonly", width=8,
+                     values=[""] + TABS).grid(row=grid_row, column=6, padx=3)
         step_rows.append(row)
 
     def apply_values(values):
@@ -192,7 +232,7 @@ def get_user_inputs():
     steps_frame = make_section("Steps (in this order, then from the top again until the run time is up)")
     table = ttk.Frame(steps_frame)
     table.grid(row=0, column=0, sticky="w")
-    for col, header in enumerate(["", "Crafting / processing preset", "Bank tab", "Minutes", "How many"]):
+    for col, header in enumerate(["", "Crafting / processing preset", "Bank tab", "Minutes", "How many", "Tool slot", "Tool tab"]):
         ttk.Label(table, text=header, font=("TkDefaultFont", 9, "bold")).grid(row=0, column=col, padx=3, pady=(0, 2))
     ttk.Button(steps_frame, text="+ Add step", command=add_step_row).grid(row=1, column=0, sticky="w", pady=(6, 0))
     ttk.Label(
@@ -202,6 +242,9 @@ def get_user_inputs():
              "is tried once more on its next turn, then left out for the rest of the run.\n"
              "Bank tab: the name in the bank's title bar when that tab is open. The preset's bank slots\n"
              "are the first items in that tab. Turn on bank placeholders so they stay in place.\n"
+             "Tool slot: only for presets with locked slots (a knife, say), when another step needs that\n"
+             "inventory slot. Give the tool's place in the bank, 0-3 like bank slots, and its tab (blank =\n"
+             "the step's tab). The script then unlocks and banks the tool, or takes it out and locks it.\n"
              "The preset's own amount, run duration and long breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",
     ).grid(row=2, column=0, sticky="w", pady=(6, 0))
