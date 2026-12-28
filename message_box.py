@@ -82,6 +82,112 @@ def upgrade_old_preset(values):
     }
 
 
+def fill_in(preset):
+    """The raw form values of a preset, with defaults for settings it doesn't have yet."""
+    values = upgrade_old_preset(dict(preset))
+    if "finish_watch" not in values and "finish_early" in values:
+        values["finish_watch"] = ("Last inventory slot (28)" if values["finish_early"]
+                                  else "Off (timer only)")
+    if values.get("finish_watch") not in FINISH_WATCH_OPTIONS:
+        values["finish_watch"] = DEFAULTS["finish_watch"]
+    return {key: values.get(key, default) for key, default in DEFAULTS.items()}
+
+
+def parse_values(values):
+    """Validate a preset (raw form values, see fill_in) and return the settings.
+    Raises ValueError with a user-friendly message."""
+    def to_int(text, label, lo=None, hi=None):
+        try:
+            value = int(str(text).strip())
+        except ValueError:
+            raise ValueError(f"{label} must be a whole number.")
+        if lo is not None and value < lo:
+            raise ValueError(f"{label} must be at least {lo}.")
+        if hi is not None and value > hi:
+            raise ValueError(f"{label} must be at most {hi}.")
+        return value
+
+    # Steps: blank rows are skipped; a partly filled row is an error
+    steps = []
+    for i, row in enumerate(values["steps"], start=1):
+        raw = {key: str(row.get(key, "")).strip() for key in STEP_FIELDS}
+        if not any(raw.values()):
+            continue
+        if not all(raw.values()):
+            raise ValueError(f"Step {i} is only partly filled in. Fill all four boxes or clear them.")
+        try:
+            slots_a = parse_slots(raw["a"])
+            slots_b = parse_slots(raw["b"])
+        except ValueError:
+            raise ValueError(f"Step {i}: slots must be numbers 0-27, like 0, 0-6 or 1,3,5.")
+        overlap = set(slots_a) & set(slots_b)
+        if overlap:
+            raise ValueError(f"Step {i}: Slot A and Slot B can't share slots ({sorted(overlap)}).")
+        steps.append({
+            "a": slots_a,
+            "b": slots_b,
+            "actions": to_int(raw["actions"], f"Step {i} actions", 1, 28),
+            "ticks": to_int(raw["ticks"], f"Step {i} ticks", 1),
+        })
+    if not steps:
+        raise ValueError("Fill in at least one combine step.")
+
+    banking = values["banking"]
+    bank_slots = []
+    if banking:
+        try:
+            bank_slots = parse_slots(values["bank_slots"], hi=None)
+        except ValueError:
+            raise ValueError("Bank slots must be numbers like 0, 0-3 or 1,3,4.")
+
+    keep_text = values["keep_slots"].strip()
+    try:
+        keep_slots = parse_slots(keep_text) if keep_text else []
+    except ValueError:
+        raise ValueError("Locked slots must be numbers 0-27, like 0 or 0-1, or blank for none.")
+    if len(keep_slots) > 27:
+        raise ValueError("Leave at least one inventory slot free for materials.")
+
+    try:
+        run_hours = parse_hours(values["run_hours"])
+    except ValueError:
+        raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
+
+    break_every_min = parse_minutes_range(values["long_break_every"], "Long break every")
+    break_length_min = parse_minutes_range(
+        values["long_break_length"], "Long break length", MAX_BREAK_MIN
+    )
+    if (break_every_min is None) != (break_length_min is None):
+        raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+
+    used = {"banker": values["bank_color"]}
+    if values["ge_check"]:
+        used["GE"] = values["ge_color"]
+    if values["safety_color"] != "(none)":
+        used["safety tile"] = values["safety_color"]
+    clash = [c for c in set(used.values()) if list(used.values()).count(c) > 1]
+    if clash:
+        who = ", ".join(k for k, c in used.items() if c in clash)
+        raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
+
+    return {
+        "steps": steps,
+        "bank_slots": bank_slots,
+        "keep_slots": keep_slots,
+        "bank_color": values["bank_color"],
+        "banking": banking,
+        "finish_watch": FINISH_WATCH_OPTIONS[values["finish_watch"]],
+        "object_count": parse_count(values["object_count"], "How many objects"),
+        "break_every": to_int(values["break_every"], "Break chance", 1),
+        "run_hours": run_hours,
+        "safety_color": None if values["safety_color"] == "(none)" else values["safety_color"],
+        "ge_color": values["ge_color"] if values["ge_check"] else None,
+        "long_break_every": break_every_min,
+        "long_break_length": break_length_min,
+        "camera_zoom": parse_zoom(values["camera_zoom"]),
+    }
+
+
 # ------------------------------------------------------------------------ UI
 def get_user_inputs():
     result = {}
@@ -147,113 +253,18 @@ def get_user_inputs():
 
     # --------------------------------------------------------- form <-> dict
     def apply_values(values):
-        values = upgrade_old_preset(dict(values))
-        if "finish_watch" not in values and "finish_early" in values:
-            values["finish_watch"] = ("Last inventory slot (28)" if values["finish_early"]
-                                      else "Off (timer only)")
-        if values.get("finish_watch") not in FINISH_WATCH_OPTIONS:
-            values["finish_watch"] = DEFAULTS["finish_watch"]
-        set_steps(values.get("steps", DEFAULTS["steps"]))
-        for key, var in form.items():
-            var.set(values.get(key, DEFAULTS[key]))
+        values = fill_in(values)
+        set_steps(values.pop("steps"))
+        for key, value in values.items():
+            form[key].set(value)
 
     def snapshot():
         values = {key: var.get() for key, var in form.items()}
         values["steps"] = get_steps_raw()
         return values
 
-    # ------------------------------------------------------------ validation
     def parse_form():
-        def to_int(text, label, lo=None, hi=None):
-            try:
-                value = int(str(text).strip())
-            except ValueError:
-                raise ValueError(f"{label} must be a whole number.")
-            if lo is not None and value < lo:
-                raise ValueError(f"{label} must be at least {lo}.")
-            if hi is not None and value > hi:
-                raise ValueError(f"{label} must be at most {hi}.")
-            return value
-
-        # Steps: blank rows are skipped; a partly filled row is an error
-        steps = []
-        for i, row in enumerate(step_rows, start=1):
-            raw = {key: row[key].get().strip() for key in STEP_FIELDS}
-            if not any(raw.values()):
-                continue
-            if not all(raw.values()):
-                raise ValueError(f"Step {i} is only partly filled in. Fill all four boxes or clear them.")
-            try:
-                slots_a = parse_slots(raw["a"])
-                slots_b = parse_slots(raw["b"])
-            except ValueError:
-                raise ValueError(f"Step {i}: slots must be numbers 0-27, like 0, 0-6 or 1,3,5.")
-            overlap = set(slots_a) & set(slots_b)
-            if overlap:
-                raise ValueError(f"Step {i}: Slot A and Slot B can't share slots ({sorted(overlap)}).")
-            steps.append({
-                "a": slots_a,
-                "b": slots_b,
-                "actions": to_int(raw["actions"], f"Step {i} actions", 1, 28),
-                "ticks": to_int(raw["ticks"], f"Step {i} ticks", 1),
-            })
-        if not steps:
-            raise ValueError("Fill in at least one combine step.")
-
-        banking = form["banking"].get()
-        bank_slots = []
-        if banking:
-            try:
-                bank_slots = parse_slots(form["bank_slots"].get(), hi=None)
-            except ValueError:
-                raise ValueError("Bank slots must be numbers like 0, 0-3 or 1,3,4.")
-
-        keep_text = form["keep_slots"].get().strip()
-        try:
-            keep_slots = parse_slots(keep_text) if keep_text else []
-        except ValueError:
-            raise ValueError("Locked slots must be numbers 0-27, like 0 or 0-1, or blank for none.")
-        if len(keep_slots) > 27:
-            raise ValueError("Leave at least one inventory slot free for materials.")
-
-        try:
-            run_hours = parse_hours(form["run_hours"].get())
-        except ValueError:
-            raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
-
-        break_every_min = parse_minutes_range(form["long_break_every"].get(), "Long break every")
-        break_length_min = parse_minutes_range(
-            form["long_break_length"].get(), "Long break length", MAX_BREAK_MIN
-        )
-        if (break_every_min is None) != (break_length_min is None):
-            raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
-
-        used = {"banker": form["bank_color"].get()}
-        if form["ge_check"].get():
-            used["GE"] = form["ge_color"].get()
-        if form["safety_color"].get() != "(none)":
-            used["safety tile"] = form["safety_color"].get()
-        clash = [c for c in set(used.values()) if list(used.values()).count(c) > 1]
-        if clash:
-            who = ", ".join(k for k, c in used.items() if c in clash)
-            raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
-
-        return {
-            "steps": steps,
-            "bank_slots": bank_slots,
-            "keep_slots": keep_slots,
-            "bank_color": form["bank_color"].get(),
-            "banking": banking,
-            "finish_watch": FINISH_WATCH_OPTIONS[form["finish_watch"].get()],
-            "object_count": parse_count(form["object_count"].get(), "How many objects"),
-            "break_every": to_int(form["break_every"].get(), "Break chance", 1),
-            "run_hours": run_hours,
-            "safety_color": None if form["safety_color"].get() == "(none)" else form["safety_color"].get(),
-            "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
-            "long_break_every": break_every_min,
-            "long_break_length": break_length_min,
-            "camera_zoom": parse_zoom(form["camera_zoom"].get()),
-        }
+        return parse_values(snapshot())
 
     # --------------------------------------------------------------- actions
     def submit(_event=None):
@@ -388,22 +399,9 @@ def get_user_inputs():
     return result
 
 
-settings = get_user_inputs()
-
-steps = settings["steps"]
-bank_slots = settings["bank_slots"]
-keep_slots = settings["keep_slots"]      # locked slots that deposit-all skips
-bank_color = settings["bank_color"]
-banking = settings["banking"]
-finish_watch = settings["finish_watch"]     # 'last', 'slot_b' or 'off'
-object_count = settings["object_count"]
-break_every = settings["break_every"]
-run_hours = settings["run_hours"]
-safety_color = settings["safety_color"]
-ge_color = settings["ge_color"]          # None = no GE checks
-long_break_every = settings["long_break_every"]
-long_break_length = settings["long_break_length"]
-camera_zoom = settings["camera_zoom"]    # None = leave the camera alone
-
-for key, value in settings.items():
-    print(f"{key}: {value}")
+def ask():
+    """Show the settings window (or use the rotation's preset) and return the settings."""
+    settings = get_user_inputs()
+    for key, value in settings.items():
+        print(f"{key}: {value}")
+    return settings

@@ -1,0 +1,116 @@
+"""One crafting trip: withdraw, use items on each other step by step, deposit."""
+import functions2 as f2
+import runtime_vars as v
+from activity import Activity, Stop, UsedUp
+
+
+class Crafting(Activity):
+    name = 'Crafting'
+
+    def __init__(self, settings, keep=None):
+        super().__init__(settings, settings['bank_color'],
+                         settings['keep_slots'] if keep is None else keep)
+        self.steps = settings['steps']
+        self.per_trip = self.steps[0]['actions']
+
+    def finish_slot(self, step):
+        """Which inventory slot to watch for 'batch finished' (it's processed last)."""
+        if self.settings['finish_watch'] == 'last':
+            return len(f2.inventory_spots) - 1          # slot 28 (index 27)
+        if self.settings['finish_watch'] == 'slot_b':
+            return max(step['b'])
+        return None
+
+    def run_step(self, step, number, drift):
+        """Use slot A on slot B, press space, then wait out the processing like a person.
+        Returns 'done', or 'not_started' if the step never got going (even after redos)."""
+        if f2.use_item_on_item(step['a'], step['b'], f'step{number}'):
+            f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)           # wait for the make prompt, then react
+            f2.press_space()
+
+        def resume():
+            """After a level-up: the game works through items in inventory order, so the
+            highest slot in each range is still unprocessed. Use those."""
+            f2.move_mouse(*f2.inventory_spots[max(step['a'])], click=True)
+            f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
+            f2.move_mouse(*f2.inventory_spots[max(step['b'])], click=True)
+            f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
+            f2.press_space()
+
+        def restart():
+            """Nothing started (a click didn't take): do the combine again."""
+            if f2.use_item_on_item(step['a'], step['b'], f'step{number} again'):
+                f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
+                f2.press_space()
+
+        # The first items of the batch are in the lowest slots of each range: if none of
+        # them changes within about two actions, nothing is being made.
+        first_slots = [min(step['a']), min(step['a']) + 1,
+                       min(step['b']), min(step['b']) + 1, min(step['b']) + 2]
+        return f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
+                                  drift_bgr=self.bank_bgr if drift else None, resume=resume,
+                                  finish_slot=self.finish_slot(step),
+                                  start_slots=first_slots, restart=restart,
+                                  action_secs=step['ticks'] * f2.TICK)
+
+    def withdraw(self):
+        """False if the game logged out."""
+        if not f2.open_bank(self.bank_bgr):              # normally already open
+            if not f2.in_game():
+                return False
+            raise Stop('bank did not open')
+        # Leftovers (e.g. starting from the login screen after an earlier run, or a
+        # trip that ended early): put them back first, like every trip's end does
+        leftovers = [x for x in f2.occupied_slots() if x not in self.keep]
+        if leftovers:
+            f2.say(f'{len(leftovers)} item(s) already in the inventory - depositing first')
+            f2.log_event('leftovers', len(leftovers))
+            if not f2.deposit_all(keep=self.keep):
+                if not f2.in_game():
+                    return False
+                raise Stop(self.not_emptied())
+        problem = f2.withdraw_and_close(self.settings['bank_slots'], self.bank_bgr,
+                                        x_amount=self.per_trip,      # X = items per slot
+                                        keep=self.keep)
+        if problem:
+            if not f2.in_game():
+                return False
+            raise (UsedUp if f2.ran_out(problem) else Stop)(problem)
+        return True
+
+    def deposit(self):
+        """False if the game logged out."""
+        if not f2.open_bank(self.bank_bgr):
+            if not f2.in_game():
+                return False
+            raise Stop('bank did not open')
+        if not f2.deposit_all(keep=self.keep):
+            if not f2.in_game():
+                return False
+            raise Stop(self.not_emptied())
+        return True
+
+    def trip(self, log):
+        banking = self.settings['banking']
+        log.start_trip()
+        if banking and not self.withdraw():
+            return None
+        if not self.check_safety_tile():
+            return None
+
+        trip_ok = True
+        for i, step in enumerate(self.steps, start=1):
+            if self.run_step(step, i, drift=banking and i == len(self.steps)) == 'not_started':
+                # later steps need this one's result, so don't try them: bank and start over
+                f2.say(f'Step {i} never started - skipping the rest of this trip')
+                trip_ok = False
+                break
+        if not trip_ok and not f2.in_game():
+            return None                                  # it was a logout, not a failed step
+        self.count_trip(trip_ok, 'a step')
+
+        if v.breaks:
+            f2.random_afk_roll(self.settings['break_every'])
+        if banking and not self.deposit():
+            return None
+        return trip_ok

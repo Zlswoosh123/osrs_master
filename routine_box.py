@@ -1,0 +1,238 @@
+import os
+import sys
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+import message_box
+import processing_box
+import shared_presets
+from ui_common import PresetBar, parse_count, parse_hours, parse_minutes_range
+
+PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routine_presets.json")
+SCREEN_MARGIN = 40
+START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
+MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay under it
+KINDS = {"Crafting": message_box, "Processing": processing_box}     # whose presets a step can use
+TABS = ["1 (main)"] + [str(n) for n in range(2, 11)]
+
+STEP_FIELDS = ("preset", "tab", "minutes", "count")   # preset: "Crafting: NAME" / "Processing: NAME"
+DEFAULTS = {
+    "steps": [],
+    "run_hours": "1-5.5",
+    "long_break_every": "10-35",
+    "long_break_length": "5-13",
+}
+
+
+# ------------------------------------------------------------------ the presets a step can use
+def read_step_presets():
+    """{"Crafting: NAME": (kind, raw form values)} from the presets files on this VM."""
+    found = {}
+    for kind, box in KINDS.items():
+        for name, values in shared_presets.read_file(box.PRESETS_FILE)["presets"].items():
+            found[f"{kind}: {name}"] = (kind, values)
+    return found
+
+
+# ------------------------------------------------------------------ validation
+def parse_step(number, raw, step_presets):
+    where = f"Step {number}"
+    if not raw["preset"]:
+        raise ValueError(f"{where}: pick a preset, or clear the row.")
+    if raw["preset"] not in step_presets:
+        raise ValueError(f'{where}: there is no preset "{raw["preset"]}" on this VM. If it was made on '
+                         f'another VM, tick "Share with all VMs" for it there.')
+    if raw["tab"] not in TABS:
+        raise ValueError(f"{where}: pick the bank tab its materials are in.")
+    kind, values = step_presets[raw["preset"]]
+    box = KINDS[kind]
+    try:
+        settings = box.parse_values(box.fill_in(values))
+    except ValueError as error:
+        raise ValueError(f'{where} ({raw["preset"]}): {error}')
+    if kind == "Crafting":
+        if not settings["banking"]:
+            raise ValueError(f'{where} ({raw["preset"]}): banking is off in this preset.')
+        if max(settings["bank_slots"]) > 3:
+            raise ValueError(f'{where} ({raw["preset"]}): only bank slots 0-3 can be used.')
+    minutes = parse_minutes_range(raw["minutes"], f"{where} minutes")
+    if raw["count"]:
+        parse_count(raw["count"], f"{where} how many")      # the number is picked when the step starts
+    return {"preset": raw["preset"], "kind": kind, "settings": settings,
+            "tab": TABS.index(raw["tab"]) + 1, "minutes": minutes, "count": raw["count"]}
+
+
+def slots_used(step):
+    s = step["settings"]
+    if step["kind"] == "Crafting":
+        return {slot for combine in s["steps"] for slot in combine["a"] + combine["b"]}
+    return set(s["inv_slots"]) if s["use_inv_slot"] else set()
+
+
+def check_together(steps):
+    """The steps share one inventory and one bank spot: raise ValueError if they can't."""
+    colors = {i: s["settings"].get("bank_color", "PINK") for i, s in enumerate(steps, start=1)}
+    if len(set(colors.values())) > 1:
+        listed = ", ".join(f"step {i} {color}" for i, color in colors.items())
+        raise ValueError(f"All steps use the same bank, so its highlight color must be the same ({listed}). "
+                         "Processing always uses PINK.")
+    for j, other in enumerate(steps, start=1):
+        locked = set(other["settings"].get("keep_slots", ()))
+        for i, step in enumerate(steps, start=1):
+            clash = (locked - set(step["settings"].get("keep_slots", ()))) & slots_used(step)
+            if clash:
+                raise ValueError(
+                    f"Inventory slot(s) {sorted(clash)} stay locked for step {j}'s tool, but step {i} puts "
+                    f"materials there. Change step {i}'s preset to leave them free.")
+
+
+def parse_values(values, step_presets):
+    """Validate a routine (raw form values) and return the settings. Raises ValueError with a
+    user-friendly message."""
+    steps = []
+    for i, row in enumerate(values["steps"], start=1):
+        raw = {key: str(row.get(key, "")).strip() for key in STEP_FIELDS}
+        if any(raw.values()):
+            steps.append(parse_step(i, raw, step_presets))
+    if not steps:
+        raise ValueError("Fill in at least one step.")
+    check_together(steps)
+    try:
+        run_hours = parse_hours(values["run_hours"])
+    except ValueError:
+        raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
+    break_every = parse_minutes_range(values["long_break_every"], "Long break every")
+    break_length = parse_minutes_range(values["long_break_length"], "Long break length", MAX_BREAK_MIN)
+    if (break_every is None) != (break_length is None):
+        raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+    return {"steps": steps, "run_hours": run_hours,
+            "long_break_every": break_every, "long_break_length": break_length}
+
+
+# ------------------------------------------------------------------------ UI
+def get_user_inputs():
+    result = {}
+    preset_bar = PresetBar(PRESETS_FILE)
+    if not preset_bar.offline:
+        for box in KINDS.values():          # shared presets the steps use
+            shared_presets.sync(box.PRESETS_FILE)
+    step_presets = read_step_presets()
+
+    # Started by the rotation runner: use the named routine and go, no window
+    auto_preset = os.environ.get("OSRS_PRESET")
+    if auto_preset:
+        if auto_preset not in preset_bar.presets:
+            print(f'Preset "{auto_preset}" not found in {PRESETS_FILE}')
+            sys.exit(2)
+        try:
+            result = parse_values({**DEFAULTS, **preset_bar.presets[auto_preset]}, step_presets)
+        except ValueError as error:
+            print(f'Preset "{auto_preset}" is not valid: {error}')
+            sys.exit(2)
+        print(f'Using preset "{auto_preset}"')
+        return result
+
+    window = tk.Tk()
+    window.title("Routine Settings")
+    window.resizable(False, False)
+    form = {key: tk.StringVar() for key in DEFAULTS if key != "steps"}
+    step_rows = []  # each row: {"preset": StringVar, "tab": ..., "minutes": ..., "count": ...}
+
+    def add_step_row():
+        grid_row = len(step_rows) + 1       # row 0 is the header
+        row = {key: tk.StringVar() for key in STEP_FIELDS}
+        ttk.Label(table, text=f"Step {grid_row}").grid(row=grid_row, column=0, sticky="w", padx=(0, 8), pady=2)
+        ttk.Combobox(table, textvariable=row["preset"], state="readonly", width=34,
+                     values=[""] + sorted(step_presets, key=str.lower)).grid(row=grid_row, column=1, padx=3)
+        ttk.Combobox(table, textvariable=row["tab"], state="readonly", width=8,
+                     values=[""] + TABS).grid(row=grid_row, column=2, padx=3)
+        ttk.Entry(table, textvariable=row["minutes"], width=9).grid(row=grid_row, column=3, padx=3)
+        ttk.Entry(table, textvariable=row["count"], width=9).grid(row=grid_row, column=4, padx=3)
+        step_rows.append(row)
+
+    def apply_values(values):
+        steps = values.get("steps", [])
+        while len(step_rows) < max(START_ROWS, len(steps)):
+            add_step_row()
+        for i, row in enumerate(step_rows):
+            for key in STEP_FIELDS:
+                row[key].set(steps[i].get(key, "") if i < len(steps) else "")
+        for key, var in form.items():
+            var.set(values.get(key, DEFAULTS[key]))
+
+    def snapshot():
+        rows = [{key: row[key].get().strip() for key in STEP_FIELDS} for row in step_rows]
+        return {**{key: var.get() for key, var in form.items()},
+                "steps": [row for row in rows if any(row.values())]}
+
+    def parse_form():
+        return parse_values(snapshot(), step_presets)
+
+    def submit(_event=None):
+        try:
+            result.update(parse_form())
+        except ValueError as error:
+            messagebox.showerror("Invalid input", str(error), parent=window)
+            return
+        preset_bar.remember_choice()
+        window.destroy()
+
+    # ---------------------------------------------------------------- layout
+    outer = ttk.Frame(window, padding=16)
+    outer.pack(fill="both", expand=True)
+
+    def make_section(title):
+        frame = ttk.LabelFrame(outer, text=title, padding=12)
+        frame.pack(fill="x", pady=(0, 10))
+        frame.columnconfigure(0, weight=1)
+        return frame
+
+    preset_bar.build(window, make_section, snapshot, apply_values, parse_form)
+
+    steps_frame = make_section("Steps (in this order, then from the top again until the run time is up)")
+    table = ttk.Frame(steps_frame)
+    table.grid(row=0, column=0, sticky="w")
+    for col, header in enumerate(["", "Crafting / processing preset", "Bank tab", "Minutes", "How many"]):
+        ttk.Label(table, text=header, font=("TkDefaultFont", 9, "bold")).grid(row=0, column=col, padx=3, pady=(0, 2))
+    ttk.Button(steps_frame, text="+ Add step", command=add_step_row).grid(row=1, column=0, sticky="w", pady=(6, 0))
+    ttk.Label(
+        steps_frame, foreground="#555",
+        text="A step ends at the minutes or the amount, whichever comes first (ranges like 40-70 are\n"
+             "picked anew each time). Both blank = until its materials run out. A step that runs out\n"
+             "is tried once more on its next turn, then left out for the rest of the run.\n"
+             "Bank tabs count from the left: 1 = main tab, 2 = the first tab next to it. The preset's bank\n"
+             "slots are the first items in that tab. Turn on bank placeholders so they stay in place.\n"
+             "The preset's own amount, run duration and long breaks are not used here.\n"
+             "Sharing a routine with all VMs? Share the presets it uses too.",
+    ).grid(row=2, column=0, sticky="w", pady=(6, 0))
+
+    run_frame = make_section("Run settings")
+    for r, (label, key) in enumerate([("Run duration (hours, or range 1-5.5):", "run_hours"),
+                                      ("Long break every (min, e.g. 10-35):", "long_break_every"),
+                                      ("Long break length (min, e.g. 5-13):", "long_break_length")]):
+        ttk.Label(run_frame, text=label).grid(row=r, column=0, sticky="w", padx=(0, 16), pady=3)
+        ttk.Entry(run_frame, textvariable=form[key], width=10).grid(row=r, column=1, sticky="e", pady=3)
+
+    ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
+
+    apply_values(DEFAULTS)
+    preset_bar.select_last_used()
+    window.bind("<Return>", submit)
+    window.update_idletasks()
+    x = window.winfo_screenwidth() - window.winfo_reqwidth() - SCREEN_MARGIN
+    y = max((window.winfo_screenheight() - window.winfo_reqheight()) // 2, 0)
+    window.geometry(f"+{x}+{y}")   # position only, so "+ Add step" can grow the window
+    window.mainloop()
+
+    if not result:
+        sys.exit(0)
+    return result
+
+
+def ask():
+    """Show the settings window (or use the rotation's preset) and return the settings."""
+    settings = get_user_inputs()
+    for i, step in enumerate(settings["steps"], start=1):
+        print(f"Step {i}: {step['preset']}, bank tab {step['tab']}, minutes {step['minutes'] or '-'}, "
+              f"how many {step['count'] or '-'}")
+    return settings

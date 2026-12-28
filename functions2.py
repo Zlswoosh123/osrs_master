@@ -2254,6 +2254,7 @@ def bank_window_up():
 # dark line along their bottom edge at y=103/104; the selected tab has neither.
 BANK_TAB_X0, BANK_TAB_W, BANK_TAB_EDGE_Y = 74, 40, 103
 START_TAB = None    # the tab the bank was on at the start (withdrawals rely on it)
+SET_TAB = None      # the tab a routine asked for (use_bank_tab); None = stay on START_TAB
 
 
 def bank_selected_tab():
@@ -2277,6 +2278,16 @@ def bank_tab_spot(i):
     return (x1 + 9, x1 + 31, 74, 96)
 
 
+def use_bank_tab(tab, expected_items=None):
+    """Withdraw from this bank tab from now on (1 = main tab, 2 = the first one next to it): the
+    next withdraw clicks it. For switching to other materials, so the Withdraw-X amount is
+    set again too. expected_items: how many slots a withdraw fills there, if known."""
+    global START_TAB, SET_TAB, EXPECTED_ITEMS
+    START_TAB = SET_TAB = tab
+    EXPECTED_ITEMS = expected_items
+    NEED_WITHDRAW_X[0] = True
+
+
 def ensure_bank_tab():
     """Remember which bank tab we start on; if a stray click has since switched tabs,
     click the original tab again. Returns None, or a reason it couldn't be fixed."""
@@ -2287,10 +2298,14 @@ def ensure_bank_tab():
         if tab is not None:
             say(f'Bank is on tab {tab} ({"main tab" if tab == 1 else "a custom tab"}) - will keep it there')
         return None
-    if tab is None or tab == START_TAB:
+    if tab == START_TAB or (tab is None and SET_TAB is None):
         return None
-    say(f'Bank switched to tab {tab} - clicking back to tab {START_TAB}')
-    log_event('bank_tab_fix', tab, f'back to {START_TAB}')
+    if SET_TAB is None:
+        say(f'Bank switched to tab {tab} - clicking back to tab {START_TAB}')
+        log_event('bank_tab_fix', tab, f'back to {START_TAB}')
+    else:
+        say(f'Clicking bank tab {START_TAB}')
+        log_event('bank_tab', START_TAB, f'from {tab}')
     for _ in range(2):
         hwait(0.5, 0.4, lo=0.2, hi=1.5)
         move_mouse(*bank_tab_spot(START_TAB), click=True)
@@ -2807,15 +2822,38 @@ def withdraw(bank_slot_list, allow_misses=True):
 # white/yellow text (the item name is orange), "Enter amount:" by its text.
 BANK_X_BUTTON = (264, 297, 606, 635)
 BANK_X_SPOT = (268, 293, 610, 630)
+BANK_ALL_BUTTON = (301, 334, 606, 635)          # next to X
+BANK_ALL_SPOT = (305, 330, 610, 630)
 MENU_WITHDRAW_X_IMAGE = 'menu_withdraw_x.png'     # mask of "aw-X" (1.0 on the line, <=0.78 others)
 ENTER_AMOUNT_IMAGE = 'enter_amount.png'
 NEED_WITHDRAW_X = [True]        # set X on the first withdraw of a run and after a pause
 
 
-def bank_x_mode():
-    x1, x2, y1, y2 = BANK_X_BUTTON
+def _quantity_selected(button):
+    x1, x2, y1, y2 = button
     px = np.array(pyautogui.screenshot(region=(x1, y1, x2 - x1, y2 - y1)).convert('RGB')).astype(int)
     return int(((px[..., 0] > 110) & (px[..., 1] < 60) & (px[..., 2] < 60)).sum()) >= 200
+
+
+def bank_x_mode():
+    return _quantity_selected(BANK_X_BUTTON)
+
+
+def bank_all_mode():
+    return _quantity_selected(BANK_ALL_BUTTON)
+
+
+def ensure_all_mode():
+    """Make sure the bank's quantity is All."""
+    if bank_all_mode():
+        return True
+    say('Bank quantity is not All - clicking All')
+    log_event('bank_all_mode')
+    for _ in range(2):
+        move_mouse(*BANK_ALL_SPOT, click=True)
+        if wait_for(bank_all_mode, timeout=2.5, poll=(0.3, 0.5)):
+            return True
+    return False
 
 
 def ensure_x_mode():
@@ -2918,8 +2956,13 @@ def _inventory_ok(keep=()):
     return ok, count
 
 
+def ran_out(problem):
+    """Is this withdraw_and_close problem about missing materials?"""
+    return 'out of materials?' in problem or 'ran out?' in problem
+
+
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
-                       before_close=None):
+                       before_close=None, take_all=False):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
     - Some but fewer than a normal trip: deposit everything and withdraw again once
@@ -2929,6 +2972,8 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
     - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
     The first good trip teaches it how many inventory slots a withdraw normally fills.
     keep: locked inventory slots that never get deposited, so they aren't counted.
+    x_amount: withdraw this many per slot. take_all: withdraw all there's room for. Neither:
+    whatever quantity the bank is set to.
     before_close (optional): called once the inventory is right, just before the bank closes.
     Returns None if all went well, otherwise the reason to stop the run."""
     global EXPECTED_ITEMS
@@ -2951,6 +2996,9 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         else:
             missed = withdraw(bank_slot_list)
     else:
+        if take_all and not ensure_all_mode():
+            close_bank(habit_rate)
+            return 'could not switch the bank quantity to All'
         missed = withdraw(bank_slot_list)
     if not missed:
         ok, count = _inventory_ok(keep)
@@ -3827,7 +3875,7 @@ def pause_point():
     say(f'Resuming after {paused / 60:.1f} min - taking a fresh look first')
     log_event('resume', round(paused))
     global START_TAB
-    START_TAB = None                               # you may have changed bank tabs
+    START_TAB = SET_TAB                            # you may have changed bank tabs
     NEED_WITHDRAW_X[0] = True                      # ...or the Withdraw-X amount
     focus_game()
     hwait(1.0, 0.4, lo=0.4, hi=2.5)
