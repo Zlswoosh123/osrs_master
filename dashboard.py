@@ -26,6 +26,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import secrets
 import signal
 import socket
@@ -47,6 +48,8 @@ PAGE = os.path.join(HERE, 'dashboard.html')
 DEFAULTS = {'port': 8765, 'key': '', 'blackout': [2, 7]}
 ROTATION_QUIET = 45             # seconds without a word before rotate.py counts as not running
 ROTATION_FORGET = 14 * 86400    # a VM that hasn't rotated for this long leaves the page
+HERE_QUIET = 100                # seconds without a word before a VM counts as off
+VM_FORGET = 14 * 86400          # a VM not heard from for this long leaves the page
 QUIET_AFTER = 200               # seconds without an update before a run counts as lost
 CLOCK_SLACK = 90                # correct a VM's clock when it is off by more than this
 MAX_BODY = 5_000_000
@@ -117,6 +120,9 @@ def create_tables():
                 script TEXT, name TEXT,
                 settings TEXT,          -- JSON, NULL = deleted, so the VMs drop it too
                 changed REAL, vm TEXT, PRIMARY KEY (script, name));
+            CREATE TABLE IF NOT EXISTS vms (
+                vm TEXT PRIMARY KEY, seen REAL,     -- the last word of any kind
+                here REAL);             -- the last "this VM is on", NULL if it never says so
             CREATE TABLE IF NOT EXISTS rotations (          -- what rotate.py on each VM last said
                 vm TEXT PRIMARY KEY, info TEXT, seen REAL);
             CREATE TABLE IF NOT EXISTS rotation_orders (    -- changes from the page, until the VM did them
@@ -171,6 +177,15 @@ def save_run(run, sent_at):
                     int(run.get('trips') or 0), as_of))
         db.execute('DELETE FROM stretches WHERE run_id = ?', (run_id,))
         db.executemany('INSERT INTO stretches VALUES (?, ?, ?, ?)', stretches)
+
+
+def heard_from(vm, here):
+    """A VM sent something. here: it was only to say that it is on."""
+    vm, now = str(vm or '').strip()[:300], time.time()
+    if vm:
+        with database() as db:
+            db.execute('''INSERT INTO vms VALUES (?, ?, ?) ON CONFLICT (vm) DO UPDATE SET
+                          seen = excluded.seen, here = COALESCE(excluded.here, here)''', (vm, now, now if here else None))
 
 
 def pick_account(run_id, name):
@@ -296,6 +311,37 @@ def rotation_data(db, now):
                     'doing': info['doing'], 'daily_hours': info['daily_hours'],
                     'running': now - row['seen'] < ROTATION_QUIET and info['doing'].get('what') != 'stopped'})
     return out
+
+
+def vm_data(db, now, listed, rotations):
+    """What every VM is doing. state: 'running' a script, 'rotation' (rotate.py is on, between
+    sessions), 'free', 'off', or 'quiet': no script, and it can't tell us whether it is on."""
+    vms = {r['vm']: dict(r) for r in db.execute('SELECT * FROM vms')}
+    last_run = {}
+    for row in db.execute('SELECT * FROM runs ORDER BY started'):
+        old = last_run.get(row['vm'])
+        if old is None or is_live(row, now) or not is_live(old, now):
+            last_run[row['vm']] = row
+        vm = vms.setdefault(row['vm'], {'vm': row['vm'], 'seen': 0, 'here': None})
+        vm['seen'] = max(vm['seen'], row['as_of'])
+    out = []
+    for name, vm in vms.items():
+        if now - vm['seen'] > VM_FORGET:
+            continue
+        run = last_run.get(name)
+        rotation = next((r for r in rotations if r['vm'] == name and r['running']), None)
+        if run and is_live(run, now):
+            state = 'running'
+        elif rotation:
+            state = 'rotation'
+        elif now - vm['seen'] < HERE_QUIET and vm['here']:
+            state = 'free'
+        else:
+            state = 'off' if vm['here'] else 'quiet'
+        out.append({'vm': name, 'state': state, 'seen': vm['seen'],
+                    'run': describe(run, now, listed) if run else None,
+                    'doing': rotation['doing'] if rotation else None})
+    return sorted(out, key=lambda v: [int(p) if p.isdigit() else p.lower() for p in re.split(r'(\d+)', v['vm'])])
 
 
 def start_fresh():
@@ -487,11 +533,13 @@ def page_data(day=None, days=14):
         line_runs = [describe(r, now, listed) for r in db.execute(
             'SELECT * FROM runs WHERE started < ? AND as_of > ? ORDER BY started', (line_end, line_start))]
         runs = [describe(r, now, listed) for r in db.execute(
-            'SELECT * FROM runs WHERE as_of > ? ORDER BY started DESC LIMIT ?', (midnight(dates[0]), RUN_LIMIT))]
+            'SELECT * FROM runs ORDER BY started DESC LIMIT ?', (RUN_LIMIT,))]
         played = {}
         rotations = rotation_data(db, now)
+        vms = vm_data(db, now, listed, rotations)
         for row in db.execute('SELECT run_id, state, SUM(end - start) AS secs FROM stretches '
-                              'WHERE end > ? GROUP BY run_id, state', (midnight(dates[0]) - 86400,)):
+                              'WHERE run_id IN (SELECT id FROM runs ORDER BY started DESC LIMIT ?) '
+                              'GROUP BY run_id, state', (RUN_LIMIT,)):
             played.setdefault(row['run_id'], {})[row['state']] = row['secs'] / 3600
     for run in runs:
         run['hours'] = played.get(run['id'], {})
@@ -504,7 +552,7 @@ def page_data(day=None, days=14):
                       'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
         'timeline': {'start': line_start, 'end': line_end, 'stretches': line, 'runs': line_runs},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
-        'rotations': rotations,
+        'rotations': rotations, 'vms': vms,
         'runs': runs, 'runs_cut': len(runs) == RUN_LIMIT,
     }
 
@@ -630,6 +678,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hmac.compare_digest(signature.encode(), (self.headers.get('X-Signature') or '').encode()):
                 return self.answer(403, {'error': 'wrong key - run the setup line from dashboard.py again'})
             data = json.loads(body)
+            heard_from(data['run'].get('vm') if self.path == '/api/run' else data.get('vm'), self.path == '/api/here')
             if self.path == '/api/presets/list':
                 return self.answer(200, {'presets': shared_presets(data['script'])})
             if self.path == '/api/presets/save':
@@ -640,7 +689,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                                             data['sent_at'])})
             if self.path == '/api/run':
                 save_run(data['run'], data['sent_at'])
-            elif self.path != '/api/ping':
+            elif self.path not in ('/api/ping', '/api/here'):
                 return self.answer(404, {'error': 'not found'})
             return self.answer(200, {'ok': True})
         except (ValueError, KeyError, TypeError, AttributeError) as error:

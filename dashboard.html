@@ -10,14 +10,14 @@
   --page: #f6f6f5; --surface: #ffffff; --line: #e4e4e2; --track: #ededeb; --shade: #0000000d;
   --text: #191919; --muted: #666666;
   --playing: #257de0; --break: #f47230; --paused: #00b894;
-  --bad: #ec4647;
+  --bad: #ec4647; --good: #008a17;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --page: #111111; --surface: #191919; --line: #2e2e2e; --track: #2a2a2a; --shade: #ffffff12;
     --text: #efefef; --muted: #9c9c9c;
-    --playing: #338ced; --break: #e76624; --paused: #00a888; --bad: #eb6263;
+    --playing: #338ced; --break: #e76624; --paused: #00a888; --bad: #eb6263; --good: #0aac23;
   }
 }
 * { box-sizing: border-box; }
@@ -76,6 +76,11 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .heat th.day { text-align: center; padding: 0 2px 2px; font-weight: 400; }
 .heat td.total { padding-left: 10px; text-align: right; }
 #tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--surface); border-radius: 6px; padding: 7px 10px; font-size: 12px; max-width: 320px; white-space: pre-line; }
+#vms { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+.box { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; overflow-wrap: anywhere; }
+.box small { display: block; font-size: 12px; color: var(--muted); }
+.box.free { border: 2px solid var(--good); padding: 7px 11px; } .box.free .dot { border-color: var(--good); }
+.box.off { background: var(--page); } .box.off b { color: var(--muted); }
 .vm { margin-bottom: 14px; } .vm:last-child { margin-bottom: 0; }
 .vm .head { margin: 4px 0; } .vm .head b { margin-right: 8px; }
 .call { border: 1px solid var(--break); border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-weight: 600; }
@@ -92,6 +97,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
   .vm select { width: 100%; max-width: none; }
   .vm input[type=checkbox] { width: 22px; height: 22px; min-height: 0; vertical-align: -5px; }
   .vm label { display: inline-block; padding: 6px 0; }
+  #vms { grid-template-columns: 1fr; gap: 8px; }
   .row { grid-template-columns: 84px 1fr 52px; gap: 8px; min-width: 0; }
   .axis span:nth-child(even) { display: none; }
   /* one card per account or run instead of a table wider than the screen */
@@ -113,6 +119,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
   <div id="problem" role="status" hidden></div>
   <section><div class="bar"><h2>Now, today and the last 24 hours</h2><div class="legend right" id="legend"></div></div>
     <div class="scroll" id="accounts"></div></section>
+  <section><div class="bar"><h2>VMs</h2><span class="muted" id="vm-count"></span></div><div id="vms"></div></section>
   <section><h2>Rotation</h2>
     <p class="muted">Changes count from the account's next turn. A running session is never interrupted. Hold: when the account's turn comes, its client is brought to the front and that VM's rotation waits until you untick it.</p>
     <div class="scroll" id="rotations"></div></section>
@@ -125,7 +132,8 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
       <select id="days" aria-label="How many days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option><option value="90">90 days</option></select></div>
     <div class="scroll" id="history"></div></section>
   <section><div class="bar"><h2>Runs</h2><span class="muted" id="run-count"></span><span class="right"></span>
-      <select id="who" aria-label="Account"></select></div>
+      <select id="who" aria-label="Account"></select>
+      <select id="how-many" aria-label="How many runs to show"><option value="5">Newest 5</option><option value="10">Newest 10</option><option value="25">Newest 25</option><option value="50">Newest 50</option><option value="0">All</option></select></div>
     <div class="scroll" id="runs"></div></section>
   <section><h2>Account list</h2>
     <p class="muted">Your accounts, one per line. Names read off the game screen are matched to this list; anything else is marked "not on your list".</p>
@@ -145,7 +153,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 const $ = id => document.getElementById(id);
 const STATES = ['playing', 'break', 'paused'];
 const LABEL = {playing: 'Playing', break: 'On break, logged in', paused: 'Paused (you took over)', offline: 'Logged out, script running'};
-const view = {day: '', days: 14, who: '', allRuns: false};
+const view = {day: '', days: 14, who: '', howMany: 10};
 let data = null, request = 0, soon = 0;
 
 // names come from the VMs: always set as text, never as HTML
@@ -221,6 +229,21 @@ function unlisted(name) {
   const b = el('button', {title: 'Add this name to your account list'}, 'Add');
   b.addEventListener('click', () => saveList([...data.list, name]));
   return el('span', {className: 'muted extra'}, 'not on your list ', b);
+}
+
+function drawVms() {
+  const free = data.vms.filter(v => v.state === 'free').length;
+  $('vm-count').textContent = data.vms.length ? `${free} free of ${data.vms.length}` : '';
+  $('vms').replaceChildren(...(data.vms.length ? data.vms.map(v => {
+    const r = v.run, d = v.doing, live = v.state === 'running', a = live && data.accounts.find(a => a.run && a.run.id === r.id);
+    const [title, note] = live ? [r.script, `${r.account}, since ${when(r.start)}`]
+      : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for today' : 'Between sessions']
+      : v.state === 'free' ? ['Free', r ? `On, nothing running. Last: ${r.script}, until ${when(r.end)}` : 'On, nothing running']
+      : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
+      : ['No script running', "Can't tell if it's on. Run once on it: python run_report.py autostart"];
+    return el('div', {className: 'box ' + v.state},
+      el('div', {}, el('span', {className: 'dot ' + (live ? a && a.state || 'playing' : '')}), el('b', {}, v.vm), ' ', title), el('small', {}, note));
+  }) : [el('p', {className: 'muted'}, 'No VMs yet. Set one up with the line dashboard.py prints.')]));
 }
 
 function drawRotations() {
@@ -331,8 +354,9 @@ function drawRuns() {
   $('who').replaceChildren(el('option', {value: ''}, 'All accounts'), ...names.map(n => el('option', {value: n}, n)));
   $('who').value = view.who;
   const all = data.runs.filter(r => !view.who || r.account === view.who);
-  const short = !view.allRuns && all.length > 15 && matchMedia('(max-width: 700px)').matches, runs = short ? all.slice(0, 15) : all;
-  $('run-count').textContent = `${all.length} in the last ${view.days} days` + (data.runs_cut ? ' (newest only)' : '');
+  const runs = view.howMany ? all.slice(0, view.howMany) : all;
+  $('run-count').textContent = `showing ${runs.length} of ${all.length}` + (data.runs_cut ? '+' : '');
+  $('how-many').value = view.howMany;
   $('runs').replaceChildren(runs.length ? el('table', {className: 'cards'},
     el('thead', {}, el('tr', {}, ...['Account', 'Started', 'Ended'].map(t => el('th', {}, t)), el('th', {className: 'num'}, 'Online'),
       el('th', {className: 'num'}, 'Playing'), ...['Script', 'VM', 'Why it stopped'].map(t => el('th', {}, t)))),
@@ -344,11 +368,6 @@ function drawRuns() {
       el('td', {'data-label': 'Script'}, r.script + (r.preset ? ` (${r.preset})` : '')), el('td', {'data-label': 'VM'}, r.vm),
       el('td', {'data-label': 'Why it stopped'}, r.reason || '')))))
     : el('p', {className: 'muted'}, 'No runs.'));
-  if (short) {
-    const more = el('button', {}, `Show all ${all.length}`);
-    more.addEventListener('click', () => { view.allRuns = true; more.blur(); drawRuns(); });
-    $('runs').append(more);
-  }
 }
 function accountPicker(run) {
   const names = [...new Set([...data.list, ...data.accounts.filter(a => !a.run || a.run.known).map(a => a.name)])];
@@ -408,7 +427,7 @@ function draw() {
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
   if (!$('rotations').contains(busy)) drawRotations();              // don't close a list you're using
-  drawTimeline(); drawHistory(); drawPhones();
+  drawVms(); drawTimeline(); drawHistory(); drawPhones();
   const calls = data.rotations.filter(v => v.running && v.doing.what === 'hold').map(v => v.vm);
   document.title = (calls.length ? `(${calls.join(', ')} waiting) ` : '') + 'Account dashboard';
   if (!listEdited) $('list').value = data.list.join('\n');
@@ -455,6 +474,12 @@ $('back').addEventListener('click', () => step(-1));
 $('forward').addEventListener('click', () => step(1));
 $('day').addEventListener('change', () => setDay($('day').value));
 $('days').addEventListener('change', () => { view.days = +$('days').value; load(); });
+$('how-many').addEventListener('change', () => {
+  view.howMany = +$('how-many').value;
+  try { localStorage.setItem('howMany', view.howMany); } catch (e) { /* only not remembered */ }
+  drawRuns();
+});
+try { const n = localStorage.getItem('howMany'); if (['0', '5', '10', '25', '50'].includes(n)) view.howMany = +n; } catch (e) { /* the default is fine */ }
 $('who').addEventListener('change', () => { view.who = $('who').value; drawRuns(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => data && draw());
 load(); setInterval(load, 30000);

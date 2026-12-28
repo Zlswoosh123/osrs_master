@@ -2,13 +2,15 @@
 Tell the dashboard on the main PC what this VM is running (see dashboard.py).
 
     python run_report.py setup ADDRESSES KEY --vm NAME   # once per VM; dashboard.py prints this line
+    python run_report.py autostart                       # once: also show when this VM is on but idle
     python run_report.py import                          # once: send the runs already in logs/
     python run_report.py test                            # can this VM reach the dashboard?
     python run_report.py clear-logs                      # delete this VM's old logs (asks first)
 
 Nothing else to do: every script that keeps a session log (functions2.start_session_log)
 then reports its start, a progress update every minute, and why it stopped. A VM that was
-never set up reports nothing and runs as before.
+never set up reports nothing and runs as before. `setup` also does `autostart`: a small
+program that starts with Windows and tells the dashboard twice a minute that this VM is on.
 
 The scripts never wait for the dashboard. If the PC can't be reached, the run is kept in
 run_reports_unsent/ and sent the next time a script on this VM gets through.
@@ -26,6 +28,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -36,6 +39,8 @@ UNSENT = os.path.join(HERE, 'run_reports_unsent')
 LOG_DIR = os.path.join(HERE, 'logs')
 DEFAULT_PORT = 8765
 EVERY_SECONDS = 60
+HERE_SECONDS = 30               # how often a VM says that it is on
+HERE_PORT = 8764                # held on this VM only, so the program runs once
 TIMEOUT = 3                     # seconds to wait for each address
 CLEAR_KEEP_SECONDS = 600        # clear-logs leaves files this new alone
 ASLEEP_AFTER = 300              # no update for this long = the VM was suspended, not playing
@@ -431,6 +436,40 @@ def clear_logs():
     print(f'Deleted {deleted} file(s).' + (f' Kept {recent} that are in use or only minutes old.' if recent else ''))
 
 
+# ------------------------------------------------------------------ "this VM is on"
+def say_here():
+    """Runs in the background, for as long as this VM is on."""
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        lock.bind(('127.0.0.1', HERE_PORT))
+    except OSError:
+        return                              # already running
+    while True:
+        config = load_config()              # every time: setup may have been run again
+        try:
+            if config:
+                post(config, '/api/here', {'vm': config['vm']})
+        except (OSError, http.client.HTTPException, Refused):
+            pass                            # the main PC is off or updating: keep trying
+        time.sleep(HERE_SECONDS)
+
+
+def autostart():
+    if os.name != 'nt':
+        print('Starting with Windows only works on Windows; elsewhere run: python run_report.py here')
+        return
+    python = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')       # no window
+    program = os.path.join(HERE, 'run_report.py')
+    path = os.path.join(os.environ['APPDATA'], r'Microsoft\Windows\Start Menu\Programs\Startup',
+                        'osrs_vm_is_on.bat')
+    with open(path, 'w') as f:
+        f.write(f'@start "" "{python}" "{program}" here\n')
+    subprocess.Popen([python, program, 'here'], cwd=HERE,
+                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    print('The dashboard now sees when this VM is on, also with nothing running. It starts with '
+          f'Windows (delete {path} to undo).')
+
+
 # ------------------------------------------------------------------ command line
 def main():
     parser = argparse.ArgumentParser(description='Report runs to the dashboard on the main PC')
@@ -441,10 +480,14 @@ def main():
     s.add_argument('--vm', default=socket.gethostname(), help='a different name for every VM')
     commands.add_parser('test')
     commands.add_parser('import')
+    commands.add_parser('autostart')
+    commands.add_parser('here')
     commands.add_parser('clear-logs')
     args = parser.parse_args()
     if args.command == 'clear-logs':
         return clear_logs()
+    if args.command == 'here':
+        return say_here()
 
     if args.command == 'setup':
         config = {'addresses': [a.strip() for a in args.addresses.split(',') if a.strip()],
@@ -466,7 +509,10 @@ def main():
         with open(CONFIG, 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2)
         print('Saved. Scripts on this VM report from their next start.')
+        autostart()
         print('To send the runs already in logs/: python run_report.py import')
+    elif args.command == 'autostart':
+        autostart()
     elif args.command == 'import':
         import_logs(config)
     kept = send_kept(config)
