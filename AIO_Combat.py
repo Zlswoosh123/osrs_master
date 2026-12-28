@@ -398,10 +398,9 @@ def begin():
     if not s['eat_below']:
         f2.say('Not eating: no HP to eat below is set')
         return None
-    hp = b.hitpoints()
-    if hp is None:
+    if not f2.wait_for(lambda: b.hitpoints() is not None, timeout=5):
         return f"can't read your hitpoints - see {f2._save_unknown_screen('no_hitpoints')}"
-    f2.say(f"{hp} HP now, eating below {s['eat_below'][0]}-{s['eat_below'][1]}")
+    f2.say(f"{b.hitpoints()} HP now, eating below {s['eat_below'][0]}-{s['eat_below'][1]}")
     if not b.see(f2.GREEN_BGR, region=f2.inv_region):
         f2.say('Careful: no green-tagged food in the inventory')
     return None

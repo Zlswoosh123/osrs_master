@@ -17,8 +17,10 @@ import functions2 as f2
 import name_reader
 
 VIEW = [0, 0, 600, 615]          # game view above the chat box, left of the inventory (client)
-HP_AREA = (612, 84, 638, 110)    # the number beside the heart (screen: left, top, right, bottom)
-SPEC_AREA = (640, 174, 666, 198) # the number beside the special attack orb
+# The numbers beside the heart and the special attack orb (screen: left, top, right, bottom). Only
+# the inside of the panel: RuneLite's Regeneration Meter draws a ring around the orb, right up to it
+HP_AREA = (614, 89, 635, 103)
+SPEC_AREA = (645, 180, 667, 194)
 FINISH_GRACE = 15 * 60           # past the run time, wait this long for a good moment to stop
 
 
