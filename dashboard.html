@@ -76,7 +76,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .heat th.day { text-align: center; padding: 0 2px 2px; font-weight: 400; }
 .heat td.total { padding-left: 10px; text-align: right; }
 #tip { position: fixed; z-index: 5; pointer-events: none; background: var(--text); color: var(--surface); border-radius: 6px; padding: 7px 10px; font-size: 12px; max-width: 320px; white-space: pre-line; }
-#vms { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+#vms { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
 .box { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; overflow-wrap: anywhere; }
 .box small { display: block; font-size: 12px; color: var(--muted); }
 .box.free { border: 2px solid var(--good); padding: 7px 11px; } .box.free .dot { border-color: var(--good); }
@@ -87,7 +87,11 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .vm select { max-width: 330px; }
 .vm label { white-space: nowrap; cursor: pointer; } .vm input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px; }
 .vm small { display: block; font-size: 12px; color: var(--muted); }
+.through { display: flex; align-items: center; gap: 10px; margin: 4px 0 2px; }
+.through .meter { width: auto; height: 10px; flex: 1; }
+.through b { white-space: nowrap; }
 #accounts small, #runs small { display: block; font-size: 12px; color: var(--muted); max-width: 460px; }
+.box .low { margin-top: 3px; }
 .low { display: inline-block; font-weight: 600; color: var(--text); border: 1px solid var(--break); border-radius: 4px; padding: 0 6px; margin-right: 6px; }
 .low::before { content: '!'; color: var(--break); margin-right: 5px; }
 button.see { font-size: 12px; padding: 0 7px; margin-left: 8px; }
@@ -126,7 +130,8 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
 <main>
   <header><h1>Account dashboard</h1><span id="summary"></span><span class="muted" id="updated"></span></header>
   <div id="problem" role="status" hidden></div>
-  <section><div class="bar"><h2>Now, today and the last 24 hours</h2><div class="legend right" id="legend"></div></div>
+  <section><div class="bar"><h2>Now, today and the last 24 hours</h2><span class="muted" id="account-count"></span><div class="legend right" id="legend"></div>
+      <select id="status" aria-label="Which accounts to show"><option value="">All accounts</option><option value="online">Online</option><option value="stopped">Not online</option></select></div>
     <div class="scroll" id="accounts"></div></section>
   <section><div class="bar"><h2>VMs</h2><span class="muted" id="vm-count"></span></div><div id="vms"></div></section>
   <section><h2>Rotation</h2>
@@ -163,7 +168,7 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
 const $ = id => document.getElementById(id);
 const STATES = ['playing', 'break', 'paused'];
 const LABEL = {playing: 'Playing', break: 'On break, logged in', paused: 'Paused (you took over)', offline: 'Logged out, script running'};
-const view = {day: '', days: 14, who: '', howMany: 10};
+const view = {day: '', days: 14, who: '', howMany: 10, status: ''};
 let data = null, request = 0, soon = 0;
 
 // names come from the VMs: always set as text, never as HTML
@@ -201,20 +206,44 @@ const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '
 // how far a run is and what is left in the bank (run_progress.py)
 const LOW_SUPPLIES = 2 * 3600;                       // warn when the bank lasts less than this many seconds
 const count = n => n.toLocaleString();
-const about = s => { const m = s / 60; return m < 1 ? 'a minute' : 'about ' + hm((m > 20 ? Math.round(m / 5) * 5 : m) / 60); };
+const about = s => { const m = s / 60; return m < 1 ? 'a minute' : 'about ' + (m >= 600 ? count(Math.round(m / 60)) + 'h' : hm((m > 20 ? Math.round(m / 5) * 5 : m) / 60)); };
 const isLow = p => Boolean(p && (p.trips_left === 0 || (p.supply_seconds != null && p.supply_seconds < LOW_SUPPLIES)));
 const madeText = p => count(p.made) + (p.goal ? ` of ${count(p.goal)}` : '') + ` ${p.unit}`;
+const NO_PROGRESS_YET = 150;                         // seconds a script gets before the page wonders where its progress is
+const timeLeft = p => p.seconds_left == null ? '' : p.seconds_left < 60 ? 'almost done' : (p.at_most ? 'up to ' : '') + about(p.seconds_left) + ' left';
+// how far along a running script (or the current step of its routine) is, towards whatever ends it first
+function bar(r) {
+  const p = r.live && r.progress;
+  if (!p) return null;                               // see whyNoProgress
+  const done = p.seconds_done != null ? p.seconds_done : p.step ? null : data.now - r.start;
+  const share = p.goal && (p.limit === 'goal' || p.seconds_left == null || done == null) ? p.made / p.goal
+    : p.seconds_left != null && done != null ? done / Math.max(1, done + p.seconds_left) : null;
+  if (share == null) return null;
+  const percent = Math.floor(Math.min(1, Math.max(0, share)) * 100), left = timeLeft(p);
+  return el('div', {className: 'through'}, el('div', {className: 'meter', role: 'progressbar', 'aria-label': `Progress of ${r.script} on ${r.account}`,
+    'aria-valuenow': percent, 'aria-valuemin': 0, 'aria-valuemax': 100}, el('span', {className: 'playing', style: {width: percent + '%'}})),
+    el('b', {}, `${percent}%, ${left || 'working out the time left'}`));
+}
+function whyNoProgress(r) {
+  return r.no_progress === 'old code' ? `No progress: ${r.vm} runs the script from before this was added. Pull the new code there, then start the script again.`
+    : data.now - r.start < NO_PROGRESS_YET ? 'Progress shows up in a moment.'
+    : !r.no_progress || r.no_progress === 'not said' ? "This script doesn't say how far it is." : `Progress failed on ${r.vm}: ${r.no_progress}`;
+}
 function progress(r) {
   const p = r.progress;
-  if (!p) return [];
-  const ends = {goal: 'done in', time: 'time is up in', supplies: 'supplies run out in'}[p.limit];
-  const out = [el('small', {}, (p.step ? p.step + ': ' : '') + madeText(p) + (r.live && ends && p.seconds_left != null ? `, ${ends} ${about(p.seconds_left)}` : ''))];
+  if (!p) return r.live ? [el('small', {}, whyNoProgress(r))] : [];
+  const ends = {time: p.step ? "until this step's time is up" : 'until the run time is up', supplies: 'until the supplies run out'}[p.limit];
+  const out = [bar(r), el('small', {}, (p.step ? p.step + ': ' : '') + madeText(p) + (r.live && ends && p.seconds_left != null ? `, ${ends}` : ''))];
+  if (r.live && p.run_seconds_left != null) out.push(el('small', {}, `Whole run: ${p.run_seconds_left < 60 ? 'almost done' : about(p.run_seconds_left) + ' left'}`));
   if (p.supplies.length || p.trips_left === 0) {
-    const bank = p.supplies.map(s => (s.rounded ? (s.left >= 1e7 ? `${s.left / 1e6}M` : `${s.left / 1e3}K`) : count(s.left)) + ` in slot ${s.slot}`).join(', ');
+    const amount = s => s.rounded ? (s.left >= 1e7 ? `${s.left / 1e6}M` : `${s.left / 1e3}K`) : count(s.left);
+    const least = p.supplies.reduce((a, b) => !a || b.left < a.left ? b : a, null), many = p.supplies.length > 1;
     const lasts = p.trips_left === 0 ? 'not enough for another trip'
-      : p.trips_left == null ? '' : `enough for ${count(p.trips_left)} more ${p.trips_left === 1 ? 'trip' : 'trips'}` + (p.supply_seconds != null ? `, ${about(p.supply_seconds)}` : '');
-    out.push(el('small', {}, isLow(p) ? el('span', {className: 'low'}, 'Low supplies') : null,
-      (r.live ? 'Bank' : 'Bank when it stopped') + ': ' + [bank, lasts].filter(Boolean).join('; ')));
+      : p.trips_left == null ? '' : (p.supply_seconds != null ? `${about(p.supply_seconds)}, ` : '') + `${count(p.trips_left)} more ${p.trips_left === 1 ? 'trip' : 'trips'}`;
+    const line = el('small', {}, isLow(p) ? el('span', {className: 'low'}, 'Low supplies') : null,
+      (r.live ? 'Supplies' : 'Supplies when it stopped') + ': ' + [lasts, least ? (many ? 'least left: ' : '') + amount(least) + (many ? ` (slot\u00a0${least.slot})` : ' left') : ''].filter(Boolean).join('; '));
+    if (many) tip(line, 'In the bank\n' + p.supplies.map(s => `Slot ${s.slot}: ${amount(s)}`).join('\n'));
+    out.push(line);
   }
   if (p.left_out.length) out.push(el('small', {}, el('span', {className: 'low'}, "Can't go on"), p.left_out.join('; ')));
   return out;
@@ -240,7 +269,11 @@ function seeStop(r) {
 }
 
 function drawAccounts() {
-  const body = data.accounts.map(a => {
+  // online: a script is running, also while it has logged out for a break
+  const shown = data.accounts.filter(a => !view.status || (view.status === 'online') === Boolean(a.run && a.run.live));
+  $('account-count').textContent = view.status ? `showing ${shown.length} of ${data.accounts.length}` : '';
+  $('status').value = view.status;
+  const body = shown.map(a => {
     const r = a.run, live = r && r.live;
     const status = live ? (a.state === 'offline' ? 'Logged out for now' : a.state === 'break' ? 'On break' : LABEL[a.state])
                         : r ? `Stopped ${when(r.end)}` : 'No runs yet';
@@ -249,7 +282,7 @@ function drawAccounts() {
       el('td', {}, ...banControl(a), ...(a.banned && !live ? [] : [el('span', {className: 'dot ' + (live ? a.state : '')}), status]),
         a.banned || (r && !r.known) ? null : banButton(a)),
       el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`),
-        ...(r ? [live ? null : seeStop(r), ...progress(r)] : [])),
+        ...(r && !live ? [seeStop(r), ...progress(r)] : []).filter(Boolean)),     // while it runs: on the VM's card
       el('td', {'data-label': 'VM'}, r ? r.vm : ''),
       el('td', {className: 'num', 'data-label': 'Online today', tip: split(a.today) || 'Not online today'}, hm(online(a.today))),
       el('td', {className: 'num', 'data-label': 'Last 24 h', tip: split(a.last24) || 'Not online'}, hm(online(a.last24))),
@@ -260,7 +293,7 @@ function drawAccounts() {
   $('accounts').replaceChildren(body.length ? el('table', {className: 'cards'},
     el('thead', {}, el('tr', {}, ...['Account', 'Status', 'Script', 'VM'].map(t => el('th', {}, t)),
       el('th', {className: 'num'}, 'Online today'), el('th', {className: 'num'}, 'Last 24 h'), el('th', {}, 'Share of 24 h'))),
-    el('tbody', {}, ...body)) : el('p', {className: 'muted'}, 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
+    el('tbody', {}, ...body)) : el('p', {className: 'muted'}, data.accounts.length ? (view.status === 'online' ? 'No account is online.' : 'Every account is online.') : 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
 }
 
 const setBan = async (name, day) => { if (await send('/api/banned', {account: name, day})) { document.activeElement.blur(); load(); } };
@@ -294,7 +327,7 @@ function drawVms() {
       : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
       : ['No script running', "Can't tell if it's on. Run once on it: python run_report.py autostart"];
     return el('div', {className: 'box ' + v.state},
-      el('div', {}, el('span', {className: 'dot ' + (live ? a && a.state || 'playing' : '')}), el('b', {}, v.vm), ' ', title), el('small', {}, note));
+      el('div', {}, el('span', {className: 'dot ' + (live ? a && a.state || 'playing' : '')}), el('b', {}, v.vm), ' ', title), el('small', {}, note), ...(live ? progress(r) : []).filter(Boolean));
   }) : [el('p', {className: 'muted'}, 'No VMs yet. Set one up with the line dashboard.py prints.')]));
 }
 
@@ -414,7 +447,7 @@ function drawRuns() {
       el('th', {className: 'num'}, 'Playing'), ...['Script', 'VM', 'Why it stopped'].map(t => el('th', {}, t)))),
     el('tbody', {}, ...runs.map(r => el('tr', {},
       el('td', {className: 'name'}, r.known && !r.picked ? r.account : accountPicker(r)),
-      el('td', {'data-label': 'Started'}, when(r.start)), el('td', {'data-label': 'Ended'}, r.live ? 'running' : when(r.end)),
+      el('td', {'data-label': 'Started'}, when(r.start)), el('td', {'data-label': 'Ended'}, r.live ? 'running' : when(r.end), r.live && r.progress && timeLeft(r.progress) ? el('small', {}, timeLeft(r.progress)) : null),
       el('td', {className: 'num', 'data-label': 'Online', tip: split(r.hours) || 'Never in the game'}, hm(online(r.hours))),
       el('td', {className: 'num', 'data-label': 'Playing'}, hm(r.hours.playing || 0)),
       el('td', {'data-label': 'Script'}, r.script + (r.preset ? ` (${r.preset})` : ''),
@@ -535,6 +568,12 @@ $('how-many').addEventListener('change', () => {
   try { localStorage.setItem('howMany', view.howMany); } catch (e) { /* only not remembered */ }
   drawRuns();
 });
+$('status').addEventListener('change', () => {
+  view.status = $('status').value;
+  try { localStorage.setItem('status', view.status); } catch (e) { /* only not remembered */ }
+  drawAccounts();
+});
+try { const s = localStorage.getItem('status'); if (['online', 'stopped'].includes(s)) view.status = s; } catch (e) { /* the default is fine */ }
 try { const n = localStorage.getItem('howMany'); if (['0', '5', '10', '25', '50'].includes(n)) view.howMany = +n; } catch (e) { /* the default is fine */ }
 $('who').addEventListener('change', () => { view.who = $('who').value; drawRuns(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => data && draw());

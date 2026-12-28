@@ -3977,6 +3977,8 @@ def start_session_log(script):
         account=lambda: os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0],
         online=lambda: game_state() in ('in_game', 'logout_panel', 'unknown'),
         progress=lambda: PROGRESS.snapshot(60 * real_minutes_left()))
+    if LOG.reporter:
+        PROGRESS.tell = LOG.reporter.wake.set
     if os.environ.get('OSRS_ACCOUNT'):
         log_event('account', detail=os.environ['OSRS_ACCOUNT'])
     start_pause_hotkey()

@@ -118,7 +118,7 @@ def create_tables():
                 picked_account TEXT,    -- chosen on the page, wins over account
                 started REAL, ended REAL, reason TEXT, trips INTEGER,
                 as_of REAL,             -- how far this run is known
-                progress TEXT);         -- JSON, see clean_progress; NULL if the script doesn't say
+                progress TEXT);         -- JSON, see clean_progress; NULL for runs from old logs
             CREATE TABLE IF NOT EXISTS stretches (
                 run_id TEXT, state TEXT, start REAL, end REAL);
             CREATE TABLE IF NOT EXISTS stops (              -- how the game looked at an unexpected stop
@@ -152,21 +152,28 @@ def create_tables():
             db.execute('ALTER TABLE runs ADD COLUMN progress TEXT')     # a database from before
 
 
-def clean_progress(p):
-    """Exactly what the page expects (see run_progress.Progress.snapshot), as JSON, or None.
-    A run is worth keeping even when this part of it makes no sense."""
+def clean_progress(run):
+    """Exactly what the page expects (see run_progress.Progress.snapshot), as JSON. Without it:
+    {'missing': why}, so the page can say so. A run is worth keeping either way."""
+    if 'progress' not in run:
+        return None if run.get('from_log') else json.dumps({'missing': 'old code'})
+    p = run['progress']
+    if p is None:
+        return json.dumps({'missing': str(run.get('progress_problem') or 'not said')[:200]})
     def whole(value):
         return None if value is None else max(0, int(value))
     try:
         return json.dumps({
             'made': whole(p['made']) or 0, 'goal': whole(p['goal']), 'unit': str(p['unit'])[:40], 'step': str(p['step'])[:120],
             'seconds_left': whole(p['seconds_left']), 'limit': str(p['limit'] or ''),
+            'at_most': bool(p.get('at_most')), 'seconds_done': whole(p.get('seconds_done')),
+            'run_seconds_left': whole(p.get('run_seconds_left')),
             'supplies': [{'slot': int(s['slot']), 'left': int(s['left']), 'rounded': bool(s['rounded'])}
                          for s in p['supplies'][:28]],
             'trips_left': whole(p['trips_left']), 'supply_seconds': whole(p['supply_seconds']),
             'left_out': [str(x)[:120] for x in p['left_out'][:20]]})
-    except (TypeError, ValueError, KeyError, OverflowError):
-        return None
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as error:
+        return json.dumps({'missing': repr(error)[:200]})
 
 
 def save_stop(db, run_id, at, stop):
@@ -225,10 +232,12 @@ def save_run(run, sent_at):
             ON CONFLICT (id) DO UPDATE SET
                 account = COALESCE(excluded.account, account), ended = excluded.ended,
                 started = excluded.started, reason = excluded.reason, trips = excluded.trips,
-                as_of = excluded.as_of, progress = COALESCE(excluded.progress, progress)''',
+                as_of = excluded.as_of, 
+                progress = CASE WHEN excluded.progress IS NULL OR (excluded.progress LIKE '{"missing"%'
+                                AND progress NOT LIKE '{"missing"%') THEN progress ELSE excluded.progress END''',
                    (run_id, text('vm'), text('script'), text('preset'), text('account') or None,
                     max(float(run['started']) + shift, fresh), ended, text('reason') or None,
-                    int(run.get('trips') or 0), as_of, clean_progress(run.get('progress'))))
+                    int(run.get('trips') or 0), as_of, clean_progress(run)))
         db.execute('DELETE FROM stretches WHERE run_id = ?', (run_id,))
         db.executemany('INSERT INTO stretches VALUES (?, ?, ?, ?)', stretches)
         if run.get('stop'):
@@ -531,12 +540,14 @@ def is_live(row, now):
 
 def describe(row, now, listed):
     live = is_live(row, now)
+    progress = json.loads(row['progress']) if row['progress'] else {'missing': None}
+    missing = progress.get('missing')
     return {'id': row['id'], 'account': account_of(row, listed), 'vm': row['vm'], 'script': row['script'],
             'preset': row['preset'], 'start': row['started'], 'end': row['ended'] or row['as_of'],
             'live': live, 'trips': row['trips'],
             'known': bool(row['picked_account'] or row['account']),
             'picked': bool(row['picked_account']),
-            'progress': json.loads(row['progress']) if row['progress'] else None,
+            'progress': None if 'missing' in progress else progress, 'no_progress': missing,
             'reason': None if live else row['reason'] or 'lost contact (script or VM closed)'}
 
 

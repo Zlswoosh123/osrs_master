@@ -15,34 +15,43 @@ class Progress:
     def __init__(self):
         self.break_share = 0.0  # long-break time per playing time (set by functions2.BreakScheduler)
         self.left_out = []      # routine steps that can't go on
+        self.paces = {}         # {routine step: (per_item, per_trip)} from its earlier turns
         self.active = False     # the script says how far it is
+        self.tell = lambda: None        # send it now, not at the next minute (set by functions2)
 
-    def begin(self, goal=None, ends_at=None, unit='made', step=''):
+    def begin(self, goal=None, ends_at=None, unit='made', step='', run_ends_at=None):
         """A run starts, or the next step of a routine. goal: how many to make, ends_at: when the
-        run time is up; None = no such limit."""
+        run time is up; None = no such limit. run_ends_at: when the whole routine is."""
         self.goal, self.ends_at, self.unit, self.step = goal, ends_at, unit, step
+        self.run_ends_at = run_ends_at
         self.made = self.trips = 0
         self.started = self.at = time.time()
         self.away = 0.0
-        self.per_item = self.per_trip = None        # seconds of playing time
+        # seconds of playing time; steps can be too short to find out anew every turn
+        self.per_item, self.per_trip = self.paces.get(step, (None, None))
         self.supplies = {}                          # {bank slot: [left, rounded, needed, unread]}
         self.slots = 0                              # how many bank slots a trip needs
         self.ran_out = False
         self.active = True
+        self.tell()
 
     def was_away(self, seconds):
         """A long break or a pause: not playing time."""
         if self.active:
             self.away += seconds
 
-    def update(self, made, ends_at=None):
+    def update(self, made, ends_at=None, run_ends_at=None):
         """After every trip, before any break."""
         if made > self.made:
             self.trips += 1
-        self.made, self.ends_at, self.at = made, ends_at, time.time()
+        self.made, self.ends_at, self.run_ends_at, self.at = made, ends_at, run_ends_at, time.time()
         playing = max(0.0, self.at - self.started - self.away)
         if self.made:
+            first = self.per_item is None
             self.per_item, self.per_trip = playing / self.made, playing / self.trips
+            self.paces[self.step] = self.per_item, self.per_trip
+            if first:                       # from here on the time left is known
+                self.tell()
 
     def bank_counts(self, counts, needed, taken=True):
         """What the bank stacks said just before this trip's withdraw. counts: {slot: (count,
@@ -89,10 +98,18 @@ class Progress:
             limits.append((real_seconds_left, 'time'))
         if supply_seconds is not None:
             limits.append((supply_seconds, 'supplies'))
-        # before the first trip nobody knows whether the amount or the run time comes first
-        left, limit = min(limits) if limits and (self.per_item or not self.goal) else (None, None)
+        left, limit = min(limits) if limits else (None, None)
+        run_left = None
+        if self.run_ends_at:
+            run_left = max(0, (self.run_ends_at - self.at) * stretch - since)
+            if real_seconds_left is not None:
+                run_left = min(run_left, max(0, real_seconds_left))
         return {'made': self.made, 'goal': self.goal, 'unit': self.unit, 'step': self.step,
                 'seconds_left': None if left is None else max(0, round(left)), 'limit': limit,
+                # before the first trip nobody knows whether the amount or the run time comes first
+                'at_most': bool(self.goal and not self.per_item),
+                'run_seconds_left': None if run_left is None else round(run_left),
+                'seconds_done': round(time.time() - self.started),
                 'supplies': [{'slot': slot, 'left': x[0], 'rounded': x[1]} for slot, x in sorted(supplies.items())],
                 'trips_left': trips_left,
                 'supply_seconds': None if supply_seconds is None else round(supply_seconds),

@@ -166,8 +166,8 @@ def run(steps, tools, settings, log):
         return min(step.ends_at or t_end, t_end)
 
     def show_step():
-        """The dashboard shows the current step only."""
-        f2.PROGRESS.begin(step.target, step_ends_at(), step=step.label)
+        """The dashboard shows the current step, and when the whole run ends."""
+        f2.PROGRESS.begin(step.target, step_ends_at(), step=step.label, run_ends_at=t_end)
 
     while True:
         paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
@@ -205,7 +205,7 @@ def run(steps, tools, settings, log):
         if made:
             step.failed_turns = 0
         log.end_trip()
-        f2.PROGRESS.update(step.work.made - step.made_before, step_ends_at())
+        f2.PROGRESS.update(step.work.made - step.made_before, step_ends_at(), t_end)
         f2.say(f'{step.label}: {step.work.made - step.made_before}'
                + (f'/{step.target}' if step.target else '') + ' made')
 

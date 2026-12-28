@@ -277,9 +277,10 @@ class Reporter:
             self.last_tick = now
             try:
                 progress = self.progress()
-            except Exception:               # the run itself matters more
-                progress = None
-            return dict(self.run, account=self.account() or None, as_of=now, progress=progress,
+                problem = None
+            except Exception as error:      # the run itself matters more
+                progress, problem = None, repr(error)
+            return dict(self.run, account=self.account() or None, as_of=now, progress=progress, progress_problem=problem,
                         stretches=self.timeline.stretches(now))
 
     def _tick(self):
