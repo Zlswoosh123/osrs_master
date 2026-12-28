@@ -1,4 +1,5 @@
-"""What AIO_Combat sees: the target's health box, the tagged monsters and tiles, and the XP counter.
+"""What AIO_Combat sees: the target's health box, the tagged monsters and tiles, the XP counter and
+the mark a click leaves.
 Only looks at the screen, never moves the mouse.
 
     python combat_vision.py              # watch the game and print what it reads (Ctrl+C: end)
@@ -33,6 +34,32 @@ CLICKABLE = [(14, 90, 600, 648), (150, 32, 470, 90), (600, 240, 815, 466)]
 MIN_SIZE = 12                           # px; smaller is a speck
 OVERHEAD = [(0, 255, 0), (255, 0, 0)]   # the bars over the heads of whoever is fighting
 OVERHEAD_REACH = 35                     # px above a monster's outline
+
+# The cross the game draws where you clicked, for 0.4 seconds: red = on something (an attack), yellow
+# = on the ground. The upper half of its first three pictures; the pointer can hide the lower half.
+MARK_COLORS = {'hit': (255, 0, 0), 'miss': (255, 255, 0)}
+MARKS = [("""...###....###...
+             ...#XX#..#XX#...
+             ...#XXX##XXX#...
+             ....#XXXXXX#....
+             .....#XXXX#.....""", 3),
+         (""".###........###.
+             .#XX#......#XX#.
+             .#XXX#....#XXX#.
+             ..#XXX#..#XXX#..
+             ...#XXX##XXX#...
+             ....#XXXXXX#....
+             .....#XXXX#.....""", 1),
+         (""".###........###.
+             .#XX#......#XX#.
+             .#XXX#....#XXX#.
+             ..#XXX#..#XXX#..
+             ...#X#....#X#...
+             ....#......#....""", 1)]            # the number: rows from the top of the 16x16 cross
+MARKS = [(np.array([list(row) for row in text.split()]), top) for text, top in MARKS]
+MARK_SECS = 0.4
+MARK_SLACK = 3                          # px the cross can be off the click
+MARK_MATCH = 0.9
 
 
 def look():
@@ -92,6 +119,37 @@ def tagged(shot, bgr):
         found.append({'at': at, 'shape': shape, 'box': (x, y, w, h), 'busy': busy,
                       'far': float(np.hypot(at[0] - PLAYER[0], at[1] - PLAYER[1]))})
     return sorted(found, key=lambda m: m['far'])
+
+
+def click_mark(at):
+    """Call right after a click at this spot: 'hit' (red cross), 'miss' (yellow) or None if no
+    cross shows up."""
+    reach = 8 + MARK_SLACK
+    left, top = int(at[0]) - reach, int(at[1]) - reach
+    end = time.time() + MARK_SECS
+    while time.time() < end:
+        shot = np.array(pyautogui.screenshot(region=(left, top, 2 * reach, 2 * reach)).convert('RGB'))
+        kind = read_mark(shot)
+        if kind:
+            return kind
+        time.sleep(0.02)
+    return None
+
+
+def read_mark(shot):
+    dark = shot.max(axis=2) < 12
+    for kind, color in MARK_COLORS.items():
+        lit = np.abs(shot.astype(int) - color).max(axis=2) < 12
+        if lit.sum() < 8:
+            continue
+        for mark, down in MARKS:
+            h, w = mark.shape
+            for y in range(down, min(down + 2 * MARK_SLACK, shot.shape[0] - h) + 1):
+                for x in range(shot.shape[1] - w + 1):
+                    right = lit[y:y + h, x:x + w][mark == 'X'].sum() + dark[y:y + h, x:x + w][mark == '#'].sum()
+                    if right >= MARK_MATCH * (mark != '.').sum():
+                        return kind
+    return None
 
 
 def _overhead_bars(shot):

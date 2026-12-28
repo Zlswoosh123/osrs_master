@@ -23,6 +23,7 @@ import math
 import random
 import time
 
+import cv2
 import pyautogui
 
 import bot_run as b
@@ -38,6 +39,7 @@ SAFE_BGR, MIDDLE_BGR = (None if s[key] == '(none)' else getattr(f2, f"{s[key]}_B
 
 NO_EFFECT_SECS = (18, 28)   # a fight in which nothing happens for this long needs a new click
 MAX_NO_EFFECT = 6           # that many in a row: something is wrong
+MAX_MISSES = 5              # clicks on the ground in a row before looking around again
 MAX_NO_FIGHT = 15           # clicks in a row that didn't start a fight
 MIDDLE_SECS = (10, 20)      # no monster in sight for this long: back to the middle
 NOBODY_MIN = 5              # stop when no monster shows up for this long
@@ -48,7 +50,7 @@ LEAVE_SECS = (11, 14)       # the game wants 10 seconds without a fight before a
 MAX_BITES = 6               # eating this often in a row without getting above the limit: stop
 
 run = {'kills': 0, 'eaten': 0, 'fighting': False, 'eat_at': None, 'bites': 0, 'hp_seen': None,
-       'no_fight': 0, 'no_effect': 0, 'nobody_since': None, 'middle_at': 0, 'turned': False, 'target': None, 'skip': None, 'problem': None}
+       'no_fight': 0, 'no_effect': 0, 'nobody_since': None, 'middle_at': 0, 'turned': False, 'target': None, 'mark': None, 'skip': None, 'problem': None}
 
 
 # ------------------------------------------------------------------ staying alive
@@ -152,24 +154,38 @@ def _close(a, b_, distance):
 
 
 def attack(target):
-    """Move to the monster, look again (it may have walked on), click. False if it's gone."""
-    for look in range(3):
+    """Click the monster, and again right away if the click only hit the ground. False if it's gone."""
+    if f2.LOG.trip_start is None:
+        f2.LOG.start_trip()
+    for click in range(MAX_MISSES):
+        target = aim(target)
+        if target is None:
+            return False
+        at = pyautogui.position()
+        f2.human_click()
+        run['target'], run['mark'] = target['at'], see.click_mark(at)
+        if run['mark'] != 'miss':
+            break
+        f2.say('Missed, it moved - clicking again')
+        f2.log_event('missed_monster', click + 1)
+        f2.hwait(0.25, 0.4, lo=0.1, hi=0.7)
+    f2.say(f"Attacking a monster {target['far']:.0f} px away")
+    return True
+
+
+def aim(target):
+    """Move to the monster and look again: it may have walked on. Where it is now, or None if
+    it's gone."""
+    for look in range(4):
         f2.human_move(*f2.pick_point_in_contour(target['shape'], (830, 865)))
         found = [n for n in see.tagged(see.look(), MONSTER_BGR) if _close(n['at'], target['at'], 60)]
         if not found:
-            return False
+            return None
         at = target['at']
-        target = min(found, key=lambda n: abs(n['at'][0] - at[0]) + abs(n['at'][1] - at[1]))
-        x, y = pyautogui.position()
-        left, top, w, h = target['box']
-        if left + 2 <= x <= left + w - 2 and top + 2 <= y <= top + h - 2:
+        target = min(found, key=lambda n: math.dist(n['at'], at))
+        if cv2.pointPolygonTest(target['shape'], tuple(map(float, pyautogui.position())), True) >= 2:
             break
-    f2.human_click()
-    if f2.LOG.trip_start is None:
-        f2.LOG.start_trip()
-    f2.say(f"Attacking a monster {target['far']:.0f} px away")
-    run['target'] = target['at']
-    return True
+    return target
 
 
 def killed():
@@ -204,7 +220,7 @@ def next_monster():
     if middle and middle['far'] > 60 and loses(target, middle):
         back_to_middle()
         return None
-    if not attack(target):
+    if not attack(target) or run['mark'] == 'miss':
         return None
 
     shot = see.look()
@@ -225,7 +241,8 @@ def next_monster():
         return f2.pause_requested() or low_health()
 
     far = abs(run['target'][0] - see.PLAYER[0]) + abs(run['target'][1] - see.PLAYER[1])
-    f2.idle_wait((6 + far / 60) * random.uniform(1, 1.3), started, poll=(0.25, 0.5), mode='still')
+    patience = 5 + far / 60 if run['mark'] == 'hit' else 3 + far / 80     # no cross seen: maybe no click
+    f2.idle_wait(patience * random.uniform(1, 1.3), started, poll=(0.25, 0.5), mode='still')
     if state['health'] == 0 and (not state['had_box'] or state['xp_at']):
         killed()
     elif state['health']:
