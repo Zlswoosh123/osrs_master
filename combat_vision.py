@@ -32,6 +32,7 @@ PLAYER = (417, 424)                     # you, in the middle of the game view
 # Where something can be clicked: not under the health box, the orbs, the inventory or the chat
 CLICKABLE = [(14, 90, 600, 648), (150, 32, 470, 90), (600, 240, 815, 466)]
 MIN_SIZE = 12                           # px; smaller is a speck
+MIN_FILL = 0.6                          # a whole outline fills at least this much of the space it spans
 OVERHEAD = [(0, 255, 0), (255, 0, 0)]   # the bars over the heads of whoever is fighting
 OVERHEAD_REACH = 35                     # px above a monster's outline
 
@@ -114,6 +115,9 @@ def tagged(shot, bgr):
         x, y, w, h = cv2.boundingRect(shape)
         if min(w, h) < MIN_SIZE:
             continue
+        around = cv2.convexHull(shape)
+        if cv2.contourArea(shape) < MIN_FILL * cv2.contourArea(around):
+            shape = around              # the outline has a gap, so its shape is only the line itself
         at = (x + w / 2, y + h / 2)
         busy = any(x - 10 <= bx <= x + w + 10 and y - OVERHEAD_REACH <= by <= y + h / 2 for bx, by in bars)
         found.append({'at': at, 'shape': shape, 'box': (x, y, w, h), 'busy': busy,

@@ -4,6 +4,8 @@ Before you press Start:
   - tag the monsters PINK, or the color you pick (RuneLite's NPC Indicators), and leave its
     "Ignore dead NPCs" on
   - Opponent Information plugin on: the health box at the top left is how the script follows a fight
+  - the game's setting "NPC attack options" on "Left-click where available". Normally a left
+    click only walks when the monster's combat level is higher than yours
   - auto retaliate on; for magic, an autocast spell
   - camera zoomed out far enough to see the monsters around you
   - if you want it to eat: food tagged GREEN (Inventory Tags), any kind, and an HP to eat below
@@ -40,6 +42,7 @@ SAFE_BGR, MIDDLE_BGR = (None if s[key] == '(none)' else getattr(f2, f"{s[key]}_B
 NO_EFFECT_SECS = (18, 28)   # a fight in which nothing happens for this long needs a new click
 MAX_NO_EFFECT = 6           # that many in a row: something is wrong
 MAX_MISSES = 5              # clicks on the ground in a row before looking around again
+MAX_WALKS = 5               # clicks in a row that walked although the mouse was on the monster
 MAX_NO_FIGHT = 15           # clicks in a row that didn't start a fight
 MIDDLE_SECS = (10, 20)      # no monster in sight for this long: back to the middle
 NOBODY_MIN = 5              # stop when no monster shows up for this long
@@ -50,7 +53,7 @@ LEAVE_SECS = (11, 14)       # the game wants 10 seconds without a fight before a
 MAX_BITES = 6               # eating this often in a row without getting above the limit: stop
 
 run = {'kills': 0, 'eaten': 0, 'fighting': False, 'eat_at': None, 'bites': 0, 'hp_seen': None,
-       'no_fight': 0, 'no_effect': 0, 'nobody_since': None, 'middle_at': 0, 'turned': False, 'target': None, 'mark': None, 'skip': None, 'problem': None}
+       'no_fight': 0, 'no_effect': 0, 'nobody_since': None, 'middle_at': 0, 'turned': False, 'target': None, 'mark': None, 'walks': 0, 'skip': None, 'problem': None}
 
 
 # ------------------------------------------------------------------ staying alive
@@ -165,8 +168,17 @@ def attack(target):
         f2.human_click()
         run['target'], run['mark'] = target['at'], see.click_mark(at)
         if run['mark'] != 'miss':
+            run['walks'] = 0
             break
-        f2.say('Missed, it moved - clicking again')
+        if any(on_it(n, at) for n in see.tagged(see.look(), MONSTER_BGR)):
+            run['walks'] += 1
+            if run['walks'] >= MAX_WALKS:
+                run['problem'] = ('left-clicking this monster walks instead of attacking - in the game settings, '
+                                  'set "NPC attack options" to "Left-click where available"')
+                return False
+        else:
+            run['walks'] = 0
+        f2.say('The click only hit the ground - clicking again')
         f2.log_event('missed_monster', click + 1)
         f2.hwait(0.25, 0.4, lo=0.1, hi=0.7)
     f2.say(f"Attacking a monster {target['far']:.0f} px away")
@@ -183,9 +195,14 @@ def aim(target):
             return None
         at = target['at']
         target = min(found, key=lambda n: math.dist(n['at'], at))
-        if cv2.pointPolygonTest(target['shape'], tuple(map(float, pyautogui.position())), True) >= 2:
+        if on_it(target, pyautogui.position()):
             break
     return target
+
+
+def on_it(monster, at):
+    """True if this spot is inside the monster's outline, not just on the line."""
+    return cv2.pointPolygonTest(monster['shape'], (float(at[0]), float(at[1])), True) >= 2
 
 
 def killed():
