@@ -696,6 +696,7 @@ def ensure_logged_in():
     if state in ('in_game', 'logout_panel'):
         return None
     log_event('logged_out_detected', detail=state)
+    MAKE_MEMORY[0] += 1                          # even if you log back in by hand
     say(f'Not in the game (screen: {state}) - trying to log back in')
     for attempt, wait_min in enumerate(RELOGIN_WAITS_MIN):
         if wait_min:
@@ -921,6 +922,7 @@ def login():
                 hwait(1.5, 0.4, lo=0.8, hi=4.0)      # let the game finish loading
                 open_inventory()
                 say('Logged in')
+                MAKE_MEMORY[0] += 1
                 log_event('login')
                 reset_camera()                       # same view every login (if a zoom is set)
                 return True
@@ -1994,6 +1996,20 @@ def press_space(label='make'):
         log_event('multi_space', n, label)
     say(f'Pressed space' + (f' x{n}' if n > 1 else ''))
     return n
+
+
+# Goes up whenever the game may no longer remember what was made last (space makes that again)
+MAKE_MEMORY = [0]
+
+
+def press_option(number):
+    """Pick an option of the "what would you like to make" menu by its number key."""
+    focus_game()
+    pyautogui.keyDown(str(number), _pause=False)
+    time.sleep(human_wait(0.128, 0.2, lo=0.08, hi=0.2, mood=False))
+    pyautogui.keyUp(str(number), _pause=False)
+    log_event('make_option', number)
+    say(f'Pressed {number} to choose what to make')
 
 
 def _notice_miss():
@@ -3079,7 +3095,7 @@ def ran_out(problem):
 
 
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
-                       before_close=None, take_all=False):
+                       before_close=None):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
     - Some but fewer than a normal trip: deposit everything and withdraw again once
@@ -3089,8 +3105,8 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
     - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
     The first good trip teaches it how many inventory slots a withdraw normally fills.
     keep: locked inventory slots that never get deposited, so they aren't counted.
-    x_amount: withdraw this many per slot. take_all: withdraw all there's room for. Neither:
-    whatever quantity the bank is set to.
+    x_amount: withdraw this many per slot. Without it: All, as many as there's room for. The
+    bank's quantity button is set to match every time, whatever it was left on.
     before_close (optional): called once the inventory is right, just before the bank closes.
     Returns None if all went well, otherwise the reason to stop the run."""
     global EXPECTED_ITEMS
@@ -3114,7 +3130,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         else:
             missed = withdraw(bank_slot_list)
     else:
-        if take_all and not ensure_quantity('All'):
+        if not ensure_quantity('All'):
             close_bank(habit_rate)
             return 'could not switch the bank quantity to All'
         missed = withdraw(bank_slot_list)
@@ -4030,6 +4046,7 @@ def pause_point():
     global START_TAB
     START_TAB = SET_TAB                            # you may have changed bank tabs
     NEED_WITHDRAW_X[0] = True                      # ...or the Withdraw-X amount
+    MAKE_MEMORY[0] += 1                            # ...or made something else
     focus_game()
     hwait(1.0, 0.4, lo=0.4, hi=2.5)
     return paused

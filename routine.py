@@ -36,7 +36,7 @@ class Step:
         if settings['kind'] == 'Crafting':
             self.work = Crafting(settings['settings'], keep=keep)
         else:
-            self.work = Processing(settings['settings'], keep=keep, take_all=True)
+            self.work = Processing(settings['settings'], keep=keep)
         self.expected_items = None      # how many slots a withdraw fills, learned on its first trip
         self.failed_turns = 0           # in a row, without anything made in between
         self.used_up = None             # why it's left out from now on
@@ -54,6 +54,7 @@ class Step:
         another place would go here.)"""
         self.new_limits()
         f2.use_bank_tab(self.tab, self.expected_items)
+        f2.MAKE_MEMORY[0] += 1          # another step may have made something else since
         s = self.work.settings
         f2.set_ge_color(s['ge_color'])
         zoom = s['camera_zoom']

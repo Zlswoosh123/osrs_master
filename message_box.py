@@ -16,7 +16,7 @@ MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay und
 # Names must match the *_BGR constants in functions2.py
 COLOR_OPTIONS = ["PINK", "GREEN", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
 
-STEP_FIELDS = ("a", "b", "actions", "ticks")
+STEP_FIELDS = ("a", "b", "actions", "ticks", "option")      # option may be blank
 
 # Which inventory slot to watch to know a step's batch is finished (it changes last)
 FINISH_WATCH_OPTIONS = {
@@ -113,8 +113,8 @@ def parse_values(values):
         raw = {key: str(row.get(key, "")).strip() for key in STEP_FIELDS}
         if not any(raw.values()):
             continue
-        if not all(raw.values()):
-            raise ValueError(f"Step {i} is only partly filled in. Fill all four boxes or clear them.")
+        if not all(raw[key] for key in STEP_FIELDS if key != "option"):
+            raise ValueError(f"Step {i} is only partly filled in. Fill the first four boxes or clear them.")
         try:
             slots_a = parse_slots(raw["a"])
             slots_b = parse_slots(raw["b"])
@@ -128,6 +128,7 @@ def parse_values(values):
             "b": slots_b,
             "actions": to_int(raw["actions"], f"Step {i} actions", 1, 28),
             "ticks": to_int(raw["ticks"], f"Step {i} ticks", 1),
+            "option": to_int(raw["option"], f"Step {i} option", 1, 9) if raw["option"] else None,
         })
     if not steps:
         raise ValueError("Fill in at least one combine step.")
@@ -224,7 +225,7 @@ def get_user_inputs():
         )
         row = {}
         for col, (key, width) in enumerate(
-            [("a", 8), ("b", 8), ("actions", 7), ("ticks", 6)], start=1
+            [("a", 8), ("b", 8), ("actions", 7), ("ticks", 6), ("option", 6)], start=1
         ):
             var = tk.StringVar()
             ttk.Entry(steps_table, textvariable=var, width=width).grid(
@@ -296,10 +297,10 @@ def get_user_inputs():
     preset_bar.build(window, make_section, snapshot, apply_values, parse_form)
 
     # Combine steps
-    steps_frame = make_section("Combine steps (use Slot A on Slot B, then press space)")
+    steps_frame = make_section("Combine steps (use Slot A on Slot B, then make it)")
     steps_table = ttk.Frame(steps_frame)
     steps_table.grid(row=0, column=0, sticky="w")
-    for col, header in enumerate(["", "Slot A", "Slot B", "Actions", "Ticks"]):
+    for col, header in enumerate(["", "Slot A", "Slot B", "Actions", "Ticks", "Option"]):
         ttk.Label(steps_table, text=header, font=("TkDefaultFont", 9, "bold")).grid(
             row=0, column=col, padx=3, pady=(0, 2)
         )
@@ -309,7 +310,9 @@ def get_user_inputs():
     ttk.Label(
         steps_frame,
         text="Leave a row blank to skip it. Ticks: 1 = herbs, 2 = gems/arrows/potions/pies,\n"
-             "3 = bows, 5 = bolt tips. Slots: one slot like 0, or safe slots like 0-6.",
+             "3 = bows, 5 = bolt tips. Slots: one slot like 0, or safe slots like 0-6.\n"
+             "Option: only when the game asks which item to make. The number key of the one you want;\n"
+             "it is pressed the first time and after every login, then space. Blank = always space.",
         foreground="#555",
     ).grid(row=2, column=0, sticky="w", pady=(6, 0))
     watch_row = ttk.Frame(steps_frame)

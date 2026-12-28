@@ -8,11 +8,8 @@ CLOSE_HABIT_RATE = 0.2   # chance of using this session's habit to close the ban
 class Processing(Activity):
     name = 'Processing'
 
-    def __init__(self, settings, keep=(), take_all=False):
-        """take_all: set the bank's quantity to All before withdrawing. Off: use whatever it
-        is set to."""
+    def __init__(self, settings, keep=()):
         super().__init__(settings, 'PINK', keep)
-        self.take_all = take_all
         self.processor_bgr = getattr(f2, f"{settings['processor_color']}_BGR")
         self.per_trip = settings['actions_per_trip']
         self.bank_stuck = 0
@@ -51,8 +48,7 @@ class Processing(Activity):
         if not f2.deposit_all(keep=self.keep):
             return 'could not empty the inventory'
         return f2.withdraw_and_close([self.settings['bank_slot']], self.bank_bgr,
-                                     habit_rate=CLOSE_HABIT_RATE, keep=self.keep,
-                                     take_all=self.take_all)
+                                     habit_rate=CLOSE_HABIT_RATE, keep=self.keep)
 
     def trip(self, log):
         s = self.settings

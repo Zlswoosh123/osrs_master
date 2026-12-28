@@ -12,6 +12,7 @@ class Crafting(Activity):
                          settings['keep_slots'] if keep is None else keep)
         self.steps = settings['steps']
         self.per_trip = self.steps[0]['actions']
+        self.chosen = {}            # combine step -> f2.MAKE_MEMORY when its option was last made
 
     def finish_slot(self, step):
         """Which inventory slot to watch for 'batch finished' (it's processed last)."""
@@ -21,12 +22,21 @@ class Crafting(Activity):
             return max(step['b'])
         return None
 
+    def make(self, step, number):
+        """Answer the make prompt: space makes what was made last. A step with an option number
+        presses that key until the game is sure to remember it (after a login, a pause or
+        another activity), and always if the trip has several combine steps."""
+        if step['option'] and (len(self.steps) > 1 or self.chosen.get(number) != f2.MAKE_MEMORY[0]):
+            f2.press_option(step['option'])
+        else:
+            f2.press_space()
+
     def run_step(self, step, number, drift):
-        """Use slot A on slot B, press space, then wait out the processing like a person.
+        """Use slot A on slot B, choose what to make, then wait out the processing like a person.
         Returns 'done', or 'not_started' if the step never got going (even after redos)."""
         if f2.use_item_on_item(step['a'], step['b'], f'step{number}'):
             f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)           # wait for the make prompt, then react
-            f2.press_space()
+            self.make(step, number)
 
         def resume():
             """After a level-up: the game works through items in inventory order, so the
@@ -35,23 +45,26 @@ class Crafting(Activity):
             f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
             f2.move_mouse(*f2.inventory_spots[max(step['b'])], click=True)
             f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
-            f2.press_space()
+            self.make(step, number)
 
         def restart():
             """Nothing started (a click didn't take): do the combine again."""
             if f2.use_item_on_item(step['a'], step['b'], f'step{number} again'):
                 f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
-                f2.press_space()
+                self.make(step, number)
 
         # The first items of the batch are in the lowest slots of each range: if none of
         # them changes within about two actions, nothing is being made.
         first_slots = [min(step['a']), min(step['a']) + 1,
                        min(step['b']), min(step['b']) + 1, min(step['b']) + 2]
-        return f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
-                                  drift_bgr=self.bank_bgr if drift else None, resume=resume,
-                                  finish_slot=self.finish_slot(step),
-                                  start_slots=first_slots, restart=restart,
-                                  action_secs=step['ticks'] * f2.TICK)
+        result = f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
+                                    drift_bgr=self.bank_bgr if drift else None, resume=resume,
+                                    finish_slot=self.finish_slot(step),
+                                    start_slots=first_slots, restart=restart,
+                                    action_secs=step['ticks'] * f2.TICK)
+        if result == 'done':
+            self.chosen[number] = f2.MAKE_MEMORY[0]
+        return result
 
     def withdraw(self):
         """False if the game logged out."""
