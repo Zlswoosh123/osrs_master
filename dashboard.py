@@ -15,9 +15,12 @@ Files (not in git): dashboard.json (settings and the key the VMs sign with) and
 dashboard.db (all the history, the shared presets and what the page last
 knew of the rotations: copy this file to back it up). "Start fresh" on the page empties
 the history and leaves the old file beside it as dashboard.db.before-<date>.
+When a script stops unexpectedly its VM also sends a picture of the game (about 100 KB). Those
+are deleted after STOP_DAYS days, and only the newest STOP_LIMIT are kept.
 Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline, this PC's
 clock, null for none).
 """
+import base64
 import contextlib
 import datetime as dt
 import hashlib
@@ -55,6 +58,9 @@ CLOCK_SLACK = 90                # correct a VM's clock when it is off by more th
 MAX_BODY = 5_000_000
 STATES = ('playing', 'break', 'paused', 'offline')
 RUN_LIMIT = 300
+STOP_DAYS = 14                  # how long the picture of an unexpected stop is kept
+STOP_LIMIT = 200                # and how many at most
+MAX_PICTURE = 1_000_000
 CODE_SECONDS = 600              # how long the code that lets a phone in works
 CODE_TRIES = 5                  # wrong codes before it stops working
 COOKIE = 'osrs_dashboard'
@@ -111,9 +117,14 @@ def create_tables():
                 account TEXT,           -- as the VM reported it, NULL if it couldn't tell
                 picked_account TEXT,    -- chosen on the page, wins over account
                 started REAL, ended REAL, reason TEXT, trips INTEGER,
-                as_of REAL);            -- how far this run is known
+                as_of REAL,             -- how far this run is known
+                progress TEXT);         -- JSON, see clean_progress; NULL if the script doesn't say
             CREATE TABLE IF NOT EXISTS stretches (
                 run_id TEXT, state TEXT, start REAL, end REAL);
+            CREATE TABLE IF NOT EXISTS stops (              -- how the game looked at an unexpected stop
+                run_id TEXT PRIMARY KEY, at REAL,
+                lines TEXT,             -- JSON, the script's last status lines
+                picture BLOB);          -- JPEG
             CREATE TABLE IF NOT EXISTS listed_accounts (name TEXT);     -- your master list
             CREATE TABLE IF NOT EXISTS banned (key TEXT PRIMARY KEY, name TEXT, day TEXT);
             CREATE TABLE IF NOT EXISTS shared_presets (     -- shared_presets.py on the VMs
@@ -137,6 +148,49 @@ def create_tables():
             CREATE INDEX IF NOT EXISTS stretches_end ON stretches (end);
             CREATE INDEX IF NOT EXISTS runs_as_of ON runs (as_of);
         ''')
+        if 'progress' not in [c['name'] for c in db.execute('PRAGMA table_info(runs)')]:
+            db.execute('ALTER TABLE runs ADD COLUMN progress TEXT')     # a database from before
+
+
+def clean_progress(p):
+    """Exactly what the page expects (see run_progress.Progress.snapshot), as JSON, or None.
+    A run is worth keeping even when this part of it makes no sense."""
+    def whole(value):
+        return None if value is None else max(0, int(value))
+    try:
+        return json.dumps({
+            'made': whole(p['made']) or 0, 'goal': whole(p['goal']), 'unit': str(p['unit'])[:40], 'step': str(p['step'])[:120],
+            'seconds_left': whole(p['seconds_left']), 'limit': str(p['limit'] or ''),
+            'supplies': [{'slot': int(s['slot']), 'left': int(s['left']), 'rounded': bool(s['rounded'])}
+                         for s in p['supplies'][:28]],
+            'trips_left': whole(p['trips_left']), 'supply_seconds': whole(p['supply_seconds']),
+            'left_out': [str(x)[:120] for x in p['left_out'][:20]]})
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return None
+
+
+def save_stop(db, run_id, at, stop):
+    """Keep the picture and last lines of an unexpected stop."""
+    try:
+        lines = json.dumps([str(line)[:300] for line in stop['lines'][-30:]])
+        picture = base64.b64decode(stop['picture'] or '', validate=True)
+    except (TypeError, ValueError, KeyError):
+        return
+    if not picture.startswith(b'\xff\xd8') or len(picture) > MAX_PICTURE:
+        picture = None
+    db.execute('INSERT OR REPLACE INTO stops VALUES (?, ?, ?, ?)', (run_id, at, lines, picture))
+
+
+def drop_old_stops(db):
+    db.execute('DELETE FROM stops WHERE at < ? OR run_id NOT IN (SELECT run_id FROM stops ORDER BY at DESC LIMIT ?)',
+               (time.time() - STOP_DAYS * 86400, STOP_LIMIT))
+
+
+def load_stop(run_id):
+    with database() as db:
+        row = db.execute('SELECT * FROM stops WHERE run_id = ?', (run_id,)).fetchone()
+    return row and {'lines': json.loads(row['lines']),
+                    'picture': base64.b64encode(row['picture']).decode() if row['picture'] else None}
 
 
 def save_run(run, sent_at):
@@ -166,17 +220,20 @@ def save_run(run, sent_at):
         if old and old['ended'] and run.get('from_log'):
             return                          # reported live, which knows more than the old log
         db.execute('''
-            INSERT INTO runs (id, vm, script, preset, account, started, ended, reason, trips, as_of)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO runs (id, vm, script, preset, account, started, ended, reason, trips, as_of, progress)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET
                 account = COALESCE(excluded.account, account), ended = excluded.ended,
                 started = excluded.started, reason = excluded.reason, trips = excluded.trips,
-                as_of = excluded.as_of''',
+                as_of = excluded.as_of, progress = COALESCE(excluded.progress, progress)''',
                    (run_id, text('vm'), text('script'), text('preset'), text('account') or None,
                     max(float(run['started']) + shift, fresh), ended, text('reason') or None,
-                    int(run.get('trips') or 0), as_of))
+                    int(run.get('trips') or 0), as_of, clean_progress(run.get('progress'))))
         db.execute('DELETE FROM stretches WHERE run_id = ?', (run_id,))
         db.executemany('INSERT INTO stretches VALUES (?, ?, ?, ?)', stretches)
+        if run.get('stop'):
+            save_stop(db, run_id, ended or as_of, run['stop'])
+        drop_old_stops(db)
 
 
 def heard_from(vm, here):
@@ -346,11 +403,15 @@ def vm_data(db, now, listed, rotations):
 
 def start_fresh():
     """Empty the run history. The account list, bans and shared presets stay; the old history is kept in a
-    copy, whose name is returned. A run that is going on counts from now."""
+    copy, whose name is returned. Pictures of stops are not kept, they'd only take up room. A run
+    that is going on counts from now."""
     copy = f'{DATABASE}.before-{time.strftime("%Y-%m-%d_%H%M%S")}'
     with database() as db:
+        db.execute('DELETE FROM stops')
+        db.commit()
         with contextlib.closing(sqlite3.connect(copy)) as backup:
             db.backup(backup)
+            backup.execute('VACUUM')        # or the copy keeps the empty room of the pictures
         db.execute('DELETE FROM runs')
         db.execute('DELETE FROM stretches')
         db.execute('INSERT INTO fresh_start VALUES (?)', (time.time(),))
@@ -475,6 +536,7 @@ def describe(row, now, listed):
             'live': live, 'trips': row['trips'],
             'known': bool(row['picked_account'] or row['account']),
             'picked': bool(row['picked_account']),
+            'progress': json.loads(row['progress']) if row['progress'] else None,
             'reason': None if live else row['reason'] or 'lost contact (script or VM closed)'}
 
 
@@ -535,6 +597,7 @@ def page_data(day=None, days=14):
         runs = [describe(r, now, listed) for r in db.execute(
             'SELECT * FROM runs ORDER BY started DESC LIMIT ?', (RUN_LIMIT,))]
         played = {}
+        stops = [r['run_id'] for r in db.execute('SELECT run_id FROM stops')]
         rotations = rotation_data(db, now)
         vms = vm_data(db, now, listed, rotations)
         for row in db.execute('SELECT run_id, state, SUM(end - start) AS secs FROM stretches '
@@ -553,7 +616,7 @@ def page_data(day=None, days=14):
         'timeline': {'start': line_start, 'end': line_end, 'stretches': line, 'runs': line_runs},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
         'rotations': rotations, 'vms': vms,
-        'runs': runs, 'runs_cut': len(runs) == RUN_LIMIT,
+        'stops': stops, 'runs': runs, 'runs_cut': len(runs) == RUN_LIMIT,
     }
 
 
@@ -632,6 +695,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(400, {'error': 'bad date'})
             # only this PC can let phones in or remove them
             return self.answer(200, {**page_data(day, days), 'phones': list_phones() if here else None})
+        if url.path == '/api/stop':
+            stop = load_stop(dict(urllib.parse.parse_qsl(url.query)).get('run'))
+            return self.answer(200 if stop else 404, stop or {'error': 'not kept any more'})
         return self.answer(404, {'error': 'not found'})
 
     def do_POST(self):

@@ -14,7 +14,11 @@ import math
 import os
 import csv
 import collections
+import base64
+import re
+import traceback
 import run_report
+import run_progress
 
 DEBUG = True  # flip False to quiet logs
 
@@ -439,6 +443,10 @@ def _move_off_client():
     _bezier_move(tx, ty, min_wait=.35, max_wait=.8)
 
 
+# How far the run is, for the dashboard: the scripts say it, nothing here acts on it
+PROGRESS = run_progress.Progress()
+
+
 # ---------------------------------------------------------------- real-time limit
 # "Run duration" counts active time (long breaks push the end back). This is a hard stop
 # on real clock time, breaks included, because the game logs you out after 6 hours.
@@ -478,6 +486,8 @@ class BreakScheduler:
         self.enabled = every_min is not None and length_min is not None
         if self.enabled:
             self._schedule_next()
+            typical = [(lo * hi) ** 0.5 for lo, hi in (length_min, every_min)]
+            PROGRESS.break_share = typical[0] / max(1, typical[1])
 
     @staticmethod
     def _draw(lo, hi, sigma):
@@ -521,6 +531,7 @@ class BreakScheduler:
         secs = time.time() - start
         print(f"--- Break over, resuming at {time.strftime('%I:%M %p').lstrip('0')} ---")
         log_event('long_break', round(secs))
+        PROGRESS.was_away(secs)
         self._schedule_next()
         return secs
 
@@ -3037,6 +3048,19 @@ def set_withdraw_x(slot, amount):
 EXPECTED_ITEMS = None   # learned on the first good trip: how many slots a withdraw fills
 
 
+def _bank_counts(slots):
+    """The numbers on these bank stacks, {slot: (count, rounded) or None}. Only for the
+    dashboard: looks at the open bank without touching anything, and never stops a run."""
+    if LOG is None or LOG.reporter is None:
+        return {}
+    try:
+        import bank_counts
+        return bank_counts.read_slots(slots, bank_spots)
+    except Exception as error:
+        log_event('bank_counts_failed', detail=repr(error))
+        return {}
+
+
 def _inventory_ok(keep=()):
     """(ok, count): the inventory has items, and at least as many as a normal trip.
     keep: slots that always hold something (locked runes, a pouch) and don't count."""
@@ -3080,6 +3104,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         path = _save_unknown_screen('bank_tab')
         close_bank(habit_rate)
         return f'{problem} - see {path}'
+    stacks = _bank_counts(bank_slot_list)
     if x_amount:                          # quantity X, and X = the amount (first trip / after a pause)
         if not ensure_x_mode():
             close_bank(habit_rate)
@@ -3118,6 +3143,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         if not ok:
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
+            PROGRESS.bank_counts(stacks, x_amount or EXPECTED_ITEMS or 1, taken=False)
             close_bank(habit_rate)
             if count == 0:
                 return f'inventory empty after withdrawing (out of materials?) - see {path}'
@@ -3126,6 +3152,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         if EXPECTED_ITEMS is None:
             EXPECTED_ITEMS = count
             say(f'A normal trip fills {count} inventory slots - will check this every trip')
+        PROGRESS.bank_counts(stacks, x_amount or max(1, count // max(1, len(bank_slot_list))))
         if before_close is not None:
             before_close()
     close_bank(habit_rate)
@@ -3142,7 +3169,9 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
             close_bank(habit_rate)
+            PROGRESS.bank_counts(stacks, x_amount or EXPECTED_ITEMS or 1, taken=False)
             return f'withdraw gave {count} items (a material ran out?) - see {path}'
+        PROGRESS.bank_counts(stacks, x_amount or max(1, count // max(1, len(bank_slot_list))))
         if before_close is not None:
             before_close()
         close_bank(habit_rate)
@@ -3774,6 +3803,7 @@ class SessionLog:
         self._file = open(self.path, 'w', newline='', encoding='utf-8')
         self._writer = csv.DictWriter(self._file, fieldnames=self.FIELDS)
         self._writer.writeheader()
+        self.stop = None             # picture and last lines of an unexpected stop
         self.reporter = None         # sends this run to the dashboard, if this VM is set up for it
         print(f'Session log: {self.path}')
 
@@ -3814,11 +3844,12 @@ class SessionLog:
     def close(self, reason='finished'):
         if self._file.closed:
             return
+        picture_of_stop(reason)      # if the script didn't already, before logging out
         self.event('stop', detail=reason)
         self._file.close()
         self.print_summary(reason)
         if self.reporter:
-            self.reporter.finish(reason)
+            self.reporter.finish(reason, self.stop)
 
     def print_summary(self, reason):
         runtime = (time.time() - self.start) / 60
@@ -3892,6 +3923,33 @@ class SessionLog:
 
 LOG = None
 
+# Reasons to stop that need no picture; anything else is unexpected
+EXPECTED_STOPS = ('finished', 'run time reached', 'real-time limit', 'all ', 'stopped by you',
+                  'stopped at the manual-banking popup')
+
+
+def picture_of_stop(reason):
+    """Call when a run ends, before logging out: an unexpected stop goes to the dashboard with a
+    picture of the game and the last status lines. Once per run, and only if this VM is linked.
+    The picture isn't kept here; the dashboard throws it away after a while."""
+    if LOG is None or LOG.reporter is None or LOG.stop or reason.startswith(EXPECTED_STOPS):
+        return
+    try:
+        lines = list(RECENT_LINES)
+        if sys.exc_info()[1] is not None:
+            lines += ''.join(traceback.format_exception(*sys.exc_info())).strip().splitlines()[-6:]
+        LOG.stop = {'lines': lines, 'picture': None}
+        saved = re.findall(r'logs[/\\]screen_\S+?\.png', reason)     # taken when it went wrong
+        shot = cv2.imread(saved[-1]) if saved else None
+        if shot is None:
+            shot = cv2.cvtColor(np.array(pyautogui.screenshot(region=(0, 0, 865, 830)).convert('RGB')),
+                                cv2.COLOR_RGB2BGR)
+        ok, jpeg = cv2.imencode('.jpg', shot, [cv2.IMWRITE_JPEG_QUALITY, 60])
+        if ok:
+            LOG.stop['picture'] = base64.b64encode(jpeg.tobytes()).decode()
+    except Exception as error:
+        print(f'No picture of this stop for the dashboard: {error!r}')
+
 
 def start_session_log(script):
     """Call once at the start of a script. Everything after this gets logged."""
@@ -3901,7 +3959,8 @@ def start_session_log(script):
     LOG.reporter = run_report.start(
         os.path.splitext(os.path.basename(LOG.path))[0], script,
         account=lambda: os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0],
-        online=lambda: game_state() in ('in_game', 'logout_panel', 'unknown'))
+        online=lambda: game_state() in ('in_game', 'logout_panel', 'unknown'),
+        progress=lambda: PROGRESS.snapshot(60 * real_minutes_left()))
     if os.environ.get('OSRS_ACCOUNT'):
         log_event('account', detail=os.environ['OSRS_ACCOUNT'])
     start_pause_hotkey()
@@ -3967,6 +4026,7 @@ def pause_point():
     paused = time.time() - started
     say(f'Resuming after {paused / 60:.1f} min - taking a fresh look first')
     log_event('resume', round(paused))
+    PROGRESS.was_away(paused)
     global START_TAB
     START_TAB = SET_TAB                            # you may have changed bank tabs
     NEED_WITHDRAW_X[0] = True                      # ...or the Withdraw-X amount
@@ -3976,12 +4036,15 @@ def pause_point():
 
 
 VERBOSE = True   # status lines while the script runs; set False for a quiet console
+RECENT_LINES = collections.deque(maxlen=15)     # the last ones, for picture_of_stop()
 
 
 def say(msg):
     """One timestamped status line, e.g. [13:27:05] Bank open."""
+    line = f"[{time.strftime('%H:%M:%S')}] {msg}"
+    RECENT_LINES.append(line)
     if VERBOSE:
-        print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+        print(line)
 
 
 # How some logged events show up in the console (others are printed where they happen)

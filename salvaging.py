@@ -282,6 +282,7 @@ if __name__ == "__main__":
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    f2.PROGRESS.begin(total, t_end, 'salvage sorted')
     run = {'sorted': 0, 'trip_open': False}
     world = None
     hops_in_row = 0
@@ -378,6 +379,7 @@ if __name__ == "__main__":
                 if problem:
                     reason = problem
                     break
+                f2.PROGRESS.update(run['sorted'], t_end)
                 t_end += long_breaks.maybe_break()   # natural stopping point; run time = active time
                 continue
 
@@ -469,6 +471,7 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        f2.picture_of_stop(reason)
         try:
             import pyautogui
             pyautogui.keyUp('shift')               # never leave shift held down

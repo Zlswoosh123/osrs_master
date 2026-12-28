@@ -50,6 +50,7 @@ if __name__ == "__main__":
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    f2.PROGRESS.begin(s['total_actions'], t_end)
     reason = 'finished'
     try:
         while True:
@@ -73,6 +74,7 @@ if __name__ == "__main__":
             if work.trip(log) is None:
                 continue                         # logged out: the top of the loop logs back in
             log.end_trip()
+            f2.PROGRESS.update(work.made, t_end)
             f2.say(f"{work.made}/{s['total_actions']} actions done")
 
             f2.random_afk_roll(s['break_every'])
@@ -86,6 +88,7 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        f2.picture_of_stop(reason)
         if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
             try:
                 if f2.in_game():

@@ -339,6 +339,7 @@ if __name__ == "__main__":
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    f2.PROGRESS.begin(total, t_end, 'casts')
     reason = 'finished'
     fails = 0
     try:
@@ -394,6 +395,7 @@ if __name__ == "__main__":
                 break
 
             fails = 0
+            f2.PROGRESS.update(casts_done(), t_end)
             if casts_done() % 25 == 0:
                 f2.say(f"{casts_done()}{f'/{total}' if total else ''} casts")
 
@@ -408,6 +410,7 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        f2.picture_of_stop(reason)
         if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
             try:
                 if f2.in_game():

@@ -340,6 +340,7 @@ def full_manual():
              "- Resume: carry on gathering\n- Stop: end the run",
         title='AIO Gathering - bank now', buttons=['Resume', 'Stop'])
     waited = time.time() - started
+    f2.PROGRESS.was_away(waited)
     run['paused'] += waited                             # doesn't count toward the run time
     f2.log_event('manual_bank_done', round(waited), str(choice))
     if choice != 'Resume':
@@ -400,6 +401,7 @@ if __name__ == "__main__":
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    f2.PROGRESS.begin(total, t_end, 'items gathered')
     world = None
     hops_in_row = 0
     retries = 0            # clicks that didn't get gathering going / stalls, in a row
@@ -455,6 +457,7 @@ if __name__ == "__main__":
                 if run['recheck_keep']:
                     run['recheck_keep'] = False
                     keep_start = None                     # take a fresh look at the keep slots
+                f2.PROGRESS.update(run['items'], t_end)
                 t_end += long_breaks.maybe_break()
                 continue
 
@@ -522,6 +525,7 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        f2.picture_of_stop(reason)
         try:
             import pyautogui
             pyautogui.keyUp('shift')

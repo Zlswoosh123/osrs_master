@@ -87,13 +87,21 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .vm select { max-width: 330px; }
 .vm label { white-space: nowrap; cursor: pointer; } .vm input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px; }
 .vm small { display: block; font-size: 12px; color: var(--muted); }
+#accounts small, #runs small { display: block; font-size: 12px; color: var(--muted); max-width: 460px; }
+.low { display: inline-block; font-weight: 600; color: var(--text); border: 1px solid var(--break); border-radius: 4px; padding: 0 6px; margin-right: 6px; }
+.low::before { content: '!'; color: var(--break); margin-right: 5px; }
+button.see { font-size: 12px; padding: 0 7px; margin-left: 8px; }
+dialog { width: min(900px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+dialog::backdrop { background: #000000a0; }
+dialog img { display: block; width: 100%; height: auto; border-radius: 4px; margin: 10px 0; }
+dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 #code { font-size: 26px; font-weight: 600; letter-spacing: 4px; }
 @media (max-width: 700px) {
   main { padding: 12px 10px 40px; }
   section { padding: 12px; }
   header { gap: 2px 12px; }
   button, select, input, textarea { font-size: 16px; min-height: 40px; }  /* under 16px, iPhones zoom in on a tap */
-  tr .ban, td input[type=date], .extra button { font-size: 14px; min-height: 34px; padding: 2px 10px; }
+  tr .ban, td input[type=date], .extra button, button.see { font-size: 14px; min-height: 34px; padding: 2px 10px; }
   .vm select { width: 100%; max-width: none; }
   .vm input[type=checkbox] { width: 22px; height: 22px; min-height: 0; vertical-align: -5px; }
   .vm label { display: inline-block; padding: 6px 0; }
@@ -107,6 +115,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
   .cards td { display: block; border: 0; padding: 2px 0; text-align: left; white-space: normal; }
   .cards td:empty { display: none; }
   .cards td.name { font-size: 16px; }
+  .cards button.see { display: block; margin: 4px 0; }
   .cards td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); }
   .cards .meter { width: 100%; margin-top: 4px; }
 }
@@ -144,9 +153,10 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
     <div class="bar"><button id="get-code">Get a code</button><span id="code-note" role="status"></span></div>
     <div id="phones"></div></section>
   <section><h2>Start fresh</h2>
-    <p class="muted">Clears all runs and hours. Your account list and bans stay, and a copy of the old history is kept next to dashboard.py. Older runs that a VM sends later are ignored.</p>
+    <p class="muted">Clears all runs and hours. Your account list and bans stay, and a copy of the old history (without the pictures of stopped scripts) is kept next to dashboard.py. Older runs that a VM sends later are ignored.</p>
     <div class="bar"><button id="fresh">Clear history</button><button id="fresh-yes" hidden>Yes, clear it</button><button id="fresh-no" hidden>Cancel</button><span class="muted" id="fresh-note"></span></div></section>
 </main>
+<dialog id="stop" aria-labelledby="stop-title"><div class="bar"><h2 id="stop-title"></h2><button class="right" id="stop-close">Close</button></div><div id="stop-body"></div></dialog>
 <div id="tip" hidden></div>
 <script>
 'use strict';
@@ -188,6 +198,47 @@ function hm(hours) {
 const split = h => STATES.filter(s => h && h[s] > 1 / 120).map(s => `${LABEL[s]}: ${hm(h[s])}`).join('\n');
 const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+// how far a run is and what is left in the bank (run_progress.py)
+const LOW_SUPPLIES = 2 * 3600;                       // warn when the bank lasts less than this many seconds
+const count = n => n.toLocaleString();
+const about = s => { const m = s / 60; return m < 1 ? 'a minute' : 'about ' + hm((m > 20 ? Math.round(m / 5) * 5 : m) / 60); };
+const isLow = p => Boolean(p && (p.trips_left === 0 || (p.supply_seconds != null && p.supply_seconds < LOW_SUPPLIES)));
+const madeText = p => count(p.made) + (p.goal ? ` of ${count(p.goal)}` : '') + ` ${p.unit}`;
+function progress(r) {
+  const p = r.progress;
+  if (!p) return [];
+  const ends = {goal: 'done in', time: 'time is up in', supplies: 'supplies run out in'}[p.limit];
+  const out = [el('small', {}, (p.step ? p.step + ': ' : '') + madeText(p) + (r.live && ends && p.seconds_left != null ? `, ${ends} ${about(p.seconds_left)}` : ''))];
+  if (p.supplies.length || p.trips_left === 0) {
+    const bank = p.supplies.map(s => (s.rounded ? (s.left >= 1e7 ? `${s.left / 1e6}M` : `${s.left / 1e3}K`) : count(s.left)) + ` in slot ${s.slot}`).join(', ');
+    const lasts = p.trips_left === 0 ? 'not enough for another trip'
+      : p.trips_left == null ? '' : `enough for ${count(p.trips_left)} more ${p.trips_left === 1 ? 'trip' : 'trips'}` + (p.supply_seconds != null ? `, ${about(p.supply_seconds)}` : '');
+    out.push(el('small', {}, isLow(p) ? el('span', {className: 'low'}, 'Low supplies') : null,
+      (r.live ? 'Bank' : 'Bank when it stopped') + ': ' + [bank, lasts].filter(Boolean).join('; ')));
+  }
+  if (p.left_out.length) out.push(el('small', {}, el('span', {className: 'low'}, "Can't go on"), p.left_out.join('; ')));
+  return out;
+}
+function seeStop(r) {
+  if (!data.stops.includes(r.id)) return null;
+  const b = el('button', {className: 'see', 'aria-label': `See the screen when ${r.script} stopped on ${r.account}`}, 'See the screen');
+  b.addEventListener('click', async () => {
+    let stop;
+    try {
+      const got = await fetch('/api/stop?run=' + encodeURIComponent(r.id));
+      if (!got.ok) throw new Error(got.status === 404 ? 'it is no longer kept' : 'error ' + got.status);
+      stop = await got.json();
+    } catch (e) { return problem(`Can't show that screen: ${e.message}`); }
+    $('stop-title').textContent = `${r.account}: ${r.script} stopped ${when(r.end)}`;
+    $('stop-body').replaceChildren(el('div', {}, r.reason),
+      stop.picture ? el('img', {src: 'data:image/jpeg;base64,' + stop.picture, alt: 'The game when the script stopped'}) : el('p', {className: 'muted'}, 'No picture could be taken.'),
+      el('pre', {}, stop.lines.join('\n')));
+    if (!$('stop').open) $('stop').showModal();
+    $('stop').scrollTop = 0;
+  });
+  return b;
+}
+
 function drawAccounts() {
   const body = data.accounts.map(a => {
     const r = a.run, live = r && r.live;
@@ -197,7 +248,8 @@ function drawAccounts() {
       el('td', {className: 'name'}, a.name, r && r.known && !a.listed && data.list.length ? unlisted(a.name) : null),
       el('td', {}, ...banControl(a), ...(a.banned && !live ? [] : [el('span', {className: 'dot ' + (live ? a.state : '')}), status]),
         a.banned || (r && !r.known) ? null : banButton(a)),
-      el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`)),
+      el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`),
+        ...(r ? [live ? null : seeStop(r), ...progress(r)] : [])),
       el('td', {'data-label': 'VM'}, r ? r.vm : ''),
       el('td', {className: 'num', 'data-label': 'Online today', tip: split(a.today) || 'Not online today'}, hm(online(a.today))),
       el('td', {className: 'num', 'data-label': 'Last 24 h', tip: split(a.last24) || 'Not online'}, hm(online(a.last24))),
@@ -365,8 +417,9 @@ function drawRuns() {
       el('td', {'data-label': 'Started'}, when(r.start)), el('td', {'data-label': 'Ended'}, r.live ? 'running' : when(r.end)),
       el('td', {className: 'num', 'data-label': 'Online', tip: split(r.hours) || 'Never in the game'}, hm(online(r.hours))),
       el('td', {className: 'num', 'data-label': 'Playing'}, hm(r.hours.playing || 0)),
-      el('td', {'data-label': 'Script'}, r.script + (r.preset ? ` (${r.preset})` : '')), el('td', {'data-label': 'VM'}, r.vm),
-      el('td', {'data-label': 'Why it stopped'}, r.reason || '')))))
+      el('td', {'data-label': 'Script'}, r.script + (r.preset ? ` (${r.preset})` : ''),
+        r.progress && !r.progress.step ? el('small', {}, madeText(r.progress)) : null), el('td', {'data-label': 'VM'}, r.vm),
+      el('td', {'data-label': 'Why it stopped'}, r.reason || '', seeStop(r))))))
     : el('p', {className: 'muted'}, 'No runs.'));
 }
 function accountPicker(run) {
@@ -421,8 +474,8 @@ async function saveList(names) {
 function problem(text) { $('problem').textContent = text || ''; $('problem').hidden = !text; }
 function draw() {
   const live = data.accounts.filter(a => a.run && a.run.live).length, known = data.accounts.filter(a => !a.run || a.run.known);
-  const banned = known.filter(a => a.banned).length;
-  $('summary').textContent = `${live} running now, ${known.length} accounts` + (banned ? `, ${banned} banned` : '');
+  const banned = known.filter(a => a.banned).length, low = data.accounts.filter(a => !a.banned && a.run && isLow(a.run.progress)).length;
+  $('summary').textContent = `${live} running now, ${known.length} accounts` + (banned ? `, ${banned} banned` : '') + (low ? `, ${low} low on supplies` : '');
   $('updated').textContent = 'updated ' + clock(data.now);
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
@@ -457,6 +510,9 @@ async function load() {
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
   el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--muted)', verticalAlign: '4px'}}), LABEL.offline));
 $('get-code').addEventListener('click', getCode);
+$('stop-close').addEventListener('click', () => $('stop').close());
+$('stop').addEventListener('click', e => { if (e.target === $('stop')) $('stop').close(); });      // beside it
+$('stop').addEventListener('close', () => $('stop-body').replaceChildren());
 $('list').addEventListener('input', () => { listEdited = true; $('list-note').textContent = 'Not saved yet'; });
 $('save-list').addEventListener('click', () => saveList($('list').value.split('\n')));
 function askFresh(on) { $('fresh').hidden = on; $('fresh-yes').hidden = $('fresh-no').hidden = !on; }

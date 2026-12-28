@@ -8,7 +8,8 @@ Tell the dashboard on the main PC what this VM is running (see dashboard.py).
     python run_report.py clear-logs                      # delete this VM's old logs (asks first)
 
 Nothing else to do: every script that keeps a session log (functions2.start_session_log)
-then reports its start, a progress update every minute, and why it stopped. A VM that was
+then reports its start, a progress update every minute, and why it stopped (with a picture
+of the game if it wasn't supposed to). A VM that was
 never set up reports nothing and runs as before. `setup` also does `autostart`: a small
 program that starts with Windows and tells the dashboard twice a minute that this VM is on.
 
@@ -243,9 +244,10 @@ def send_kept(config):
 class Reporter:
     """Follows one run. The session log passes its events on; a background thread sends."""
 
-    def __init__(self, config, run_id, script, account, online):
+    def __init__(self, config, run_id, script, account, online, progress=lambda: None):
         self.config = config
         self.account = account              # function: the account's name, or None if unknown
+        self.progress = progress            # function: run_progress.Progress.snapshot, or None
         self.lock = threading.Lock()
         self.timeline = Timeline(time.time(), 'playing' if online else 'offline')
         self.last_tick = time.time()
@@ -273,7 +275,11 @@ class Reporter:
             if now - self.last_tick > ASLEEP_AFTER:
                 self.timeline.asleep(self.last_tick, now)
             self.last_tick = now
-            return dict(self.run, account=self.account() or None, as_of=now,
+            try:
+                progress = self.progress()
+            except Exception:               # the run itself matters more
+                progress = None
+            return dict(self.run, account=self.account() or None, as_of=now, progress=progress,
                         stretches=self.timeline.stretches(now))
 
     def _tick(self):
@@ -308,18 +314,20 @@ class Reporter:
                 return
             self.wake.wait(EVERY_SECONDS)
 
-    def finish(self, reason):
+    def finish(self, reason, stop=None):
+        """stop: {'lines': [...], 'picture': base64 JPEG or None} of an unexpected stop."""
         with self.lock:
             if self.run['ended']:
                 return
             self.run['ended'] = time.time()
             self.run['reason'] = reason
+            self.run['stop'] = stop
         self.over.set()
         self.wake.set()
         self.thread.join(15)
 
 
-def start(run_id, script, account, online):
+def start(run_id, script, account, online, progress):
     """Called by functions2.start_session_log. Returns a Reporter, or None if this VM isn't
     set up. online: function, is the character in the game right now?"""
     config = load_config()
@@ -330,7 +338,7 @@ def start(run_id, script, account, online):
             in_game = online()
         except Exception:
             in_game = True
-        return Reporter(config, run_id, script, account, in_game)
+        return Reporter(config, run_id, script, account, in_game, progress)
     except Exception as error:
         print(f'Not reporting to the dashboard: {error!r}')
         return None

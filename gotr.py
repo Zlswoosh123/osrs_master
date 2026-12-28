@@ -1154,6 +1154,7 @@ if __name__ == "__main__":
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()
     breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    f2.PROGRESS.begin(s['games'], t_end, 'games')
     reason = 'finished'
     stuck_in_row = 0
     try:
@@ -1178,6 +1179,7 @@ if __name__ == "__main__":
             if phase in ('lobby', 'ended', 'outside'):
                 if R['game_open']:
                     game_over(log, phase)
+                    f2.PROGRESS.update(R['games'], t_end)
                 if s['games'] and R['games'] >= s['games']:
                     reason = 'all games played'
                     break
@@ -1257,6 +1259,7 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        f2.picture_of_stop(reason)
         try:
             pyautogui.keyUp('shift')
         except Exception:

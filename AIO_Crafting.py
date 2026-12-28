@@ -75,6 +75,7 @@ if __name__ == "__main__":
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    f2.PROGRESS.begin(s['object_count'], t_end)
     trips = math.ceil(s['object_count'] / work.per_trip)
     reason = 'finished'
 
@@ -103,6 +104,7 @@ if __name__ == "__main__":
             if trip_ok:
                 trips -= 1
             log.end_trip()
+            f2.PROGRESS.update(work.made, t_end)
             f2.say(f'{trips} trips remaining')
 
             # Natural stopping point: end of a trip (at the bank, if banking)
@@ -118,6 +120,7 @@ if __name__ == "__main__":
         reason = f'error: {error!r}'
         raise
     finally:
+        f2.picture_of_stop(reason)
         if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
             try:
                 if f2.in_game():

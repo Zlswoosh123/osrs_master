@@ -79,6 +79,7 @@ class Step:
         self.failed_turns += 1
         if self.failed_turns >= self.MAX_FAILED_TURNS:
             self.used_up = why
+            f2.PROGRESS.left_out.append(self.label)
         f2.say(f"{self.label} can't go on: {why} - "
                + ('leaving it out from now on' if self.used_up else 'trying once more on its next turn'))
         f2.log_event('routine_step_failed', self.label, why)
@@ -159,6 +160,14 @@ def run(steps, tools, settings, log):
     long_breaks = f2.BreakScheduler(settings['long_break_every'], settings['long_break_length'])
     step = steps[0]
     begun = False
+
+    def step_ends_at():
+        return min(step.ends_at or t_end, t_end)
+
+    def show_step():
+        """The dashboard shows the current step only."""
+        f2.PROGRESS.begin(step.target, step_ends_at(), step=step.label)
+
     while True:
         paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
         t_end += paused
@@ -174,6 +183,7 @@ def run(steps, tools, settings, log):
         if not begun:
             step.begin()
             begun = True
+            show_step()
         elif step.over():
             if not put_away(step.work):
                 continue                     # logged out: the top of the loop logs back in
@@ -182,6 +192,7 @@ def run(steps, tools, settings, log):
             if step is None:
                 return 'no step can go on: ' + '; '.join(f'{s.label}: {s.used_up}' for s in steps)
             step.begin()
+            show_step()
 
         try:
             made = step.work.trip(log) if tools.fetch(step) else None
@@ -193,6 +204,7 @@ def run(steps, tools, settings, log):
         if made:
             step.failed_turns = 0
         log.end_trip()
+        f2.PROGRESS.update(step.work.made - step.made_before, step_ends_at())
         f2.say(f'{step.label}: {step.work.made - step.made_before}'
                + (f'/{step.target}' if step.target else '') + ' made')
 
@@ -233,6 +245,7 @@ def main():
         reason = f'error: {error!r}'
         raise
     finally:
+        f2.picture_of_stop(reason)
         if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
             try:
                 if f2.in_game():
