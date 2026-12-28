@@ -13,6 +13,13 @@ class Processing(Activity):
         self.processor_bgr = getattr(f2, f"{settings['processor_color']}_BGR")
         self.per_trip = settings['actions_per_trip']
         self.bank_stuck = 0
+        self.before = None          # the inventory before processing: this trip's,
+        self.worked = None          # and that of the last trip that got made
+
+    def materials(self):
+        """Inventory slots that still hold a material (not a locked tool, not made yet)."""
+        made = f2.changed_slots(self.before)
+        return [x for x in f2.occupied_slots() if x not in self.keep and x not in made]
 
     def process(self):
         s = self.settings
@@ -25,21 +32,31 @@ class Processing(Activity):
         f2.press_space()
 
         # batches end early via the last-slot watch (finish_early)
+        last = self.slots[-1]
         return f2.wait_processing(s['actions_per_trip'] * s['ticks_per_action'] * f2.TICK,
                                   drift_bgr=self.bank_bgr, slack=2, resume=self.resume,
-                                  finish_slot=len(f2.inventory_spots) - 1 if s['finish_early'] else None,
+                                  finish_slot=last if s['finish_early'] else None,
                                   start_slots=[0, 1, 2, 3], restart=self.resume,
                                   action_secs=s['ticks_per_action'] * f2.TICK)
 
     def resume(self):
-        """After a level-up: use the last inventory item (if needed) on the processor and press space.
-        The game works through items in inventory order, so the last slot is still unprocessed."""
+        """After a level-up: use the last material left (if needed) on the processor and press space.
+        The game works through items in inventory order, so the last one is still unprocessed."""
         if self.settings['use_inv_slot']:
-            f2.select_inv_item([len(f2.inventory_spots) - 1], 'inv (last slot)')   # slot 28
+            slot = (self.materials() or self.slots)[-1]
+            f2.select_inv_item([slot], 'inv (last item)')
             f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
         f2.click_object(self.processor_bgr, label='processor (resume)')
         f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # already next to it; wait for the prompt
         f2.press_space()
+
+    def other_item(self):
+        """True if this trip's items look different from those of the last trip that worked.
+        When a stack runs out, the next item in the bank can move into its place."""
+        if self.worked is None:
+            return False
+        different = f2.changed_slots(self.worked, self.before)
+        return len([x for x in self.slots if x in different]) > len(self.slots) / 2
 
     def withdraw(self):
         """Returns None if banking went fine, otherwise what went wrong."""
@@ -70,6 +87,10 @@ class Processing(Activity):
         f2.random_afk_roll(s['break_every'])
         f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)               # between bank and next action
 
+        f2.ensure_inventory()                            # closed after a login: no items to watch
+        self.before = f2.inventory_pictures()
+        self.slots = ([x for x in f2.occupied_slots() if x not in self.keep]
+                      or [len(f2.inventory_spots) - 1])
         if s['use_inv_slot']:
             slot = f2.select_inv_item(s['inv_slots'], 'inv')
             f2.say(f'Selected inventory slot {slot}' if slot is not None
@@ -80,5 +101,11 @@ class Processing(Activity):
             return None
         if not ok:
             f2.say('Processing never started this trip')
+            if self.other_item():
+                path = f2._save_unknown_screen('other_item')
+                raise UsedUp(f"out of supplies: bank slot {s['bank_slot']} now gives a different "
+                             f"item than before - see {path}")
+        else:
+            self.worked = self.before
         self.count_trip(ok, 'processing')
         return ok

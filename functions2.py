@@ -3091,7 +3091,7 @@ def _inventory_ok(keep=()):
 
 def ran_out(problem):
     """Is this withdraw_and_close problem about missing materials?"""
-    return 'out of materials?' in problem or 'ran out?' in problem
+    return problem.startswith('out of supplies')
 
 
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
@@ -3162,9 +3162,9 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
             PROGRESS.bank_counts(stacks, x_amount or EXPECTED_ITEMS or 1, taken=False)
             close_bank(habit_rate)
             if count == 0:
-                return f'inventory empty after withdrawing (out of materials?) - see {path}'
-            return (f'withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} '
-                    f'(a material ran out?) - see {path}')
+                return f'out of supplies: the bank gave nothing - see {path}'
+            return (f'out of supplies: the bank gave {count} items, a normal trip has '
+                    f'{EXPECTED_ITEMS} - see {path}')
         if EXPECTED_ITEMS is None:
             EXPECTED_ITEMS = count
             say(f'A normal trip fills {count} inventory slots - will check this every trip')
@@ -3186,7 +3186,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
             log_event('out_of_materials', count, path)
             close_bank(habit_rate)
             PROGRESS.bank_counts(stacks, x_amount or EXPECTED_ITEMS or 1, taken=False)
-            return f'withdraw gave {count} items (a material ran out?) - see {path}'
+            return f'out of supplies: the bank gave {count} items - see {path}'
         PROGRESS.bank_counts(stacks, x_amount or max(1, count // max(1, len(bank_slot_list))))
         if before_close is not None:
             before_close()
@@ -3257,8 +3257,10 @@ HOVER_ONTO_CHANCE = {'focused': 0.7, 'distracted': 0.2}   # pre-move right onto 
 REFOCUS_CLICK_CHANCE = 0.4                       # after the other screen, click a blank inventory gap
 
 
-SLOT_CHANGE_SHARE = 0.12     # share of the slot's pixels that must change clearly (12%)
-SLOT_CHANGE_PIXEL = 40       # how much a pixel must change (0-255) to count
+# Raw and cooked food can look nearly the same: raw -> cooked salmon changes 10% of the slot by
+# more than 40, raw -> cooked monkfish 1%. A slot where nothing happens stays exactly the same.
+SLOT_CHANGE_SHARE = 0.03     # share of the slot's pixels that must change (3%)
+SLOT_CHANGE_PIXEL = 20       # how much a pixel must change (0-255) to count
 _slot_debug_saved = [0]
 
 
@@ -3317,6 +3319,26 @@ def slot_watch(slot):
     return changed
 
 
+def inventory_pictures():
+    """What every inventory slot looks like now, for changed_slots()."""
+    img, left, top = _inventory_shot()
+    mx, my = pyautogui.position()
+    return img.astype(np.int16), left, top, int(mx) - left, int(my) - top
+
+
+def changed_slots(before, now=None):
+    """Slots that look different from `before` (an inventory_pictures()). The mouse pointer
+    shows in VM screenshots, so the spots under it (then and now) don't count."""
+    now = now or inventory_pictures()
+    img, left, top = before[:3]
+    diff = np.abs(now[0] - img).max(axis=2) > SLOT_CHANGE_PIXEL
+    for px, py in (before[3:], now[3:]):
+        diff[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False
+    return {i for i, (x1, x2, y1, y2) in enumerate(inventory_spots)
+            if diff[int(y1) - top:int(y2) - top, int(x1) - left:int(x2) - left].mean()
+            > SLOT_CHANGE_SHARE}
+
+
 def started_watch(slots):
     """
     Returns a check that becomes True once ANY of `slots` clearly changes, i.e. the
@@ -3325,31 +3347,14 @@ def started_watch(slots):
     mouse usually sits on exactly these slots, and missing a real start would make us
     redo (interrupt) an action that was working.
     """
-    boxes = []
-    for slot in dict.fromkeys(slots):
-        if 0 <= slot < len(inventory_spots):
-            x1, x2, y1, y2 = inventory_spots[slot]
-            boxes.append(((int(x1), int(y1), int(x2 - x1), int(y2 - y1)), (x1 + x2) / 2, (y1 + y2) / 2))
-    before = {}
+    slots = set(slots)
+    before = inventory_pictures()
     streak = [0]
 
-    def grab(box):
-        return np.array(pyautogui.screenshot(region=box).convert('RGB'), dtype=np.int16)
-
     def changed():
-        hit = False
-        for box, cx, cy in boxes:
-            now = grab(box)
-            if box not in before:
-                before[box] = now
-                continue
-            share = float((np.abs(now - before[box]).max(axis=2) > SLOT_CHANGE_PIXEL).mean())
-            if share > SLOT_CHANGE_SHARE:
-                hit = True
-        streak[0] = streak[0] + 1 if hit else 0
+        streak[0] = streak[0] + 1 if changed_slots(before) & slots else 0
         return streak[0] >= 2
 
-    changed()                                     # 'before' pictures
     return changed
 
 
@@ -3732,6 +3737,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
     action. If none of them changes within about two actions' time, nothing is being made
     (e.g. a click didn't register), so we redo the action with restart(), like a person
     noticing nothing happened. Up to 2 redos; then returns 'not_started' right away.
+    The other items are watched too: after a redo the first ones may be done already.
     start_watch (optional): makes the start check instead of started_watch(start_slots).
     confirm_quiet: when the batch looks finished early, first make sure the inventory has
     stopped changing (nothing processed for ~1.5 actions) before moving on, so a wrong
@@ -3747,12 +3753,20 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             done_check = lambda: other() or slot_done()
     remaining = expected
     if start_slots and restart is not None and action_secs:
+        at_first = inventory_pictures()
         for attempt in range(3):
-            started = (start_watch or started_watch)(start_slots)
+            started = (start_watch(start_slots) if start_watch
+                       else started_watch(set(start_slots) | set(occupied_slots())))
             t0 = time.time()
             if idle_wait(action_secs * 2 + 2.5, done_check=started, mode='still'):
                 remaining = max(0.0, remaining - (time.time() - t0))
                 break
+            made = changed_slots(at_first)
+            if attempt == 2 and start_watch is None and len(made) > 2:   # 1-2: a selected item
+                say(f'It stopped, but {len(made)} items did get made - moving on')
+                log_event('restart_partly', len(made))
+                clear_selection()
+                return 'done'
             if attempt == 2:
                 say('Still nothing being made after 2 redos - giving up on this batch')
                 log_event('restart_gave_up')
