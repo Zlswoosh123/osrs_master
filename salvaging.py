@@ -300,6 +300,8 @@ if __name__ == "__main__":
         """Sort, drop, count, breaks. Returns None or a reason to stop."""
         global not_started, station_missing, drop_failed
         result, slots, sorted_n = sort_inventory()
+        if not f2.in_game():                                 # the login screen isn't the inventory
+            return None                                      # the loop top logs back in, then it's sorted again
         if result == 'no_station':
             station_missing += 1
             f2.say('Sorting station not found')
@@ -319,6 +321,8 @@ if __name__ == "__main__":
             run['sorted'] += sorted_n
         STUCK.intersection_update(f2.occupied_slots())       # forget slots that emptied
         left = f2.shift_drop(set(KEEP) | STUCK)
+        if not f2.in_game():
+            return None
         if left:
             # Something shift-click won't drop (e.g. an item whose shift-click isn't Drop):
             # leave it where it is instead of clicking it every inventory
@@ -364,6 +368,8 @@ if __name__ == "__main__":
                 break
 
             if not f2.ensure_inventory():           # e.g. the world list after a hop
+                if not f2.in_game():
+                    continue                        # logged out just now
                 reason = 'could not get the inventory to show'
                 break
             occupied = f2.occupied_slots()

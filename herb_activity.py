@@ -75,7 +75,7 @@ class HerbCleaning(Activity):
 
     def empty_inventory(self):
         """Bank open: deposit everything but the locked slots."""
-        if not f2.deposit_all(keep=self.keep):
+        if not f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr):
             raise Stop(self.not_emptied())
 
     def trip(self, log):

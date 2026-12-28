@@ -17,7 +17,9 @@ import http.client
 import json
 import os
 import queue
+import shutil
 import threading
+import time
 
 import run_report
 
@@ -31,15 +33,8 @@ class Unavailable(Exception):
 
 # ------------------------------------------------------------------ the presets file
 def read_file(path):
-    """The presets file with every part present. Never raises on a missing or bad file."""
-    data = {}
-    try:
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        pass
-    if not isinstance(data, dict):
-        data = {}
+    """The presets file with every part present. A missing or bad file is empty (see keep_damaged)."""
+    data = load(path) or {}
     for key, kind in (('presets', dict), ('last_used', str), ('shared', dict)):
         if not isinstance(data.get(key), kind):
             data[key] = kind()
@@ -47,8 +42,36 @@ def read_file(path):
     return data
 
 
+def load(path):
+    """What the file holds: {} if there is none, None if it can't be read (e.g. a typo in it)."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def keep_damaged(path):
+    """A file that can't be read isn't lost when presets are saved again: it is put aside first.
+    Returns where, or None if the file is fine."""
+    if load(path) is not None:
+        return None
+    aside = f"{path}.damaged-{time.strftime('%Y-%m-%d_%H%M%S')}"
+    shutil.copy2(path, aside)
+    return aside
+
+
 def write_file(path, data):
-    """Raises OSError. Never leaves a half-written file behind."""
+    """Raises OSError. Never leaves a half-written file behind. The version before is kept as
+    PATH.bak, and one that couldn't be read is put aside."""
+    aside = keep_damaged(path)
+    if aside:
+        print(f'{os.path.basename(path)} could not be read (a typo in it?). It is kept as {os.path.basename(aside)}.')
+    elif os.path.exists(path) and load(path).get('presets') != data.get('presets'):
+        shutil.copy2(path, path + '.bak')
     temporary = f'{path}.{os.getpid()}.tmp'
     with open(temporary, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=4)

@@ -8,8 +8,6 @@ import yaml
 import pyautogui
 import random
 from PIL import Image, ImageGrab
-import functions
-import runtime_vars as v
 import math
 import os
 import csv
@@ -398,9 +396,6 @@ def random_afk_roll(max=50, wait_min=30, wait_max=220):
     if ge == 'end':
         visit_ge()
 
-def make_enabled(make='make_craft.png'):
-    return Image_count(make, threshold=0.95, top=473)
-
 def _screen_layout():
     """(left, top, width, height) of the whole desktop across all monitors, plus the
     main (primary) screen size. The game window sits on the primary screen at 0,0."""
@@ -419,7 +414,7 @@ def describe_screens():
     if vx < 0:
         return f'other screen is to the LEFT ({-vx}px wide); idle trips go there'
     if vw > pw:
-        return f'other screen is to the RIGHT; idle trips go there'
+        return 'other screen is to the RIGHT; idle trips go there'
     return 'only one screen found; idle trips go to the empty area right of the game'
 
 
@@ -1048,11 +1043,6 @@ def move_mouse(x1, x2, y1, y2, click=False, type='left', min_wait=.15, max_wait=
         pyautogui.keyUp('shift')
 
 
-def move_mouse_alt(x1, y1, x2, y2, click=False, type='left', min_wait=.15, max_wait=.45):
-    """Drop-in replacement (note the different argument order)."""
-    move_mouse(x1, x2, y1, y2, click=click, type=type, min_wait=min_wait, max_wait=max_wait)
-
-
 def click_client(x, y, jitter=0, move_dur=(0.001, 0.002)):
     """
     Drop-in replacement. The old near-zero move_dur teleported the cursor;
@@ -1091,24 +1081,6 @@ def pick_point_in_contour(c, shape):
     i = int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2))
     return int(xs[i]), int(ys[i])
 
-def region_around_match(template_name: str, threshold: float = 0.70, pad: int = 25, debug: bool = False):
-    """
-    Find the best match for template_name in the whole client (region=None),
-    then return a small padded region [l,t,r,b] around that match bbox.
-    """
-    matches = find_image(
-        template_name=template_name,
-        threshold=threshold,
-        region=None,
-        max_results=1,
-        debug=debug
-    )
-    if not matches:
-        return None
-
-    x1, y1, x2, y2 = matches[0]["bbox"]
-    return [max(0, x1 - pad), max(0, y1 - pad), x2 + pad, y2 + pad]
-
 def grab_client_region(region=None):
     x0, y0 = get_client_origin()
     ww = globals().get('w_win', 0)
@@ -1126,23 +1098,6 @@ def grab_client_region(region=None):
 
     rgb = np.asarray(im)          # RGB
     bgr = rgb[..., ::-1].copy()   # BGR faster than cvtColor for this conversion
-    return bgr, (left, top)
-
-def grab_client_region_bkp(region=None):
-    x0, y0 = get_client_origin()
-    ww = globals().get('w_win', 0)
-    hh = globals().get('h_win', 0)
-
-    if region is None:
-        left, top = x0, y0
-        right  = x0 + (ww or 865)   # fallback to your MoveWindow width if you pin it
-        bottom = y0 + (hh or 830)
-    else:
-        l, t, r, b = region
-        left, top, right, bottom = x0 + l, y0 + t, x0 + r, y0 + b
-
-    im = ImageGrab.grab(bbox=(left, top, right, bottom))
-    bgr = cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
     return bgr, (left, top)
 
 def find_image(
@@ -1400,24 +1355,6 @@ def Image_count(object, image='inventshot.png', threshold=0.8,
 
     return count
 
-def Image_count_bkp(object, image = 'inventshot.png', threshold=0.8, left=624, top=473, right=814, bottom=737):
-    # Window 1: object, threshold=0.8, left=0, top=0, right=0, bottom=0
-    # Window 2: object, threshold=0.88, left=1000, top=0, right=1920, bottom=800
-    counter = 0
-    # invent_crop()
-    screen_Image(left, top, right, bottom, image)
-    img_rgb = cv2.imread('images/' + image)
-    # safe_open(img_rgb, image)
-    img_gray = cv2.cvtColor(img_rgb, cv2.COLOR_BGR2GRAY)
-    template = cv2.imread('images/' + object, 0)
-    w, h = template.shape[::-1]
-    res = cv2.matchTemplate(img_gray, template, cv2.TM_CCOEFF_NORMED)
-    loc = np.where(res >= threshold)
-    for pt in zip(*loc[::-1]):
-        cv2.rectangle(img_rgb, pt, (pt[0] + w, pt[1] + h), (0, 0, 255), 2)
-        counter += 1
-    return counter
-
 def clamp255(x):
     return max(0, min(255, int(x)))
 
@@ -1619,59 +1556,9 @@ def resizeImage(image=None):
     # print('Taking textshot.png!')
     im1.save(f'images/{image}_enhanced.png')
 
-def inv_slot_empty(slot = 27):
-    left, right, top, bottom = inventory_spots[slot]
-    time.sleep(0.12)  # small settle for tab redraw
-    count = Image_count(object = 'empty_slot.png', image='slot.png', threshold=0.8, left=left, top=top, right=right, bottom=bottom)
-    if count >= 1:
-        return True  # Slot is empty
-    else:
-        return False  # Slot is not empty
-
-# ---- Tab state helpers (cache regions so we don't relocalize every time) ----
-
-_TAB_REGIONS = {}  # e.g. {"inventory": [l,t,r,b], "magic": [l,t,r,b]}
-
-def open_inventory_menu(safe = True, post_action_sleep = .6):
-    if safe:
-        pyautogui.press('f1')
-        time.sleep(.2)
-    pyautogui.press('escape')
-    time.sleep(post_action_sleep)
-
-def open_magic_menu(safe=True):
-    if safe:
-        pyautogui.press('f1')
-        time.sleep(.15)
-    pyautogui.press('f6')
-    time.sleep(.05)
-
-def spot_to_bbox_xyxy(spot_xx_yy):
-    x1, x2, y1, y2 = spot_xx_yy
-    return (x1, y1, x2, y2)
-
-def drop_loot(count = 28, exclude = [v.exclude]):
-    print('Starting drop loot!')
-    nums = [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25]
-    open_inventory_menu()
-    time.sleep(.2)
-    pyautogui.keyDown('shift')
-    for i in range(count):  # pattern 1
-        if i in nums and i not in exclude:
-            s = random.uniform(0, 0.07)
-            move_mouse(*inventory_spots[i], min_wait=.1, max_wait=.2, click=True, type='left')
-    for i in range(count):  # pattern 2
-        if i not in nums and i not in exclude:
-            s = random.uniform(0, 0.07)
-            move_mouse(*inventory_spots[i], min_wait=.1, max_wait=.2, click = True, type= 'left')
-    pyautogui.keyUp('shift')
-    time.sleep(1)
-print('Ending drop loot!')
 
 def Image_to_Text(preprocess, image, parse_config='--psm 7'):
     resizeImage(image)
-    # functions.change_brown_black()
-
     image = cv2.imread('images/' + image + '_enhanced.png')
 
     # ✅ Better grayscale for colored text:
@@ -1693,144 +1580,16 @@ def Image_to_Text(preprocess, image, parse_config='--psm 7'):
             31, 2
         )
 
-    filename = "{}.png".format(functions.os.getpid())
+    filename = f"{os.getpid()}.png"
     cv2.imwrite(filename, gray)
 
-    with functions.Image.open(filename) as im:
-        text = functions.pytesseract.image_to_string(im, config=parse_config)
+    import pytesseract                          # only the older scripts read text this way
+    pytesseract.pytesseract.tesseract_cmd = data[0]['Config']['tesseract_path'] + 'tesseract'
+    with Image.open(filename) as im:
+        text = pytesseract.image_to_string(im, config=parse_config)
 
-    functions.os.remove(filename)
+    os.remove(filename)
     return text
-
-def resizeImageNew(image):
-    img = cv2.imread('images/' + image)
-
-    enhanced = cv2.resize(
-        img,
-        None,
-        fx=5,
-        fy=5,
-        interpolation=cv2.INTER_NEAREST
-    )
-
-    cv2.imwrite(
-        'images/' + image + '_enhanced.png',
-        enhanced
-    )
-
-def Image_to_Number(
-    preprocess,
-    image,
-    parse_config='--psm 8 -c tessedit_char_whitelist=0123456789'
-):
-    resizeImage(image)
-
-    img = cv2.imread('images/' + image + '_enhanced.png')
-
-    # Convert image to HSV
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-
-    # Separate channels
-    h, s, v = cv2.split(hsv)
-
-    # Keep pixels that are colorful and reasonably bright
-    gray = (
-        (s > 140) &
-        (v > 120)
-    ).astype(np.uint8) * 255
-
-    filename = "{}.png".format(functions.os.getpid())
-    cv2.imwrite(filename, gray)
-
-    with functions.Image.open(filename) as im:
-        text = functions.pytesseract.image_to_string(
-            im,
-            config=parse_config
-        )
-
-    functions.os.remove(filename)
-
-    return text.strip()
-
-def first_bank_item(click=True):
-    move_mouse(125, 140, 120, 130, click=click)  # move to first item in bank
-
-def withdraw():
-    coords = {1:(125, 140, 120, 130),
-              2: (175, 190, 120, 130),
-              'empty':(480, 490, 625, 635)}
-
-
-def alch_all_of_item(
-    item_img: str,
-    inv_region=inv_region,
-    threshold=0.80,
-    debug=True
-) -> int:
-    state = True
-    item = False
-    while state:
-        alch_icon, info = click_image(
-            'high_alch.png',
-            threshold=threshold,
-            region=list(inv_region),
-            debug=debug
-        )
-        time.sleep(.05)
-        pyautogui.moveRel(-250, -250)
-        if not alch_icon:
-            print('Had an issue finding alch icon, opening menu')
-            move_mouse(705, 706, 758, 759, click=True)
-            time.sleep(.1)
-            open_magic_menu(safe=False)
-            time.sleep(.5)
-            alch_icon, info = click_image(
-                'high_alch.png',
-                threshold=threshold,
-                region=list(inv_region),
-                debug=debug
-            )
-            time.sleep(.1)
-            pyautogui.moveRel(-250, -250)
-            time.sleep(.3)
-            item, info = click_image(
-                item_img,
-                threshold=threshold,
-                region=list(inv_region),
-                debug=debug
-            )
-            time.sleep(2.5)
-        else:
-            time.sleep(.3)
-            item, info = click_image(
-                item_img,
-                threshold=threshold,
-                region=list(inv_region),
-                debug=debug
-            )
-            time.sleep(2.5)
-
-
-
-        if item:
-            pass
-        else:
-            # No item found, click away to exit high alch
-            move_mouse(610, 611, 765, 766, click=True)
-            state = False
-
-def read_hp():
-    screen_Image(616, 88, 636, 105, 'hp.png')
-
-    hp = Image_to_Number(
-        'thresh',
-        'hp.png',
-        '--psm 8 -c tessedit_char_whitelist=0123456789'
-    )
-
-    hp = ''.join(filter(str.isdigit, hp))
-
-    return int(hp) if hp else None
 
 def expanding_color_search(color=BLUE_BGR, min_clicks = 1, max_clicks = 3):
     SEARCH_LIST = [
@@ -2782,11 +2541,12 @@ def _wait_selected(slot, want=True, timeout=1.6):
     return wait_for(lambda: slot not in selected_slots(), timeout=timeout, poll=(0.12, 0.2))
 
 
-def deposit_all(max_tries=3, keep=()):
+def deposit_all(max_tries=3, keep=(), bank_bgr=PINK_BGR):
     """Bank must be open. Clicks deposit-all (by habit 1-4 times), then makes sure the
     inventory really is empty, clicking again if not (e.g. after a missed click).
     Returns False if it still isn't empty after max_tries. keep: slots that stay put
     (locked inventory slots, which deposit-all skips) - they don't count as "not empty".
+    bank_bgr: the banker's highlight, in case the bank has to be opened again.
     Sometimes misclicks first, but only inside DEPOSIT_MISS_ZONES (measured safe spots,
     never the deposit-worn-items button)."""
     for attempt in range(max_tries):
@@ -2795,7 +2555,7 @@ def deposit_all(max_tries=3, keep=()):
             # it walks the character away. Open the bank again instead.
             say('Bank is not open - opening it before depositing')
             log_event('deposit_bank_closed', attempt + 1)
-            if not open_bank():
+            if not open_bank(bank_bgr):
                 break
         _deposit_click(allow_miss=attempt == 0)
         if wait_for(lambda: not [x for x in occupied_slots() if x not in keep], timeout=2.5, poll=(0.25, 0.45)):
@@ -3166,7 +2926,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
                 f'depositing and withdrawing again')
             log_event('withdraw_redo', count)
             hwait(0.7, 0.45, lo=0.25, hi=2.5)               # "huh, that's short"
-            if deposit_all(keep=keep):
+            if deposit_all(keep=keep, bank_bgr=bank_bgr):
                 ensure_bank_tab()
                 withdraw(bank_slot_list, allow_misses=False)
                 ok, count = _inventory_ok(keep)
@@ -3179,7 +2939,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
                 return f'out of supplies: the bank gave nothing - see {path}'
             return (f'out of supplies: the bank gave {count} items, a normal trip has '
                     f'{EXPECTED_ITEMS} - see {path}')
-        if EXPECTED_ITEMS is None:
+        if EXPECTED_ITEMS is None and in_game():   # the login screen looks like a few items
             EXPECTED_ITEMS = count
             say(f'A normal trip fills {count} inventory slots - will check this every trip')
         PROGRESS.bank_counts(stacks, x_amount or max(1, count // max(1, len(bank_slot_list))))
@@ -3218,6 +2978,47 @@ def dialog_open():
     left, top, right, bottom = CHATBOX_REGION
     return Image_count(CONTINUE_IMAGE, image='chatshot.png', threshold=0.85,
                        left=left, top=top, right=right, bottom=bottom) > 0
+
+
+# The title of the "What would you like to make?" menu ("How many would you like to cook?"...) is
+# bold dark brown at the top of the chatbox. That exact colour is hardly used otherwise: at most
+# 47 pixels in 72 of your screenshots, against 620 to 719 in pictures of three such titles.
+MAKE_TITLE_RGB = (64, 48, 32)
+MAKE_TITLE_PIXELS = 250
+EARLY_SPACE_RATE = 0.06             # how often space is pressed too early, before the menu is there
+_MAKE_MENU = {'seen': 0, 'missed': 0}
+
+
+def make_menu_open():
+    """True if the chatbox asks what (or how many) to make."""
+    left, top, right, bottom = CHATBOX_REGION
+    top -= 8                                                      # the title is at the very top
+    px = np.array(pyautogui.screenshot(region=(left, top, right - left, bottom - top)).convert('RGB')).astype(int)
+    rows = (np.abs(px - MAKE_TITLE_RGB).max(axis=2) <= 2).sum(axis=1)
+    return int(np.convolve(rows, np.ones(16, int)).max()) >= MAKE_TITLE_PIXELS     # on one line of text
+
+
+def answer_make_menu(expected, press=None):
+    """The make menu should open in about `expected` seconds: wait until it's there, react and
+    press space (or call press, to choose an option). Now and then space comes too early first,
+    like a person's. If the menu isn't seen, press anyway: extra presses do no harm. Some have
+    no such menu (an anvil), so after two trips without one it goes by time alone."""
+    start = time.time()
+    by_time = _MAKE_MENU['missed'] >= 2 and not _MAKE_MENU['seen']
+    if press is None and not by_time and random.random() < EARLY_SPACE_RATE:
+        if not wait_for(make_menu_open, timeout=expected * random.uniform(0.4, 0.85), poll=(0.1, 0.2)):
+            log_event('early_space')
+            say('Pressing space a little early')
+            press_space('early')
+    limit = expected if by_time else expected + 3
+    seen = wait_for(make_menu_open, timeout=limit - (time.time() - start), poll=(0.1, 0.2))
+    _MAKE_MENU['seen' if seen else 'missed'] += 1
+    if not seen and not by_time:
+        log_event('make_menu_missed')
+        say("Didn't see the make menu - pressing anyway")
+    hwait(0.45, 0.4, lo=0.18, hi=2.5)                              # notice it
+    (press or press_space)()
+    return seen
 
 
 class _Attention:
@@ -3976,8 +3777,7 @@ class SessionLog:
 LOG = None
 
 # Reasons to stop that need no picture; anything else is unexpected
-EXPECTED_STOPS = ('finished', 'run time reached', 'real-time limit', 'all ', 'stopped by you',
-                  'stopped at the manual-banking popup', 'stopped at the walking popup')
+EXPECTED_STOPS = run_report.EXPECTED_STOPS
 
 
 def picture_of_stop(reason):
@@ -4006,6 +3806,7 @@ def picture_of_stop(reason):
 def start_session_log(script):
     """Call once at the start of a script. Everything after this gets logged."""
     global LOG
+    run_report.drop_old_logs()
     LOG = SessionLog(script)
     remember_account_in_game()                   # already in the game: send the name from the start
     LOG.reporter = run_report.start(

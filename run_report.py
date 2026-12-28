@@ -44,7 +44,14 @@ HERE_SECONDS = 30               # how often a VM says that it is on
 HERE_PORT = 8764                # held on this VM only, so the program runs once
 TIMEOUT = 3                     # seconds to wait for each address
 CLEAR_KEEP_SECONDS = 600        # clear-logs leaves files this new alone
+LOGS_KEEP_DAYS = 14             # older logs and screenshots are deleted when a script starts
 ASLEEP_AFTER = 300              # no update for this long = the VM was suspended, not playing
+
+
+# Reasons for a run to end that are fine: no picture on the dashboard, and the rotation goes on
+# with the account. Anything else is a problem.
+EXPECTED_STOPS = ('finished', 'run time reached', 'real-time limit', 'all ', 'stopped by you',
+                  'stopped at the manual-banking popup', 'stopped at the walking popup')
 
 
 # ------------------------------------------------------------------ what the account was doing
@@ -419,12 +426,31 @@ def import_logs(config):
 
 
 # ------------------------------------------------------------------ clearing logs
+def log_files():
+    return glob.glob(os.path.join(LOG_DIR, '*.csv')) + glob.glob(os.path.join(LOG_DIR, '*.png'))
+
+
+def drop_old_logs():
+    """Delete logs and screenshots older than LOGS_KEEP_DAYS. Every script does this when it starts."""
+    oldest = time.time() - LOGS_KEEP_DAYS * 86400
+    deleted = 0
+    for path in log_files():
+        try:
+            if os.path.getmtime(path) < oldest:
+                os.remove(path)
+                deleted += 1
+        except OSError:
+            pass                    # in use, or another script just deleted it
+    if deleted:
+        print(f'Deleted {deleted} log file(s) older than {LOGS_KEEP_DAYS} days')
+
+
 def clear_logs():
     """Delete the session logs, rotation logs and screenshots in logs/. A run that is going on
     keeps its files: Windows won't delete an open log, and anything from the last few minutes
     is left alone. Today's hours in the rotation are not in logs/, so they stay."""
     old, recent = [], 0
-    for path in glob.glob(os.path.join(LOG_DIR, '*.csv')) + glob.glob(os.path.join(LOG_DIR, '*.png')):
+    for path in log_files():
         if time.time() - os.path.getmtime(path) < CLEAR_KEEP_SECONDS:
             recent += 1
         else:

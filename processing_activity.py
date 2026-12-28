@@ -27,9 +27,7 @@ class Processing(Activity):
         # a 2nd click would trigger the processor's own left-click option instead.
         f2.click_object(self.processor_bgr, spam=not s['use_inv_slot'], label='processor')
 
-        f2.jitter_sleep(s['walk_ticks'] * f2.TICK, rel=0.1)  # walk to the processor
-        f2.hwait(0.55, 0.4, lo=0.2, hi=2.5)                  # notice the prompt
-        f2.press_space()
+        f2.answer_make_menu(s['walk_ticks'] * f2.TICK)       # it opens after the walk to the processor
 
         # batches end early via the last-slot watch (finish_early)
         last = self.slots[-1]
@@ -47,8 +45,7 @@ class Processing(Activity):
             f2.select_inv_item([slot], 'inv (last item)')
             f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
         f2.click_object(self.processor_bgr, label='processor (resume)')
-        f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)               # already next to it; wait for the prompt
-        f2.press_space()
+        f2.answer_make_menu(0.7)                         # already next to it
 
     def other_item(self):
         """True if this trip's items look different from those of the last trip that worked.
@@ -62,7 +59,7 @@ class Processing(Activity):
         """Returns None if banking went fine, otherwise what went wrong."""
         if not f2.open_bank(self.bank_bgr):
             return 'bank did not open'
-        if not f2.deposit_all(keep=self.keep):
+        if not f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr):
             return 'could not empty the inventory'
         return f2.withdraw_and_close([self.settings['bank_slot']], self.bank_bgr,
                                      habit_rate=CLOSE_HABIT_RATE, keep=self.keep)
@@ -97,8 +94,8 @@ class Processing(Activity):
                    else 'Could not select an inventory item - the start check will redo it')
             f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
         ok = self.process() != 'not_started'
-        if not ok and not f2.in_game():
-            return None
+        if not f2.in_game():
+            return None          # logged out: not a failed trip, and not a whole batch either
         if not ok:
             f2.say('Processing never started this trip')
             if self.other_item():

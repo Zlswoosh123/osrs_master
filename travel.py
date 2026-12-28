@@ -8,11 +8,13 @@ import functions2 as f2
 from activity import Stop
 
 ARRIVE_CHECK = 6        # seconds to look for the place's highlight before asking (again)
+ANSWER_WITHIN = 15      # minutes a popup waits for you: nobody may be there (overnight, rotation)
 
 
-def ask_you(text, title, what):
+def ask_you(text, title, what, done):
     """Pop up and wait for you: 'Resume' or 'Stop'. what: for the log. Returns (choice, seconds
-    waited)."""
+    waited). No answer for ANSWER_WITHIN minutes: 'Resume' if done() says you did it anyway and
+    only forgot the popup, else 'Timeout'."""
     import pyautogui
     f2.log_event(f'{what}_wait')
     try:
@@ -21,11 +23,21 @@ def ask_you(text, title, what):
     except Exception:
         pass
     started = time.time()
-    choice = pyautogui.confirm(text=text, title=title, buttons=['Resume', 'Stop'])
+    choice = pyautogui.confirm(text=text, title=title, buttons=['Resume', 'Stop'],
+                               timeout=ANSWER_WITHIN * 60 * 1000)
+    if choice == 'Timeout' and f2.wait_for(done, timeout=3, poll=(0.4, 0.8)):
+        choice = 'Resume'
     waited = time.time() - started
     f2.PROGRESS.was_away(waited)
     f2.log_event(f'{what}_done', round(waited), str(choice))
     return choice, waited
+
+
+def popup_stop(choice, name):
+    """Why the run ends when a popup's answer wasn't Resume."""
+    if choice == 'Timeout':
+        return f'nobody answered the {name} popup for {ANSWER_WITHIN} min'
+    return f'stopped at the {name} popup'
 
 
 def go(there, place, highlight):
@@ -38,10 +50,10 @@ def go(there, place, highlight):
             return None
         f2.say(f'Waiting for you to walk to {place} (see the popup)')
         choice, waited = ask_you(f'{hint}Walk to {place}, then:\n- Resume: carry on there\n- Stop: end the run',
-                                 'Routine - time to walk', 'walk')
+                                 'Routine - time to walk', 'walk', done=there)
         total += waited
         if choice != 'Resume':
-            raise Stop('stopped at the walking popup')
+            raise Stop(popup_stop(choice, 'walking'))
         f2.focus_game()
         f2.hwait(0.8, 0.4, lo=0.3, hi=2.0)
         hint = f"I can't see the {highlight} highlight there yet.\n\n"

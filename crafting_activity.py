@@ -3,6 +3,8 @@ import functions2 as f2
 import runtime_vars as v
 from activity import Activity, Stop, UsedUp
 
+MENU_SECS = 0.7             # the make menu usually opens this soon after using A on B
+
 
 class Crafting(Activity):
     name = 'Crafting'
@@ -23,19 +25,18 @@ class Crafting(Activity):
         return None
 
     def make(self, step, number):
-        """Answer the make prompt: space makes what was made last. A step with an option number
+        """Wait for the make menu and answer it: space makes what was made last. A step with an option number
         presses that key until the game is sure to remember it (after a login, a pause or
         another activity), and always if the trip has several combine steps."""
         if step['option'] and (len(self.steps) > 1 or self.chosen.get(number) != f2.MAKE_MEMORY[0]):
-            f2.press_option(step['option'])
+            f2.answer_make_menu(MENU_SECS, lambda: f2.press_option(step['option']))
         else:
-            f2.press_space()
+            f2.answer_make_menu(MENU_SECS)
 
     def run_step(self, step, number, drift):
         """Use slot A on slot B, choose what to make, then wait out the processing like a person.
         Returns 'done', or 'not_started' if the step never got going (even after redos)."""
         if f2.use_item_on_item(step['a'], step['b'], f'step{number}'):
-            f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)           # wait for the make prompt, then react
             self.make(step, number)
 
         def resume():
@@ -44,13 +45,11 @@ class Crafting(Activity):
             f2.move_mouse(*f2.inventory_spots[max(step['a'])], click=True)
             f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
             f2.move_mouse(*f2.inventory_spots[max(step['b'])], click=True)
-            f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
             self.make(step, number)
 
         def restart():
             """Nothing started (a click didn't take): do the combine again."""
             if f2.use_item_on_item(step['a'], step['b'], f'step{number} again'):
-                f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
                 self.make(step, number)
 
         # The first items of the batch are in the lowest slots of each range: if none of
@@ -78,7 +77,7 @@ class Crafting(Activity):
         if leftovers:
             f2.say(f'{len(leftovers)} item(s) already in the inventory - depositing first')
             f2.log_event('leftovers', len(leftovers))
-            if not f2.deposit_all(keep=self.keep):
+            if not f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr):
                 if not f2.in_game():
                     return False
                 raise Stop(self.not_emptied())
@@ -97,7 +96,7 @@ class Crafting(Activity):
             if not f2.in_game():
                 return False
             raise Stop('bank did not open')
-        if not f2.deposit_all(keep=self.keep):
+        if not f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr):
             if not f2.in_game():
                 return False
             raise Stop(self.not_emptied())
@@ -118,8 +117,8 @@ class Crafting(Activity):
                 f2.say(f'Step {i} never started - skipping the rest of this trip')
                 trip_ok = False
                 break
-        if not trip_ok and not f2.in_game():
-            return None                                  # it was a logout, not a failed step
+        if not f2.in_game():
+            return None          # logged out: not a failed step, and not a whole batch either
         self.count_trip(trip_ok, 'a step')
 
         if v.breaks:

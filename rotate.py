@@ -41,6 +41,7 @@ import win32con
 import win32gui
 
 import rotation_link
+import run_report
 import shared_presets
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,7 +65,10 @@ SCRIPTS = {                             # script -> its presets file
     'AIO_Combat.py': 'combat_presets.json',
 }
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
-GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
+GOOD_ENDINGS = run_report.EXPECTED_STOPS
+MISSING_TRIES = 3                       # no window for an account this many times: done for today
+MISSING_WAIT = 20 * 60                  # seconds before looking for its window again
+LOGOUT_WAITS = (0, 30, 60, 120)         # seconds before each try to log out after a session
 
 
 def say(text):
@@ -142,6 +146,18 @@ def to_login_screen(hwnd):
         f2.logout()
         state = f2.game_state()
     return state
+
+
+def logged_out(hwnd):
+    """After a session: make sure this account is offline before another one logs in."""
+    for wait in LOGOUT_WAITS:
+        time.sleep(wait)
+        if not win32gui.IsWindow(hwnd):
+            return True                          # the client is closed
+        if to_login_screen(hwnd) not in ('in_game', 'logout_panel', 'welcome'):
+            return True
+        say('Still logged in - trying to log out again')
+    return False
 
 
 def identify(names):
@@ -477,6 +493,7 @@ def run():
     if missing:
         say(f"Can't find a client for {', '.join(missing)} - they'll be skipped until found")
 
+    looked = {}                                     # {name: (times its window was missing, look again at)}
     while True:
         LINK.changed.clear()
         new = read_config()                         # changed from the dashboard, or by hand
@@ -500,6 +517,16 @@ def run():
             while datetime.datetime.now() < tomorrow and not LINK.changed.is_set():
                 time.sleep(1)                        # not changed.wait(): on Windows Ctrl+C can't end that
             continue
+        there = [a for a in ready if looked.get(a['name'], (0, 0))[1] <= time.time()]
+        if not there:                               # only accounts without a window are left
+            again = min(looked[a['name']][1] for a in ready)
+            say(f'Waiting for a client to show up - looking again in {(again - time.time()) / 60:.0f} min')
+            while time.time() < again and not LINK.changed.is_set():
+                time.sleep(1)
+            if LINK.changed.is_set():               # you may just have opened it
+                looked = {n: (times, 0) for n, (times, _) in looked.items()}
+            continue
+        ready = there
         # next in fixed order, skipping accounts that are done for the day
         for step in range(len(accounts)):
             account = accounts[(state['next'] + step) % len(accounts)]
@@ -518,12 +545,19 @@ def run():
             windows = identify(names)                # a client was reopened, or the handle changed
             hwnd = windows.get(name)
         if not hwnd:
-            say(f'No client found for {name} - skipping it today')
+            times = looked.pop(name, (0, 0))[0] + 1
+            if times < MISSING_TRIES:
+                looked[name] = times, time.time() + MISSING_WAIT
+                say(f'No client found for {name} - trying again at its next turn')
+                rotation_log('client_missing', name, f'{times} of {MISSING_TRIES}')
+                continue
+            say(f'No client found for {name} {times} times - skipping it today')
             with FILES:
                 state = load_state(names)
                 state['benched'][name] = 'client not found'
                 save_state(state)
             continue
+        looked.pop(name, None)
 
         bring_to_front(hwnd, runelite_windows())
         screen = to_login_screen(hwnd)
@@ -549,8 +583,10 @@ def run():
             return
         doing('between')
 
-        if to_login_screen(hwnd) in ('in_game', 'logout_panel'):
-            say(f'{name} is still logged in - logging out')
+        if not logged_out(hwnd):
+            say(f"{name} can't be logged out - ending the rotation, so that no two accounts are online")
+            rotation_log('logout_failed', name)
+            return
         gap = random.uniform(*GAP_SECONDS)
         say(f'Next session in {gap:.0f}s')
         time.sleep(gap)

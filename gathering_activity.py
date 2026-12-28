@@ -6,7 +6,7 @@ import time
 import functions2 as f2
 from activity import Activity, Stop, ToolGone, UsedUp
 from gathering_box import kept_slots
-from travel import ask_you, leave_bank
+from travel import ask_you, leave_bank, popup_stop
 
 REGION = [0, 40, 600, 610]                     # game view (client coords), above the chat lines
 GEM_IMAGES = ['gem_icon.png', 'gem_icon2.png', 'gem_icon3.png', 'gem_icon4.png']
@@ -60,6 +60,7 @@ class Gathering(Activity):
         if self.settings['hop_list']:
             f2.worlds = list(self.settings['hop_list'])      # hop only between these worlds
         self.container_used = False
+        self.teleported = False     # at the bank it teleported to
         self.trip_open = False
         self.soft_fails = 0
         self.hops_in_row = 0
@@ -110,6 +111,7 @@ class Gathering(Activity):
           'not_started' - never started gathering after the click
           'stalled'     - no new item for the stall time
           'dialog'      - a 'Click here to continue' (e.g. level-up)
+          'logged_out'  - the game isn't on screen any more
         Gems get dropped and specs used along the way without leaving this loop.
         """
         s = self.settings
@@ -126,8 +128,9 @@ class Gathering(Activity):
             if now < st['next']:
                 return False
             st['next'] = now + random.uniform(1.2, 2.5)       # look every couple of seconds
-            if not f2.inventory_tab_open():
-                f2.ensure_inventory()
+            if not f2.inventory_tab_open() and not f2.ensure_inventory() and not f2.in_game():
+                st['result'] = 'logged_out'                   # don't count what the login screen shows
+                return True
             count = len(f2.occupied_slots())
             if count > st['count']:
                 self.made += count - st['count']
@@ -215,7 +218,7 @@ class Gathering(Activity):
         s = self.settings
         if not f2.open_bank(self.banker_bgr):
             return 'bank did not open'
-        if not f2.deposit_all(keep=self.keep):
+        if not f2.deposit_all(keep=self.keep, bank_bgr=self.banker_bgr):
             return 'could not empty the inventory'
         if s['container_slot'] is not None and self.container_used:
             f2.hwait(0.5, 0.4, lo=0.2, hi=1.5)
@@ -223,7 +226,7 @@ class Gathering(Activity):
             f2.say('Emptied the container into the bank')
             f2.log_event('container_empty')
             f2.hwait(0.6, 0.3, lo=0.35, hi=1.4)
-            if not f2.deposit_all(keep=self.keep):                 # in case it emptied into the inventory
+            if not f2.deposit_all(keep=self.keep, bank_bgr=self.banker_bgr):   # in case it emptied into the inventory
                 return 'could not empty the inventory'
             self.container_used = False
         if not leave_bank():
@@ -252,9 +255,12 @@ class Gathering(Activity):
             f2.log_event('teleport_retry', 'out')
         else:
             return 'teleported, but no banker highlight in sight'
-        problem = self.bank_and_deposit()
-        if problem:
-            return problem
+        self.teleported = True
+        return self.bank_and_deposit() or self.teleport_back()
+
+    def teleport_back(self):
+        s = self.settings
+        wait = s['tele_wait']
         for attempt in range(2):
             click_slot(s['tele_back_slot'], 'teleport back')
             f2.jitter_sleep(wait * 0.7, rel=0.15)
@@ -267,6 +273,9 @@ class Gathering(Activity):
             f2.log_event('teleport_retry', 'back')
         else:
             return 'teleport back did not work'
+        if not f2.in_game():                                   # the banker is out of sight there too
+            return 'logged out'
+        self.teleported = False
         f2.ensure_inventory()
         if self.path_bgr is not None:
             for _ in range(6):                                 # e.g. a fairy ring, then the spot
@@ -286,8 +295,7 @@ class Gathering(Activity):
             if not f2.use_item_on_item([s['process_a']], [s['process_b']], 'process'):
                 continue
             if s['process_space']:
-                f2.hwait(1.0, 0.3, lo=0.6, hi=2.5)
-                f2.press_space()
+                f2.answer_make_menu(0.7)
             started = f2.inv_change_watch([x for x in f2.occupied_slots() if x not in self.keep], 'any')
             if f2.wait_for(started, timeout=per * 3 + 4, poll=(0.3, 0.5)):
                 f2.say('Processing')
@@ -305,10 +313,11 @@ class Gathering(Activity):
         f2.say('Inventory full - waiting for you to bank (see the popup)')
         choice, waited = ask_you("Inventory full.\n\nBank by hand now, come back to the gathering spot, then:\n"
                                  "- Resume: carry on gathering\n- Stop: end the run",
-                                 'AIO Gathering - bank now', 'manual_bank')
+                                 'AIO Gathering - bank now', 'manual_bank',
+                                 done=lambda: f2.in_game() and len(f2.occupied_slots()) < FULL and self.resource_visible())
         self.waited += waited                               # doesn't count toward the run time
         if choice != 'Resume':
-            return 'stopped at the manual-banking popup'
+            raise Stop(popup_stop(choice, 'manual-banking'))
         f2.say(f'Resuming after {waited / 60:.1f} min of manual banking')
         self.after_pause()                  # you emptied the container, and may have moved things
         f2.focus_game()
@@ -324,6 +333,8 @@ class Gathering(Activity):
         action = self.settings['full_action']
         f2.say(f'Inventory full - {action.lower()}')
         problem = self.FULL_ACTIONS[action](self)
+        if problem and not f2.in_game():
+            return None                 # that's why: log back in, then have another go
         if problem and problem.startswith(SOFT):
             # Worth another go next time round; only give up if it keeps happening
             self.soft_fails += 1
@@ -386,6 +397,11 @@ class Gathering(Activity):
         self.check_keep_slots(occupied)
         if len(occupied) >= FULL:
             return self.handle_full()
+        if self.teleported and not self.resource_visible():    # logged out at the bank, before the way back
+            problem = self.teleport_back()
+            if problem and f2.in_game():
+                raise Stop(problem)
+            return None
         if not self.resource_visible() or self.retries >= 3:
             self.find_resource()
             return None

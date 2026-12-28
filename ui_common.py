@@ -1,4 +1,5 @@
 """Shared helpers for the settings windows (the *_box.py files)."""
+import os
 import random
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -129,6 +130,10 @@ class PresetBar:
                                          command=self._share_clicked)
         self.share_box.grid(row=0, column=3, padx=(10, 0))   # same row: gotr's window fills the screen
         self._refresh("")
+        if shared_presets.load(self.path) is None:
+            messagebox.showwarning("Presets can't be read", f"{os.path.basename(self.path)} has a mistake in it (a "
+                                   "typo?), so no presets are shown. Nothing is lost: Start leaves the file as it is. "
+                                   "Saving a preset here puts it aside under another name first.", parent=window)
 
     def _refresh(self, name):
         """Show what the file holds now, with this preset selected ("" = none)."""
@@ -145,6 +150,8 @@ class PresetBar:
 
     def remember_choice(self):
         """Start was pressed: open with this preset next time."""
+        if shared_presets.load(self.path) is None:
+            return                          # can't be read: leave it for you to repair
         data = shared_presets.read_file(self.path)
         data["last_used"] = self.name.get() if self.name.get() in data["presets"] else ""
         self._try(lambda: shared_presets.write_file(self.path, data))

@@ -192,7 +192,7 @@ class Tools:
         for slot in locked:
             if slot in items and not f2.set_slot_lock(slot, False):
                 return f'could not unlock inventory slot {slot}'
-        if f2.occupied_slots() and not f2.deposit_all():
+        if f2.occupied_slots() and not f2.deposit_all(bank_bgr=step.work.bank_bgr):
             return 'could not empty the inventory'
         for slot, (tab, bank_slot, quantity) in sorted(step.tools.items()):
             problem = f2.take_tool(tab, bank_slot, slot, quantity)
@@ -207,7 +207,7 @@ def put_away(work):
         return True
     if not f2.open_bank(work.bank_bgr):
         problem = 'bank did not open'
-    elif not f2.deposit_all(keep=work.keep):
+    elif not f2.deposit_all(keep=work.keep, bank_bgr=work.bank_bgr):
         problem = work.not_emptied()
     else:
         return True
