@@ -19,3 +19,9 @@ run_report.json
 run_reports_unsent/
 # Presets saved in the settings windows (shared ones are on the main PC, see shared_presets.py)
 *presets.json
+*presets.json.*
+# Pictures the older scripts write while they run
+images/screenshot2.png
+images/miner_img.png
+images/gf_stage.png
+images/*_enhanced.png
