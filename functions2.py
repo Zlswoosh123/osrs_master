@@ -2273,14 +2273,19 @@ def bank_selected_tab():
     return selected[0] if len(selected) == 1 else None
 
 
+def bank_tab_name(i):
+    """As the bank's title bar says it: "Tab 1" is the first one next to the main tab."""
+    return 'main tab' if i == 1 else f'Tab {i - 1}' if i else 'an unknown tab'
+
+
 def bank_tab_spot(i):
     x1 = BANK_TAB_X0 + i * BANK_TAB_W
     return (x1 + 9, x1 + 31, 74, 96)
 
 
 def use_bank_tab(tab, expected_items=None):
-    """Withdraw from this bank tab from now on (1 = main tab, 2 = the first one next to it): the
-    next withdraw clicks it. For switching to other materials, so the Withdraw-X amount is
+    """Withdraw from this bank tab from now on (counted from the left, 1 = main tab): the next
+    withdraw clicks it. For switching to other materials, so the Withdraw-X amount is
     set again too. expected_items: how many slots a withdraw fills there, if known."""
     global START_TAB, SET_TAB, EXPECTED_ITEMS
     START_TAB = SET_TAB = tab
@@ -2296,22 +2301,23 @@ def ensure_bank_tab():
     if START_TAB is None:
         START_TAB = tab
         if tab is not None:
-            say(f'Bank is on tab {tab} ({"main tab" if tab == 1 else "a custom tab"}) - will keep it there')
+            say(f'Bank is on {bank_tab_name(tab)} - will keep it there')
         return None
     if tab == START_TAB or (tab is None and SET_TAB is None):
         return None
     if SET_TAB is None:
-        say(f'Bank switched to tab {tab} - clicking back to tab {START_TAB}')
+        say(f'Bank switched to {bank_tab_name(tab)} - clicking back to {bank_tab_name(START_TAB)}')
         log_event('bank_tab_fix', tab, f'back to {START_TAB}')
     else:
-        say(f'Clicking bank tab {START_TAB}')
+        say(f'Clicking the bank tab: {bank_tab_name(START_TAB)}')
         log_event('bank_tab', START_TAB, f'from {tab}')
     for _ in range(2):
         hwait(0.5, 0.4, lo=0.2, hi=1.5)
         move_mouse(*bank_tab_spot(START_TAB), click=True)
         if wait_for(lambda: bank_selected_tab() == START_TAB, timeout=2.5, poll=(0.3, 0.5)):
             return None
-    return f'bank is on tab {bank_selected_tab()} and clicking tab {START_TAB} did not switch back'
+    return (f'bank is on {bank_tab_name(bank_selected_tab())} and clicking {bank_tab_name(START_TAB)} '
+            f'did not switch to it')
 
 
 def bank_is_open():

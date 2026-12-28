@@ -57,8 +57,8 @@ class Step:
                 f2.reset_camera()
         ends = [f'{(self.ends_at - time.time()) / 60:.0f} min'] if self.ends_at else []
         ends += [f'{self.target} made'] if self.target else []
-        f2.say(f"=== Now {self.label}, bank tab {self.tab}, until {' or '.join(ends) or 'it runs out'} ===")
-        f2.log_event('routine_step', self.label, f"tab {self.tab}, until {' or '.join(ends) or 'used up'}")
+        f2.say(f"=== Now {self.label}, {f2.bank_tab_name(self.tab)}, until {' or '.join(ends) or 'it runs out'} ===")
+        f2.log_event('routine_step', self.label, f"{f2.bank_tab_name(self.tab)}, until {' or '.join(ends) or 'used up'}")
 
     def end(self):
         # it never started: maybe only half the materials came along, so learn that anew

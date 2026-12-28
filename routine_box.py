@@ -13,7 +13,7 @@ SCREEN_MARGIN = 40
 START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
 MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay under it
 KINDS = {"Crafting": message_box, "Processing": processing_box}     # whose presets a step can use
-TABS = ["1 (main)"] + [str(n) for n in range(2, 11)]
+TABS = ["Main tab"] + [f"Tab {n}" for n in range(1, 10)]     # as the bank's title bar says it
 
 STEP_FIELDS = ("preset", "tab", "minutes", "count")   # preset: "Crafting: NAME" / "Processing: NAME"
 DEFAULTS = {
@@ -200,8 +200,8 @@ def get_user_inputs():
         text="A step ends at the minutes or the amount, whichever comes first (ranges like 40-70 are\n"
              "picked anew each time). Both blank = until its materials run out. A step that runs out\n"
              "is tried once more on its next turn, then left out for the rest of the run.\n"
-             "Bank tabs count from the left: 1 = main tab, 2 = the first tab next to it. The preset's bank\n"
-             "slots are the first items in that tab. Turn on bank placeholders so they stay in place.\n"
+             "Bank tab: the name in the bank's title bar when that tab is open. The preset's bank slots\n"
+             "are the first items in that tab. Turn on bank placeholders so they stay in place.\n"
              "The preset's own amount, run duration and long breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",
     ).grid(row=2, column=0, sticky="w", pady=(6, 0))
@@ -233,6 +233,6 @@ def ask():
     """Show the settings window (or use the rotation's preset) and return the settings."""
     settings = get_user_inputs()
     for i, step in enumerate(settings["steps"], start=1):
-        print(f"Step {i}: {step['preset']}, bank tab {step['tab']}, minutes {step['minutes'] or '-'}, "
+        print(f"Step {i}: {step['preset']}, {TABS[step['tab'] - 1]}, minutes {step['minutes'] or '-'}, "
               f"how many {step['count'] or '-'}")
     return settings
