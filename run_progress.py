@@ -17,6 +17,8 @@ class Progress:
         self.left_out = []      # routine steps that can't go on
         self.paces = {}         # {routine step: (per_item, per_trip)} from its earlier turns
         self.active = False     # the script says how far it is
+        self.run_started = None
+        self.long_break = None  # {'off': True}, or {'on': on a break now?, 'since', 'until'}
         self.tell = lambda: None        # send it now, not at the next minute (set by functions2)
 
     def begin(self, goal=None, ends_at=None, unit='made', step='', run_ends_at=None):
@@ -26,6 +28,7 @@ class Progress:
         self.run_ends_at = run_ends_at
         self.made = self.trips = 0
         self.started = self.at = time.time()
+        self.run_started = self.run_started or self.started
         self.away = 0.0
         # seconds of playing time; steps can be too short to find out anew every turn
         self.per_item, self.per_trip = self.paces.get(step, (None, None))
@@ -33,6 +36,12 @@ class Progress:
         self.slots = 0                              # how many bank slots a trip needs
         self.ran_out = False
         self.active = True
+        self.tell()
+
+    def breaks(self, on=False, until=None):
+        """The next long break is due at `until`, or on: this one lasts until then. No time: the
+        run takes no long breaks."""
+        self.long_break = {'on': on, 'since': time.time(), 'until': until} if until else {'off': True}
         self.tell()
 
     def was_away(self, seconds):
@@ -110,7 +119,16 @@ class Progress:
                 'at_most': bool(self.goal and not self.per_item),
                 'run_seconds_left': None if run_left is None else round(run_left),
                 'seconds_done': round(time.time() - self.started),
+                'run_seconds_done': round(time.time() - self.run_started),
+                'break': self._break(),
                 'supplies': [{'slot': slot, 'left': x[0], 'rounded': x[1]} for slot, x in sorted(supplies.items())],
                 'trips_left': trips_left,
                 'supply_seconds': None if supply_seconds is None else round(supply_seconds),
                 'left_out': list(self.left_out)}
+
+    def _break(self):
+        b = self.long_break
+        if not b or 'off' in b:
+            return b
+        return {'on': b['on'], 'seconds_left': max(0, round(b['until'] - time.time())),
+                'seconds_done': round(time.time() - b['since'])}

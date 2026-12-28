@@ -488,6 +488,8 @@ class BreakScheduler:
             self._schedule_next()
             typical = [(lo * hi) ** 0.5 for lo, hi in (length_min, every_min)]
             PROGRESS.break_share = typical[0] / max(1, typical[1])
+        else:
+            PROGRESS.breaks()
 
     @staticmethod
     def _draw(lo, hi, sigma):
@@ -501,6 +503,7 @@ class BreakScheduler:
         self.next_break = time.time() + mins * 60
         at = time.strftime('%I:%M %p', time.localtime(self.next_break)).lstrip('0')
         print(f'Next long break in {mins:.0f} min (around {at})')
+        PROGRESS.breaks(until=self.next_break)
 
     def maybe_break(self):
         """Call at a natural stopping point. Takes a break if one is due.
@@ -516,6 +519,7 @@ class BreakScheduler:
         print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
         start = time.time()
         log_event('long_break_start')
+        PROGRESS.breaks(on=True, until=start + mins * 60)
         ge = _ge_when(GE_LONG_BREAK_CHANCE)
         if ge == 'start':
             visit_ge()                               # check prices, then step away

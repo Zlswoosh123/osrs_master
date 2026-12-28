@@ -152,6 +152,12 @@ def create_tables():
             db.execute('ALTER TABLE runs ADD COLUMN progress TEXT')     # a database from before
 
 
+def clean_break(b):
+    if not b or 'off' in b:
+        return b and {'off': True}
+    return {'on': bool(b['on']), 'seconds_left': max(0, int(b['seconds_left'])), 'seconds_done': max(0, int(b['seconds_done']))}
+
+
 def clean_progress(run):
     """Exactly what the page expects (see run_progress.Progress.snapshot), as JSON. Without it:
     {'missing': why}, so the page can say so. A run is worth keeping either way."""
@@ -167,7 +173,8 @@ def clean_progress(run):
             'made': whole(p['made']) or 0, 'goal': whole(p['goal']), 'unit': str(p['unit'])[:40], 'step': str(p['step'])[:120],
             'seconds_left': whole(p['seconds_left']), 'limit': str(p['limit'] or ''),
             'at_most': bool(p.get('at_most')), 'seconds_done': whole(p.get('seconds_done')),
-            'run_seconds_left': whole(p.get('run_seconds_left')),
+            'run_seconds_left': whole(p.get('run_seconds_left')), 'run_seconds_done': whole(p.get('run_seconds_done')),
+            'break': clean_break(p.get('break')),
             'supplies': [{'slot': int(s['slot']), 'left': int(s['left']), 'rounded': bool(s['rounded'])}
                          for s in p['supplies'][:28]],
             'trips_left': whole(p['trips_left']), 'supply_seconds': whole(p['supply_seconds']),

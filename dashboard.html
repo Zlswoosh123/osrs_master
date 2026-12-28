@@ -87,9 +87,9 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .vm select { max-width: 330px; }
 .vm label { white-space: nowrap; cursor: pointer; } .vm input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px; }
 .vm small { display: block; font-size: 12px; color: var(--muted); }
-.through { display: flex; align-items: center; gap: 10px; margin: 4px 0 2px; }
-.through .meter { width: auto; height: 10px; flex: 1; }
-.through b { white-space: nowrap; }
+.through { margin: 6px 0 4px; }
+.through > div:first-child { display: flex; justify-content: space-between; gap: 10px; }
+.through .meter { width: 100%; height: 9px; margin-top: 2px; }
 #accounts small, #runs small { display: block; font-size: 12px; color: var(--muted); max-width: 460px; }
 .box .low { margin-top: 3px; }
 .low { display: inline-block; font-weight: 600; color: var(--text); border: 1px solid var(--break); border-radius: 4px; padding: 0 6px; margin-right: 6px; }
@@ -211,18 +211,30 @@ const isLow = p => Boolean(p && (p.trips_left === 0 || (p.supply_seconds != null
 const madeText = p => count(p.made) + (p.goal ? ` of ${count(p.goal)}` : '') + ` ${p.unit}`;
 const NO_PROGRESS_YET = 150;                         // seconds a script gets before the page wonders where its progress is
 const timeLeft = p => p.seconds_left == null ? '' : p.seconds_left < 60 ? 'almost done' : (p.at_most ? 'up to ' : '') + about(p.seconds_left) + ' left';
-// how far along a running script (or the current step of its routine) is, towards whatever ends it first
-function bar(r) {
-  const p = r.live && r.progress;
-  if (!p) return null;                               // see whyNoProgress
-  const done = p.seconds_done != null ? p.seconds_done : p.step ? null : data.now - r.start;
-  const share = p.goal && (p.limit === 'goal' || p.seconds_left == null || done == null) ? p.made / p.goal
-    : p.seconds_left != null && done != null ? done / Math.max(1, done + p.seconds_left) : null;
-  if (share == null) return null;
-  const percent = Math.floor(Math.min(1, Math.max(0, share)) * 100), left = timeLeft(p);
-  return el('div', {className: 'through'}, el('div', {className: 'meter', role: 'progressbar', 'aria-label': `Progress of ${r.script} on ${r.account}`,
-    'aria-valuenow': percent, 'aria-valuemin': 0, 'aria-valuemax': 100}, el('span', {className: 'playing', style: {width: percent + '%'}})),
-    el('b', {}, `${percent}%, ${left || 'working out the time left'}`));
+const runLeft = p => p.step ? (p.run_seconds_left == null ? '' : p.run_seconds_left < 60 ? 'almost done' : about(p.run_seconds_left) + ' left') : timeLeft(p);
+// a bar with its name and value above it. share: 0 to 1, or null when it isn't known
+function bar(r, name, value, share, color) {
+  const percent = Math.floor(Math.min(1, Math.max(0, share || 0)) * 100);
+  return el('div', {className: 'through'}, el('div', {}, el('span', {className: 'muted'}, name), el('b', {}, value)),
+    el('div', {className: 'meter', role: 'progressbar', 'aria-label': `${name}, ${r.account}`, 'aria-valuenow': percent, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuetext': value},
+      el('span', {className: color, style: {width: percent + '%'}})));
+}
+const ofTime = (done, left) => done / Math.max(1, done + left);
+function breakBar(r) {
+  const p = r.progress, b = p.break, left = p.step ? p.run_seconds_left : p.seconds_left;
+  if (!b) return el('small', {}, `Pull the new code on ${r.vm} and start the script again to see its next break.`);
+  if (b.off) return el('small', {}, 'This run takes no long breaks.');
+  const share = ofTime(b.seconds_done, b.seconds_left);
+  if (b.on) return bar(r, 'On a break', b.seconds_left < 60 ? 'back any moment' : `back in ${about(b.seconds_left)}`, share, 'break');
+  if (left != null && left < b.seconds_left) return el('small', {}, 'No more long breaks before the run ends.');
+  return bar(r, 'Next break', b.seconds_left < 60 ? 'after this trip' : `in ${about(b.seconds_left)}`, share, 'break');
+}
+// the whole run, towards whatever ends it first
+function runBar(r) {
+  const p = r.progress, left = p.step ? p.run_seconds_left : p.seconds_left;
+  const done = p.run_seconds_done != null ? p.run_seconds_done : data.now - r.start;
+  const share = !p.step && p.goal && (p.limit === 'goal' || left == null) ? p.made / p.goal : left != null ? ofTime(done, left) : null;
+  return bar(r, 'Whole run', (share == null ? '' : Math.floor(Math.min(1, share) * 100) + '%, ') + (runLeft(p) || 'working out the time left'), share, 'playing');
 }
 function whyNoProgress(r) {
   return r.no_progress === 'old code' ? `No progress: ${r.vm} runs the script from before this was added. Pull the new code there, then start the script again.`
@@ -233,8 +245,8 @@ function progress(r) {
   const p = r.progress;
   if (!p) return r.live ? [el('small', {}, whyNoProgress(r))] : [];
   const ends = {time: p.step ? "until this step's time is up" : 'until the run time is up', supplies: 'until the supplies run out'}[p.limit];
-  const out = [bar(r), el('small', {}, (p.step ? p.step + ': ' : '') + madeText(p) + (r.live && ends && p.seconds_left != null ? `, ${ends}` : ''))];
-  if (r.live && p.run_seconds_left != null) out.push(el('small', {}, `Whole run: ${p.run_seconds_left < 60 ? 'almost done' : about(p.run_seconds_left) + ' left'}`));
+  const out = r.live ? [breakBar(r), runBar(r)] : [];
+  out.push(el('small', {}, (p.step ? p.step + ': ' : '') + madeText(p) + (r.live && p.step && timeLeft(p) ? `, ${timeLeft(p)}` : '') + (r.live && ends && p.seconds_left != null ? `, ${ends}` : '')));
   if (p.supplies.length || p.trips_left === 0) {
     const amount = s => s.rounded ? (s.left >= 1e7 ? `${s.left / 1e6}M` : `${s.left / 1e3}K`) : count(s.left);
     const least = p.supplies.reduce((a, b) => !a || b.left < a.left ? b : a, null), many = p.supplies.length > 1;
@@ -447,7 +459,7 @@ function drawRuns() {
       el('th', {className: 'num'}, 'Playing'), ...['Script', 'VM', 'Why it stopped'].map(t => el('th', {}, t)))),
     el('tbody', {}, ...runs.map(r => el('tr', {},
       el('td', {className: 'name'}, r.known && !r.picked ? r.account : accountPicker(r)),
-      el('td', {'data-label': 'Started'}, when(r.start)), el('td', {'data-label': 'Ended'}, r.live ? 'running' : when(r.end), r.live && r.progress && timeLeft(r.progress) ? el('small', {}, timeLeft(r.progress)) : null),
+      el('td', {'data-label': 'Started'}, when(r.start)), el('td', {'data-label': 'Ended'}, r.live ? 'running' : when(r.end), r.live && r.progress && runLeft(r.progress) ? el('small', {}, runLeft(r.progress)) : null),
       el('td', {className: 'num', 'data-label': 'Online', tip: split(r.hours) || 'Never in the game'}, hm(online(r.hours))),
       el('td', {className: 'num', 'data-label': 'Playing'}, hm(r.hours.playing || 0)),
       el('td', {'data-label': 'Script'}, r.script + (r.preset ? ` (${r.preset})` : ''),
