@@ -505,10 +505,14 @@ class BreakScheduler:
         print(f'Next long break in {mins:.0f} min (around {at})')
         PROGRESS.breaks(until=self.next_break)
 
-    def maybe_break(self):
-        """Call at a natural stopping point. Takes a break if one is due.
+    def due(self):
+        return self.enabled and time.time() >= self.next_break
+
+    def maybe_break(self, wait=None):
+        """Call at a natural stopping point. Takes a break if one is due. wait(seconds) replaces
+        the plain sleep, for scripts that must keep an eye on the game meanwhile.
         Returns the seconds spent on break (0 if none), so callers can extend their end time."""
-        if not self.enabled or time.time() < self.next_break:
+        if not self.due():
             return 0
         mins = self._draw(*self.length, sigma=0.3)
         room = real_minutes_left() - 1               # never run past the real-time limit
@@ -525,7 +529,7 @@ class BreakScheduler:
             visit_ge()                               # check prices, then step away
         logged_out = random.random() < LOGOUT_ON_LONG_BREAK_CHANCE and logout()
         _move_off_client()
-        time.sleep(mins * 60)
+        (wait or time.sleep)(mins * 60)
         if logged_out:
             problem = ensure_logged_in()             # back from the break: log in again
             if problem:

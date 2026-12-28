@@ -61,6 +61,7 @@ SCRIPTS = {                             # script -> its presets file
     'herb_clean.py': 'herb_clean_presets.json',
     'alch.py': 'alch_presets.json',
     'routine.py': 'routine_presets.json',
+    'AIO_Combat.py': 'combat_presets.json',
 }
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
 GOOD_ENDINGS = ('run time reached', 'real-time limit', 'all ', 'finished')
