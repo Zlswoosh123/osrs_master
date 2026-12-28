@@ -17,8 +17,8 @@ knew of the rotations: copy this file to back it up). "Start fresh" on the page 
 the history and leaves the old file beside it as dashboard.db.before-<date>.
 When a script stops unexpectedly its VM also sends a picture of the game (about 100 KB). Those
 are deleted after STOP_DAYS days, and only the newest STOP_LIMIT are kept.
-Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline, this PC's
-clock, null for none).
+Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline,
+Pacific, null for none). All times and days on the page are Pacific.
 """
 import base64
 import contextlib
@@ -527,8 +527,22 @@ document.querySelector('form').addEventListener('submit', async e => {
 
 
 # ------------------------------------------------------------------ what the page shows
+# Days are Pacific days whatever this PC's own time zone is. Worked out here because Python on Windows
+# comes without a list of time zones.
+def pacific(at):
+    """The date and time in Pacific at this moment (seconds since 1970)."""
+    utc = dt.datetime(1970, 1, 1) + dt.timedelta(seconds=at)
+    first = lambda month: dt.datetime(utc.year, month, 1)
+    sunday = lambda d: d + dt.timedelta(days=(6 - d.weekday()) % 7)
+    # daylight time: second Sunday of March to first Sunday of November, both at 2 AM Pacific
+    summer = sunday(first(3)) + dt.timedelta(days=7, hours=10) <= utc < sunday(first(11)) + dt.timedelta(hours=9)
+    return utc - dt.timedelta(hours=7 if summer else 8)
+
+
 def midnight(day):
-    return dt.datetime.combine(day, dt.time()).timestamp()
+    """When this Pacific day starts, in seconds since 1970."""
+    at = (day - dt.date(1970, 1, 1)).days * 86400 + 7 * 3600
+    return at if pacific(at).date() == day else at + 3600
 
 
 def parse_day(text):
@@ -579,7 +593,7 @@ def hours_by_account(db, start, end):
 def page_data(day=None, days=14):
     """Everything the page needs. day: the date on the timeline, None = the last 24 hours."""
     now = time.time()
-    today = dt.date.today()
+    today = pacific(now).date()
     line_start, line_end = (midnight(day), midnight(day + dt.timedelta(days=1))) if day else (now - 86400, now)
     dates = [today - dt.timedelta(days=n) for n in range(days - 1, -1, -1)]
     with database() as db:

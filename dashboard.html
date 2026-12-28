@@ -192,16 +192,23 @@ function tip(e, text) {
   e.addEventListener('mouseleave', () => { $('tip').hidden = true; });
 }
 const date = s => new Date(s * 1000);
-const clock = s => date(s).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
-const dayName = (s, o = {month: 'short', day: 'numeric'}) => date(s).toLocaleDateString([], o);
-const when = s => (date(s).toDateString() === date(data.now).toDateString() ? '' : dayName(s) + ', ') + clock(s);
+// every time and day on the page is Pacific, whatever the device is set to (dashboard.py's days are too)
+const timeZone = 'America/Los_Angeles';
+const clock = (s, o = {hour: 'numeric', minute: '2-digit'}) => date(s).toLocaleTimeString([], {...o, timeZone});
+const dayName = (s, o = {month: 'short', day: 'numeric'}) => date(s).toLocaleDateString([], {...o, timeZone});
+const isoDay = s => date(s).toLocaleDateString('sv-SE', {timeZone});                // 2026-12-28
+const hourOf = s => +date(s).toLocaleTimeString('en-US', {hour: '2-digit', hourCycle: 'h23', timeZone});
+const noon = day => Date.parse(day + 'T20:00Z') / 1000;                            // about noon Pacific
+const addDays = (day, n) => isoDay(noon(day) + n * 86400);
+const timeOn = (day, hour) => { const t = Date.parse(day + 'T07:00Z') / 1000 + hour * 3600; return hourOf(t) === Math.floor(hour) % 24 ? t : t + 3600; };
+const today = () => isoDay(Date.now() / 1000);
+const when = s => (isoDay(s) === isoDay(data.now) ? '' : dayName(s) + ', ') + clock(s);
 const online = h => h ? STATES.reduce((n, s) => n + (h[s] || 0), 0) : 0;
 function hm(hours) {
   const m = Math.round(hours * 60);
   return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
 }
 const split = h => STATES.filter(s => h && h[s] > 1 / 120).map(s => `${LABEL[s]}: ${hm(h[s])}`).join('\n');
-const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // how far a run is and what is left in the bank (run_progress.py)
 const LOW_SUPPLIES = 2 * 3600;                       // warn when the bank lasts less than this many seconds
@@ -311,12 +318,12 @@ function drawAccounts() {
 const setBan = async (name, day) => { if (await send('/api/banned', {account: name, day})) { document.activeElement.blur(); load(); } };
 function banButton(a) {
   const b = el('button', {className: 'ban', 'aria-label': `Mark ${a.name} as banned`}, 'Mark banned');
-  b.addEventListener('click', () => setBan(a.name, isoDay(new Date())));
+  b.addEventListener('click', () => setBan(a.name, today()));
   return b;
 }
 function banControl(a) {
   if (!a.banned) return [];
-  const day = el('input', {type: 'date', value: a.banned, max: isoDay(new Date()), 'aria-label': `Day ${a.name} was banned`});
+  const day = el('input', {type: 'date', value: a.banned, max: today(), 'aria-label': `Day ${a.name} was banned`});
   day.addEventListener('blur', () => { if (day.value && day.value !== a.banned) setBan(a.name, day.value); });
   const undo = el('button', {className: 'ban', 'aria-label': `Remove the ban from ${a.name}`}, 'Undo');
   undo.addEventListener('click', () => setBan(a.name, null));
@@ -389,12 +396,11 @@ function rotationRow(v, a, order) {
 function drawTimeline() {
   const {start, end, stretches, runs} = data.timeline, pos = t => (Math.min(end, Math.max(start, t)) - start) / (end - start) * 100;
   $('line-title').textContent = 'Timeline: ' + (view.day ? dayName(start, {weekday: 'long', month: 'short', day: 'numeric'}) : 'last 24 hours');
-  const hours = [], first = date(start); first.setMinutes(0, 0, 0);
-  for (let t = first.getTime() / 1000; t <= end; t += 3600) if (t >= start && date(t).getHours() % 3 === 0) hours.push(t);
+  const hours = [];
+  for (let t = Math.ceil(start / 3600) * 3600; t <= end; t += 3600) if (hourOf(t) % 3 === 0) hours.push(t);
   const shades = [];
   if (data.blackout) for (let n = -1; n <= 1; n++) {
-    const at = h => { const d = date(start); d.setDate(d.getDate() + n); d.setHours(h, 0, 0, 0); return d.getTime() / 1000; };
-    const a = at(data.blackout[0]), b = at(data.blackout[1]);
+    const day = addDays(isoDay(start), n), a = timeOn(day, data.blackout[0]), b = timeOn(day, data.blackout[1]);
     if (b > start && a < end) shades.push([a, b]);
   }
   const place = (a, b) => ({left: pos(a) + '%', width: pos(b) - pos(a) + '%'});
@@ -414,11 +420,11 @@ function drawTimeline() {
   });
   $('timeline').replaceChildren(...(rows.length ? [...rows, el('div', {className: 'row'}, el('div'),
     el('div', {className: 'axis'}, ...hours.map(t => el('span', {className: pos(t) < 3 ? 'first' : pos(t) > 97 ? 'last' : '', style: {left: pos(t) + '%'}},
-      date(t).toLocaleTimeString([], {hour: 'numeric'})))), el('div', {className: 'num muted'}, 'online'))]
+      clock(t, {hour: 'numeric'})))), el('div', {className: 'num muted'}, 'online'))]
     : [el('p', {className: 'muted'}, 'Nobody was online.')]));
   $('rolling').classList.toggle('on', !view.day);
-  $('day').value = view.day; $('day').max = isoDay(date(data.now));
-  $('forward').disabled = !view.day || view.day >= isoDay(date(data.now));
+  $('day').value = view.day; $('day').max = isoDay(data.now);
+  $('forward').disabled = !view.day || view.day >= isoDay(data.now);
 }
 
 // one blue, light to dark = 0 to 12+ hours; dark mode runs the other way so low stays near the background
@@ -429,7 +435,7 @@ function heat(hours) {
   return {background: RAMP[n], color: n >= 4 ? '#ffffff' : '#191919'};
 }
 function drawHistory() {
-  const {days, hours} = data.history, at = d => new Date(d + 'T12:00').getTime() / 1000;
+  const {days, hours} = data.history, at = noon;
   const names = data.accounts.map(a => a.name).filter(n => hours[n].some(Boolean));
   $('history').replaceChildren(names.length ? el('table', {className: 'heat'},
     el('thead', {}, el('tr', {}, el('th', {}, 'Account'), ...days.map(d => el('th', {className: 'day'},
@@ -521,7 +527,7 @@ function draw() {
   const live = data.accounts.filter(a => a.run && a.run.live).length, known = data.accounts.filter(a => !a.run || a.run.known);
   const banned = known.filter(a => a.banned).length, low = data.accounts.filter(a => !a.banned && a.run && isLow(a.run.progress)).length;
   $('summary').textContent = `${live} running now, ${known.length} accounts` + (banned ? `, ${banned} banned` : '') + (low ? `, ${low} low on supplies` : '');
-  $('updated').textContent = 'updated ' + clock(data.now);
+  $('updated').textContent = 'updated ' + clock(data.now) + ' Pacific';
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
   if (!$('rotations').contains(busy)) drawRotations();              // don't close a list you're using
@@ -569,7 +575,7 @@ $('fresh-yes').addEventListener('click', async () => {
   if (done) { $('fresh-note').textContent = `Cleared. The old history is in ${done.copy}`; load(); }
 });
 function setDay(day) { view.day = day; load(); }
-function step(n) { const d = new Date((view.day || isoDay(new Date())) + 'T12:00'); d.setDate(d.getDate() + n); setDay(isoDay(d)); }
+function step(n) { setDay(addDays(view.day || today(), n)); }
 $('rolling').addEventListener('click', () => setDay(''));
 $('back').addEventListener('click', () => step(-1));
 $('forward').addEventListener('click', () => step(1));
