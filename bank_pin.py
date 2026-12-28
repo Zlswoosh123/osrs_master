@@ -8,7 +8,7 @@ to a file, a log, the console or git.
     python bank_pin.py list               # account names only, never PINs
 
 Needs the keyring package once per VM:  pip install keyring
-<account> is the name you use in rotate.py (e.g. ChefBoyR2D2).
+<account> is the name you use in rotate.py (e.g. main1).
 """
 import getpass
 import sys
