@@ -1,0 +1,43 @@
+# Simulators
+
+They run the real scripts against a drawn game window with a fake clock and mouse: bank, inventory,
+clicks that don't take, level-ups, random disconnects. An hour of play takes about half a minute. They
+show whether a script does the right thing when something goes wrong, not whether it recognizes the real
+game: that still has to be tried in the game.
+
+They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Python 3 with `numpy`,
+`opencv-python`, `Pillow`, `pyyaml` and `tkinter`, and `xvfb-run` for the settings windows.
+
+    cd simulators
+    xvfb-run -a python3 sim_routine.py craft logout 1 1     # scenario, seed, hours
+
+| File | Tests | Arguments |
+|---|---|---|
+| `sim_routine.py` | `AIO_Crafting`, `AIO_Processing`, `routine` | `craft`, `process` or `routine`, scenario, seed, hours |
+| `sim_gather.py` | `AIO_Gathering`, fishing in `routine` | `gather` or `routine`, scenario, seed, hours |
+| `sim_combat.py` | `AIO_Combat` (slow: use 0.25 hours) | scenario, seed, hours |
+| `sim_alch.py` | `alch` | scenario, `"High alch"` or `"Low alch"`, seed, items |
+| `sim_degrime.py` | `herb_clean` | scenario, seed, hours |
+| `sim_trade.py` | `trade_all` | scenario, seed |
+| `sim_rotation.py` | `rotate.py` steered by a real dashboard server | |
+| `sim_shared_presets.py` | shared presets and the real settings windows | |
+| `sim_dashboard.py` | reporting runs to the dashboard | |
+| `sim_names.py`, `sim_path_tiles.py` | reading names and path numbers | |
+| `sim_ardy_knight.py`, `sim_blisterwood_trees.py`, `sim_Blast_Furnace.py`, `sim_gem_crab.py`, `sim_Giants_Foundry.py`, `sim_MM_Main_Game.py` | the new versions on the branch `claude-modern-scripts`, not the older ones here: set `SIM_REPO` to a copy of that branch | scenario, seed, hours |
+
+The scenarios are listed at the top of each file, or are the `scen` names in it. `normal` always works, except for `sim_alch.py` and
+`sim_trade.py` (`full`) and `sim_gather.py` with a bank (`bank`).
+
+The last lines say how the run ended, what really happened, what went wrong (`WRONG`), and for some how
+much the script itself counted. The script's own output is in `out.txt` in the run's folder, under
+`/tmp/osrs_sim/runs/`; `-v` prints it instead.
+
+By default a throwaway copy of the repo is tested. `SIM_REPO=/some/copy` tests another one, but some
+simulators write presets files into it.
+
+`sim_rotation.py`, `sim_shared_presets.py` and `sim_dashboard.py` start a dashboard server on port 8765: run
+them one at a time, and not next to a real dashboard.
+
+`game.py` is the drawn window. A new simulator subclasses `Game` and says what is highlighted and what a
+click does; `sim_gem_crab.py` is a small example. The pictures in `assets/` are cut out of screenshots
+without any account names. Keep it that way: this repository is public.
