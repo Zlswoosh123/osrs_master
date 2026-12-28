@@ -1,9 +1,10 @@
 """
-Go through several crafting, processing and gathering presets in one run, from one bank.
+Go through several crafting, processing, herb cleaning and gathering presets in one run, from
+one bank.
 
-Each step is a preset saved in AIO_Crafting, AIO_Processing or AIO_Gathering, the bank tab its materials are
-in, and how long to do it (minutes, an amount, or until the materials run out). The steps
-repeat in order until the run time is up. When a step runs out of materials, or won't start
+Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean or AIO_Gathering, the
+bank tab its materials are in, and how long to do it (minutes, an amount, or until the
+materials run out). The steps repeat in order until the run time is up. When a step runs out of materials, or won't start
 3 trips in a row, the next one goes on; if it fails again on its next turn it's left out.
 
 Tools: a step whose preset has locked slots (a knife, say) can name the place of its tool in
@@ -14,6 +15,9 @@ yourself stays in the inventory during all steps.
 Gathering steps (fishing, say) take their tools and bait out of the bank first, then the
 account goes to the spot, and back to the bank when the step ends (see travel.py).
 
+Herb cleaning needs the Arceuus spellbook. On another one those steps are left out, and the
+dashboard says so. Changed it during a pause (Ctrl+Shift+P)? Then they're back in.
+
 Start at the bank with everything highlighted that the presets need.
 """
 import random
@@ -23,14 +27,15 @@ import functions2 as f2
 import routine_box
 import runtime_vars as v
 import travel
-from activity import Stop, ToolGone, UsedUp
+from activity import Stop, ToolGone, UsedUp, WrongSpellbook
 from crafting_activity import Crafting
 from gathering_activity import Gathering, visible
+from herb_activity import HerbCleaning
 from processing_activity import Processing
 from ui_common import parse_count
 
 
-KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Gathering': Gathering}
+KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Herb cleaning': HerbCleaning, 'Gathering': Gathering}
 
 
 class Step:
@@ -46,6 +51,7 @@ class Step:
         self.expected_items = None      # how many slots a withdraw fills, learned on its first trip
         self.failed_turns = 0           # in a row, without anything made in between
         self.used_up = None             # why it's left out from now on
+        self.not_ready = False          # left out because of the account, like its spellbook
         self.new_limits()
 
     def new_limits(self):
@@ -113,12 +119,27 @@ class Step:
         f2.say(f'=== Done with {self.label}: {made} {self.work.unit} ===')
         f2.log_event('routine_step_end', made, self.label)
 
-    def cannot_go_on(self, why):
+    def check_ready(self):
+        """Leave it out if the account can't do it at all, or take it back in if it can now.
+        False if the game logged out."""
+        problem = self.work.not_ready()
+        if problem and not f2.in_game():
+            return False
+        if problem and not self.used_up:
+            self.cannot_go_on(problem, for_good=True)
+            self.not_ready = True
+        elif self.not_ready and not problem:
+            self.used_up, self.not_ready, self.failed_turns = None, False, 0
+            f2.PROGRESS.left_out = [x for x in f2.PROGRESS.left_out if not x.startswith(self.label + ': ')]
+            f2.say(f'{self.label} can be done now')
+        return True
+
+    def cannot_go_on(self, why, for_good=False):
         self.turn_failed = True
         self.failed_turns += 1
-        if self.failed_turns >= self.MAX_FAILED_TURNS:
+        if for_good or self.failed_turns >= self.MAX_FAILED_TURNS:
             self.used_up = why
-            f2.PROGRESS.left_out.append(self.label)
+            f2.PROGRESS.left_out.append(f"{self.label}: {why.split(' - see ')[0]}")
         f2.say(f"{self.label} can't go on: {why} - "
                + ('leaving it out from now on' if self.used_up else 'trying once more on its next turn'))
         f2.log_event('routine_step_failed', self.label, why)
@@ -202,6 +223,10 @@ def run(steps, tools, settings, log):
     long_breaks = f2.BreakScheduler(settings['long_break_every'], settings['long_break_length'])
     step = steps[0]
     begun = False
+    check_account = True                     # at the start, and when you may have changed something
+
+    def none_left():
+        return 'no step can go on: ' + '; '.join(f'{s.label}: {s.used_up}' for s in steps)
 
     def step_ends_at():
         return min(step.ends_at or t_end, t_end)
@@ -221,6 +246,7 @@ def run(steps, tools, settings, log):
         if paused:
             add_time(paused)
             step.work.after_pause()
+            check_account = True
         if time.time() >= t_end:
             return 'run time reached'
         if f2.real_time_up():
@@ -229,7 +255,15 @@ def run(steps, tools, settings, log):
         if problem:
             return problem
 
+        if check_account:
+            if not all(s.check_ready() for s in steps):
+                continue                     # logged out: the top of the loop logs back in
+            check_account = False
         if not begun:
+            if step.used_up:
+                step = next_step(steps, step)
+                if step is None:
+                    return none_left()
             step.begin()
             begun = True
             show_step()
@@ -240,7 +274,7 @@ def run(steps, tools, settings, log):
             step.end()
             step = next_step(steps, step)
             if step is None:
-                return 'no step can go on: ' + '; '.join(f'{s.label}: {s.used_up}' for s in steps)
+                return none_left()
             step.begin()
             show_step()
 
@@ -249,7 +283,8 @@ def run(steps, tools, settings, log):
         except UsedUp as why:
             if isinstance(why, ToolGone):
                 tools.held = None
-            step.cannot_go_on(str(why))
+            step.not_ready = isinstance(why, WrongSpellbook)
+            step.cannot_go_on(str(why), for_good=step.not_ready)
             continue
         add_time(step.work.take_waited())
         if made is None:

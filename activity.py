@@ -1,7 +1,8 @@
 """
-What the activities (crafting_activity.py, processing_activity.py, gathering_activity.py) have in
-common. An activity knows how to do one trip: AIO_Crafting.py, AIO_Processing.py and
-AIO_Gathering.py repeat one of them, routine.py goes through several.
+What the activities (crafting_activity.py, processing_activity.py, herb_activity.py,
+gathering_activity.py) have in common. An activity knows how to do one trip: AIO_Crafting.py,
+AIO_Processing.py, herb_clean.py and AIO_Gathering.py repeat one of them, routine.py goes
+through several.
 
     begin()     its turn starts (again)
     trip(log)   do one trip, bank to bank. True: made. False: the batch never started.
@@ -24,6 +25,10 @@ class UsedUp(Stop):
 
 class ToolGone(UsedUp):
     """A tool or bait that stays in the inventory is gone: it has to come out of the bank again."""
+
+
+class WrongSpellbook(UsedUp):
+    """Its spell isn't in the spellbook the account is on: trying again won't help."""
 
 
 class Activity:
@@ -49,6 +54,11 @@ class Activity:
 
     def finish(self):
         pass
+
+    def not_ready(self):
+        """Something about the account that makes this activity impossible, or None. Checked when a
+        run starts and after a pause, with the bank closed."""
+        return None
 
     def after_pause(self):
         """You had the game for a while and may have changed things."""

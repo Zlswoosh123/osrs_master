@@ -31,6 +31,70 @@ DEFAULTS = {
 }
 
 
+def fill_in(preset):
+    """The raw form values of a preset, with defaults for settings it doesn't have yet."""
+    return {key: preset.get(key, default) for key, default in DEFAULTS.items()}
+
+
+def parse_values(values):
+    """Validate a preset (raw form values) and return the cleaned result dict.
+    Raises ValueError with a user-friendly message."""
+
+    def to_int(key, label, lo=None, hi=None):
+        try:
+            value = int(str(values[key]).strip())
+        except ValueError:
+            raise ValueError(f"{label} must be a whole number.")
+        if lo is not None and value < lo:
+            raise ValueError(f"{label} must be at least {lo}.")
+        if hi is not None and value > hi:
+            raise ValueError(f"{label} must be at most {hi}.")
+        return value
+
+    keep_text = values["keep_slots"].strip()
+    try:
+        keep_slots = parse_slots(keep_text) if keep_text else []
+    except ValueError:
+        raise ValueError("Locked slots must be numbers 0-27, like 0 or 0-1, or blank for none.")
+    if len(keep_slots) > 27:
+        raise ValueError("Leave at least one inventory slot free for herbs.")
+
+    try:
+        run_hours = parse_hours(values["run_hours"])
+    except ValueError:
+        raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
+
+    break_every_min = parse_minutes_range(values["long_break_every"], "Long break every")
+    break_length_min = parse_minutes_range(
+        values["long_break_length"], "Long break length", MAX_BREAK_MIN
+    )
+    if (break_every_min is None) != (break_length_min is None):
+        raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+
+    used = {"banker": "PINK"}
+    if values["ge_check"]:
+        used["GE"] = values["ge_color"]
+    if values["safety_color"] != "(none)":
+        used["safety tile"] = values["safety_color"]
+    clash = [c for c in set(used.values()) if list(used.values()).count(c) > 1]
+    if clash:
+        who = ", ".join(k for k, c in used.items() if c in clash)
+        raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
+
+    return {
+        "safety_color": None if values["safety_color"] == "(none)" else values["safety_color"],
+        "ge_color": values["ge_color"] if values["ge_check"] else None,
+        "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
+        "keep_slots": keep_slots,
+        "total_herbs": parse_count(values["total_herbs"], "Total herbs"),
+        "run_hours": run_hours,
+        "camera_zoom": parse_zoom(values["camera_zoom"]),
+        "break_every": to_int("break_every", "Break every", 1),
+        "long_break_every": break_every_min,
+        "long_break_length": break_length_min,
+    }
+
+
 # ------------------------------------------------------------------------ UI
 def get_user_inputs():
     result = {}
@@ -52,64 +116,8 @@ def get_user_inputs():
     def snapshot():
         return {key: var.get() for key, var in form.items()}
 
-    # ------------------------------------------------------------ validation
     def parse_form():
-        """Validate the form and return the cleaned result dict.
-        Raises ValueError with a user-friendly message."""
-
-        def to_int(key, label, lo=None, hi=None):
-            try:
-                value = int(form[key].get().strip())
-            except ValueError:
-                raise ValueError(f"{label} must be a whole number.")
-            if lo is not None and value < lo:
-                raise ValueError(f"{label} must be at least {lo}.")
-            if hi is not None and value > hi:
-                raise ValueError(f"{label} must be at most {hi}.")
-            return value
-
-        keep_text = form["keep_slots"].get().strip()
-        try:
-            keep_slots = parse_slots(keep_text) if keep_text else []
-        except ValueError:
-            raise ValueError("Locked slots must be numbers 0-27, like 0 or 0-1, or blank for none.")
-        if len(keep_slots) > 27:
-            raise ValueError("Leave at least one inventory slot free for herbs.")
-
-        try:
-            run_hours = parse_hours(form["run_hours"].get())
-        except ValueError:
-            raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
-
-        break_every_min = parse_minutes_range(form["long_break_every"].get(), "Long break every")
-        break_length_min = parse_minutes_range(
-            form["long_break_length"].get(), "Long break length", MAX_BREAK_MIN
-        )
-        if (break_every_min is None) != (break_length_min is None):
-            raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
-
-        used = {"banker": "PINK"}
-        if form["ge_check"].get():
-            used["GE"] = form["ge_color"].get()
-        if form["safety_color"].get() != "(none)":
-            used["safety tile"] = form["safety_color"].get()
-        clash = [c for c in set(used.values()) if list(used.values()).count(c) > 1]
-        if clash:
-            who = ", ".join(k for k, c in used.items() if c in clash)
-            raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
-
-        return {
-            "safety_color": None if form["safety_color"].get() == "(none)" else form["safety_color"].get(),
-            "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
-            "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
-            "keep_slots": keep_slots,
-            "total_herbs": parse_count(form["total_herbs"].get(), "Total herbs"),
-            "run_hours": run_hours,
-            "camera_zoom": parse_zoom(form["camera_zoom"].get()),
-            "break_every": to_int("break_every", "Break every", 1),
-            "long_break_every": break_every_min,
-            "long_break_length": break_length_min,
-        }
+        return parse_values(snapshot())
 
     # --------------------------------------------------------------- actions
     def submit(_event=None):
@@ -214,7 +222,9 @@ def get_user_inputs():
     return result
 
 
-settings = get_user_inputs()
-
-for key, value in settings.items():
-    print(f"{key}: {value}")
+def ask():
+    """Show the settings window (or use the rotation's preset) and return the settings."""
+    settings = get_user_inputs()
+    for key, value in settings.items():
+        print(f"{key}: {value}")
+    return settings

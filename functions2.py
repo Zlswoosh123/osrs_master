@@ -3459,6 +3459,13 @@ def find_spell(image, tries=3):
         time.sleep(human_wait(0.4, 0.3, lo=0.25, hi=1.0, mood=False))
 
 
+def on_arceuus():
+    """Show the spellbook and tell whether it is the Arceuus one (bank closed). Its home teleport
+    needs no runes, so it's always in colour; the other spellbooks have a differently
+    coloured one. Degrime counts too, in case a filter hides the teleports."""
+    return find_spell('arceuus_home.png') is not None or spell_box('degrime.PNG') is not None
+
+
 def cast_spell(image, label='spell'):
     """Click a spell once. Returns False if it isn't showing or can't be cast."""
     box = find_spell(image)
@@ -3609,7 +3616,8 @@ def _wait_once(seconds, done_check, drift_bgr, slack, watch_dialog):
         stay = min(left(), max(2.0, total * human_wait(0.2, 0.4, lo=0.08, hi=0.5, mood=False)))
         if idle_wait(stay, done_check=check, mode='away') and check is not None and finished():
             return hit['dialog']
-        if random.random() < REFOCUS_CLICK_CHANCE:
+        # the inventory gaps are only blank with the inventory showing, not on a spellbook
+        if random.random() < REFOCUS_CLICK_CHANCE and inventory_tab_open():
             _refocus_click()
         else:
             _wander()

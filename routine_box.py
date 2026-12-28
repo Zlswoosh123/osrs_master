@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import gathering_box
+import herb_clean_box
 import message_box
 import processing_box
 import shared_presets
@@ -14,10 +15,11 @@ SCREEN_MARGIN = 40
 START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
 MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay under it
 # whose presets a step can use
-KINDS = {"Crafting": message_box, "Processing": processing_box, "Gathering": gathering_box}
+KINDS = {"Crafting": message_box, "Processing": processing_box,
+         "Herb cleaning": herb_clean_box, "Gathering": gathering_box}
 TABS = ["Main tab"] + [f"Tab {n}" for n in range(1, 10)]     # as the bank's title bar says it
 
-# preset: "Crafting: NAME", "Gathering: NAME"... tool_slots, tool_tab: where in the bank the tools
+# preset: "Crafting: NAME", "Herb cleaning: NAME"... tool_slots, tool_tab: where in the bank the tools
 # are that the preset keeps in its locked slots (no tab = the step's tab). "0, 1 all" takes one
 # item from slot 0 and the whole stack from slot 1 (bait, feathers)
 STEP_FIELDS = ("preset", "tab", "minutes", "count", "tool_slots", "tool_tab")
@@ -124,7 +126,7 @@ def bank_slots_used(settings):
 
 def slots_used(step):
     s = step["settings"]
-    if step["kind"] == "Gathering":
+    if step["kind"] in ("Gathering", "Herb cleaning"):
         return set()                    # fills whatever is free
     if step["kind"] == "Crafting":
         return {slot for combine in s["steps"] for slot in combine["a"] + combine["b"]}
@@ -156,7 +158,7 @@ def check_together(steps):
     if len(set(colors.values())) > 1:
         listed = ", ".join(f"step {i} {color}" for i, color in colors.items())
         raise ValueError(f"All steps use the same bank, so its highlight color must be the same ({listed}). "
-                         "Processing always uses PINK.")
+                         "Processing and herb cleaning always use PINK.")
     check_spots(steps, next(iter(colors.values()), "PINK"))
     swap = any(step["tools"] for step in steps)
     for j, other in enumerate(steps, start=1):
@@ -164,7 +166,7 @@ def check_together(steps):
         if not locked or other["tools"]:
             continue
         how = (f"Put step {j}'s tool in one of the first 4 places of a bank tab and fill in its Tool slot "
-               f"(0-3). The script then banks the tool and takes it out again when needed.")
+               f"(0-3, or like 0 all for a whole stack of runes). The script then banks the tool and takes it out again when needed.")
         if swap:
             raise ValueError(f"Step {j} has a locked tool too, so it also needs a Tool slot. {how}")
         for i, step in enumerate(steps, start=1):
@@ -284,7 +286,7 @@ def get_user_inputs():
     steps_frame = make_section("Steps (in this order, then from the top again until the run time is up)")
     table = ttk.Frame(steps_frame)
     table.grid(row=0, column=0, sticky="w")
-    for col, header in enumerate(["", "Crafting / processing / gathering preset", "Bank tab", "Minutes", "How many", "Tool slot", "Tool tab"]):
+    for col, header in enumerate(["", "Preset", "Bank tab", "Minutes", "How many", "Tool slot", "Tool tab"]):
         ttk.Label(table, text=header, font=("TkDefaultFont", 9, "bold")).grid(row=0, column=col, padx=3, pady=(0, 2))
     ttk.Button(steps_frame, text="+ Add step", command=add_step_row).grid(row=1, column=0, sticky="w", pady=(6, 0))
     ttk.Label(
@@ -298,6 +300,8 @@ def get_user_inputs():
              "inventory slot. Give the tool's place in the bank, 0-3 like bank slots, and its tab (blank =\n"
              "the step's tab). The script then unlocks and banks the tool, or takes it out and locks it.\n"
              "Add 'all' for the whole stack: 0, 1 all = a rod from slot 0 and all feathers from slot 1.\n"
+             "Herb cleaning needs the Arceuus spellbook: on another one the step is skipped. Its runes in\n"
+             "locked slots count as tools (0 all, 1 all = both rune stacks).\n"
              "Gathering: only its tools need a bank tab. A popup asks you to walk to the spot and back.\n"
              "The preset's own amount, run duration and long breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",
