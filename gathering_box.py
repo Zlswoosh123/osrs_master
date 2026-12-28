@@ -1,7 +1,4 @@
-"""Settings window for AIO_Gathering (woodcutting, mining, fishing, amethyst...).
-
-Importing this module shows the window; the chosen settings end up in `settings`.
-"""
+"""Settings window for AIO_Gathering (woodcutting, mining, fishing, amethyst...)."""
 import os
 import sys
 import tkinter as tk
@@ -55,6 +52,128 @@ DEFAULTS = {
 }
 
 
+def fill_in(preset):
+    """The raw form values of a preset, with defaults for settings it doesn't have yet."""
+    return {key: preset.get(key, default) for key, default in DEFAULTS.items()}
+
+
+def parse_values(values):
+    """Validate a preset (raw form values) and return the settings. Raises ValueError with a
+    user-friendly message."""
+    def to_int(key, label, lo=None, hi=None):
+        try:
+            value = int(str(values[key]).strip())
+        except ValueError:
+            raise ValueError(f"{label} must be a whole number.")
+        if lo is not None and value < lo:
+            raise ValueError(f"{label} must be at least {lo}.")
+        if hi is not None and value > hi:
+            raise ValueError(f"{label} must be at most {hi}.")
+        return value
+
+    def one_slot(key, label):
+        return to_int(key, label, 0, 27)
+
+    keep_text = values["keep_slots"].strip()
+    try:
+        keep = parse_slots(keep_text) if keep_text else []
+    except ValueError:
+        raise ValueError("Keep slots must be numbers 0-27, like 0 or 0-2,27 (or blank).")
+
+    container_text = values["container_slot"].strip()
+    container = one_slot("container_slot", "Container slot") if container_text else None
+
+    hop_text = values["hop_list"].strip()
+    hop_list = []
+    if hop_text:
+        try:
+            hop_list = [int(w) for w in hop_text.replace(" ", "").split(",") if w]
+        except ValueError:
+            raise ValueError("Hop worlds must be world numbers separated by commas, like 301,308,316.")
+        if any(w < 300 or w > 700 for w in hop_list) or len(hop_list) < 2:
+            raise ValueError("Hop worlds: give at least two world numbers (300-700).")
+
+    action = values["full_action"]
+    extra = {}
+    colors = {"resource": values["resource_color"]}
+    if action in ("Bank nearby", "Teleport bank"):
+        colors["banker"] = values["banker_color"]
+    if action == "Teleport bank":
+        extra["tele_out_slot"] = one_slot("tele_out_slot", "Teleport-to-bank slot")
+        extra["tele_back_slot"] = one_slot("tele_back_slot", "Teleport-back slot")
+        if extra["tele_out_slot"] == extra["tele_back_slot"]:
+            raise ValueError("The two teleport slots must be different.")
+        try:
+            extra["tele_wait"] = float(values["tele_wait"])
+        except ValueError:
+            raise ValueError("Teleport wait must be a number of seconds, like 5.")
+        path = values["path_color"]
+        extra["path_color"] = None if path == "(none)" else path
+        if extra["path_color"]:
+            colors["path"] = extra["path_color"]
+    if action == "Process in inventory":
+        extra["process_a"] = one_slot("process_a", "Process: tool slot (A)")
+        extra["process_b"] = one_slot("process_b", "Process: item slot (B)")
+        if extra["process_a"] == extra["process_b"]:
+            raise ValueError("Process slots A and B must be different.")
+        extra["process_space"] = values["process_space"]
+        extra["process_ticks"] = to_int("process_ticks", "Ticks per item processed", 1, 20)
+
+    if values["use_skill_box"]:
+        box_clash = [k for k, c in colors.items() if c in ("GREEN", "RED")]
+        if box_clash:
+            raise ValueError(f"{', '.join(box_clash)}: GREEN and RED are the skill box's title colors, "
+                             "so they'd be mistaken for each other. Pick another color, or turn off "
+                             "the skill box option.")
+    names = list(colors.values())
+    clash = sorted({c for c in names if names.count(c) > 1})
+    if clash:
+        who = ", ".join(k for k, c in colors.items() if c in clash)
+        raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
+
+    total_text = values["total_items"].strip()
+    total = parse_count(total_text, "Items to gather") if total_text else None
+    try:
+        run_hours = parse_hours(values["run_hours"])
+    except ValueError:
+        raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
+    break_every_min = parse_minutes_range(values["long_break_every"], "Long break every")
+    break_length_min = parse_minutes_range(values["long_break_length"], "Long break length",
+                                           MAX_BREAK_MIN)
+    if (break_every_min is None) != (break_length_min is None):
+        raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+
+    return dict(
+        resource_color=values["resource_color"],
+        use_skill_box=values["use_skill_box"],
+        stall_secs=to_int("stall_secs", "Stall timeout", 10, 900),
+        respawn_wait=to_int("respawn_wait", "Wait for respawn", 0, 600),
+        max_hops=to_int("max_hops", "Max hops in a row", 1, 200),
+        hop_list=hop_list,
+        keep_slots=keep,
+        container_slot=container,
+        use_spec=values["use_spec"],
+        drop_gems=values["drop_gems"],
+        full_action=action,
+        banker_color=values["banker_color"],
+        total_items=total,
+        run_hours=run_hours,
+        camera_zoom=parse_zoom(values["camera_zoom"]),
+        break_every=to_int("break_every", "Break chance", 1),
+        long_break_every=break_every_min,
+        long_break_length=break_length_min,
+        **extra,
+    )
+
+
+def kept_slots(settings):
+    """Every inventory slot that is never dropped or deposited: the keep slots plus the
+    container, teleport items and processing tool the settings point at."""
+    others = [settings.get(key) for key in ("container_slot", "tele_out_slot", "tele_back_slot", "process_a")]
+    return sorted(set(settings["keep_slots"]) | {slot for slot in others if slot is not None})
+
+
+# ------------------------------------------------------------------------ UI
 def get_user_inputs():
     result = {}
     preset_bar = PresetBar(PRESETS_FILE)
@@ -67,120 +186,15 @@ def get_user_inputs():
             for key, value in DEFAULTS.items()}
 
     def apply_values(values):
-        for key, var in form.items():
-            var.set(values.get(key, DEFAULTS[key]))
+        for key, value in fill_in(values).items():
+            form[key].set(value)
         show_action_frame()
 
     def snapshot():
         return {key: var.get() for key, var in form.items()}
 
-    # ------------------------------------------------------------ validation
     def parse_form():
-        def to_int(key, label, lo=None, hi=None):
-            try:
-                value = int(form[key].get().strip())
-            except ValueError:
-                raise ValueError(f"{label} must be a whole number.")
-            if lo is not None and value < lo:
-                raise ValueError(f"{label} must be at least {lo}.")
-            if hi is not None and value > hi:
-                raise ValueError(f"{label} must be at most {hi}.")
-            return value
-
-        def one_slot(key, label):
-            value = to_int(key, label, 0, 27)
-            return value
-
-        keep_text = form["keep_slots"].get().strip()
-        try:
-            keep = parse_slots(keep_text) if keep_text else []
-        except ValueError:
-            raise ValueError("Keep slots must be numbers 0-27, like 0 or 0-2,27 (or blank).")
-
-        container_text = form["container_slot"].get().strip()
-        container = one_slot("container_slot", "Container slot") if container_text else None
-
-        hop_text = form["hop_list"].get().strip()
-        hop_list = []
-        if hop_text:
-            try:
-                hop_list = [int(w) for w in hop_text.replace(" ", "").split(",") if w]
-            except ValueError:
-                raise ValueError("Hop worlds must be world numbers separated by commas, like 301,308,316.")
-            if any(w < 300 or w > 700 for w in hop_list) or len(hop_list) < 2:
-                raise ValueError("Hop worlds: give at least two world numbers (300-700).")
-
-        action = form["full_action"].get()
-        extra = {}
-        colors = {"resource": form["resource_color"].get()}
-        if action in ("Bank nearby", "Teleport bank"):
-            colors["banker"] = form["banker_color"].get()
-        if action == "Teleport bank":
-            extra["tele_out_slot"] = one_slot("tele_out_slot", "Teleport-to-bank slot")
-            extra["tele_back_slot"] = one_slot("tele_back_slot", "Teleport-back slot")
-            if extra["tele_out_slot"] == extra["tele_back_slot"]:
-                raise ValueError("The two teleport slots must be different.")
-            try:
-                extra["tele_wait"] = float(form["tele_wait"].get())
-            except ValueError:
-                raise ValueError("Teleport wait must be a number of seconds, like 5.")
-            path = form["path_color"].get()
-            extra["path_color"] = None if path == "(none)" else path
-            if extra["path_color"]:
-                colors["path"] = extra["path_color"]
-        if action == "Process in inventory":
-            extra["process_a"] = one_slot("process_a", "Process: tool slot (A)")
-            extra["process_b"] = one_slot("process_b", "Process: item slot (B)")
-            if extra["process_a"] == extra["process_b"]:
-                raise ValueError("Process slots A and B must be different.")
-            extra["process_space"] = form["process_space"].get()
-            extra["process_ticks"] = to_int("process_ticks", "Ticks per item processed", 1, 20)
-
-        if form["use_skill_box"].get():
-            box_clash = [k for k, c in colors.items() if c in ("GREEN", "RED")]
-            if box_clash:
-                raise ValueError(f"{', '.join(box_clash)}: GREEN and RED are the skill box's title colors, "
-                                 "so they'd be mistaken for each other. Pick another color, or turn off "
-                                 "the skill box option.")
-        names = list(colors.values())
-        clash = sorted({c for c in names if names.count(c) > 1})
-        if clash:
-            who = ", ".join(k for k, c in colors.items() if c in clash)
-            raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
-
-        total_text = form["total_items"].get().strip()
-        total = parse_count(total_text, "Items to gather") if total_text else None
-        try:
-            run_hours = parse_hours(form["run_hours"].get())
-        except ValueError:
-            raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
-        break_every_min = parse_minutes_range(form["long_break_every"].get(), "Long break every")
-        break_length_min = parse_minutes_range(form["long_break_length"].get(), "Long break length",
-                                               MAX_BREAK_MIN)
-        if (break_every_min is None) != (break_length_min is None):
-            raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
-
-        return dict(
-            resource_color=form["resource_color"].get(),
-            use_skill_box=form["use_skill_box"].get(),
-            stall_secs=to_int("stall_secs", "Stall timeout", 10, 900),
-            respawn_wait=to_int("respawn_wait", "Wait for respawn", 0, 600),
-            max_hops=to_int("max_hops", "Max hops in a row", 1, 200),
-            hop_list=hop_list,
-            keep_slots=keep,
-            container_slot=container,
-            use_spec=form["use_spec"].get(),
-            drop_gems=form["drop_gems"].get(),
-            full_action=action,
-            banker_color=form["banker_color"].get(),
-            total_items=total,
-            run_hours=run_hours,
-            camera_zoom=parse_zoom(form["camera_zoom"].get()),
-            break_every=to_int("break_every", "Break chance", 1),
-            long_break_every=break_every_min,
-            long_break_length=break_length_min,
-            **extra,
-        )
+        return parse_values(snapshot())
 
     # --------------------------------------------------------------- actions
     def submit(_event=None):
@@ -333,7 +347,9 @@ def get_user_inputs():
     return result
 
 
-settings = get_user_inputs()
-
-for key, value in settings.items():
-    print(f"{key}: {value}")
+def ask():
+    """Show the settings window (or use the rotation's preset) and return the settings."""
+    settings = get_user_inputs()
+    for key, value in settings.items():
+        print(f"{key}: {value}")
+    return settings

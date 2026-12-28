@@ -1,11 +1,13 @@
 """
-What a bank activity (crafting_activity.py, processing_activity.py) has in common. An activity
-knows how to do one trip: AIO_Crafting.py and AIO_Processing.py repeat one of them, routine.py
-goes through several.
+What the activities (crafting_activity.py, processing_activity.py, gathering_activity.py) have in
+common. An activity knows how to do one trip: AIO_Crafting.py, AIO_Processing.py and
+AIO_Gathering.py repeat one of them, routine.py goes through several.
 
+    begin()     its turn starts (again)
     trip(log)   do one trip, bank to bank. True: made. False: the batch never started.
-                None: the game logged out, just call it again once logged back in.
+                None: not done yet, just call it again (the game logged out: log back in first).
                 Raises Stop when it can't go on.
+    finish()    its turn is over and it is still at its spot
     made        items / actions done so far
     per_trip    how many one trip makes
 """
@@ -20,9 +22,15 @@ class UsedUp(Stop):
     """Only this activity can't go on (out of materials, or it never starts): others still can."""
 
 
+class ToolGone(UsedUp):
+    """A tool or bait that stays in the inventory is gone: it has to come out of the bank again."""
+
+
 class Activity:
     name = ''
+    unit = 'made'
     per_trip = 0
+    at_bank = True              # False: it has its own spot, away from the bank
     MAX_FAILED = 3              # trips in a row where nothing got made
 
     def __init__(self, settings, bank_color, keep):
@@ -30,10 +38,25 @@ class Activity:
         self.bank_color = bank_color
         self.bank_bgr = getattr(f2, f'{bank_color}_BGR')
         self.keep = set(keep)       # locked slots (knife, chisel): stay in the inventory
-        safety = settings['safety_color']
+        safety = settings.get('safety_color')
         self.safety_bgr = getattr(f2, f'{safety}_BGR') if safety else None
         self.made = 0
         self.failed = 0
+        self.waited = 0.0           # seconds spent waiting for you
+
+    def begin(self):
+        pass
+
+    def finish(self):
+        pass
+
+    def after_pause(self):
+        """You had the game for a while and may have changed things."""
+
+    def take_waited(self):
+        """Seconds spent waiting for you since the last call: they don't count as run time."""
+        waited, self.waited = self.waited, 0.0
+        return waited
 
     def check_safety_tile(self):
         """Once per trip, with the bank closed (the bank window covers the tile).

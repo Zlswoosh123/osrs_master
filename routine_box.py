@@ -3,6 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+import gathering_box
 import message_box
 import processing_box
 import shared_presets
@@ -12,11 +13,13 @@ PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routine
 SCREEN_MARGIN = 40
 START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
 MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay under it
-KINDS = {"Crafting": message_box, "Processing": processing_box}     # whose presets a step can use
+# whose presets a step can use
+KINDS = {"Crafting": message_box, "Processing": processing_box, "Gathering": gathering_box}
 TABS = ["Main tab"] + [f"Tab {n}" for n in range(1, 10)]     # as the bank's title bar says it
 
-# preset: "Crafting: NAME" / "Processing: NAME". tool_slots, tool_tab: where in the bank the tools
-# are that the preset keeps in its locked slots (no tab = the step's tab)
+# preset: "Crafting: NAME", "Gathering: NAME"... tool_slots, tool_tab: where in the bank the tools
+# are that the preset keeps in its locked slots (no tab = the step's tab). "0, 1 all" takes one
+# item from slot 0 and the whole stack from slot 1 (bait, feathers)
 STEP_FIELDS = ("preset", "tab", "minutes", "count", "tool_slots", "tool_tab")
 DEFAULTS = {
     "steps": [],
@@ -44,9 +47,14 @@ def parse_step(number, raw, step_presets):
     if raw["preset"] not in step_presets:
         raise ValueError(f'{where}: there is no preset "{raw["preset"]}" on this VM. If it was made on '
                          f'another VM, tick "Share with all VMs" for it there.')
-    if raw["tab"] not in TABS:
-        raise ValueError(f"{where}: pick the bank tab its materials are in.")
     kind, values = step_presets[raw["preset"]]
+    if kind == "Gathering":
+        raw["tab"] = raw["tab"] or raw["tool_tab"]      # only its tools come from the bank
+        needs_tab = bool(raw["tool_slots"])
+    else:
+        needs_tab = True
+    if raw["tab"] not in TABS and (needs_tab or raw["tab"]):
+        raise ValueError(f"{where}: pick the bank tab its {'tools' if kind == 'Gathering' else 'materials'} are in.")
     box = KINDS[kind]
     try:
         settings = box.parse_values(box.fill_in(values))
@@ -57,25 +65,41 @@ def parse_step(number, raw, step_presets):
             raise ValueError(f'{where} ({raw["preset"]}): banking is off in this preset.')
         if max(settings["bank_slots"]) > 3:
             raise ValueError(f'{where} ({raw["preset"]}): only bank slots 0-3 can be used.')
+    if kind == "Gathering":
+        settings["keep_slots"] = gathering_box.kept_slots(settings)
     minutes = parse_minutes_range(raw["minutes"], f"{where} minutes")
     if raw["count"]:
         parse_count(raw["count"], f"{where} how many")      # the number is picked when the step starts
     return {"preset": raw["preset"], "kind": kind, "settings": settings,
-            "tab": TABS.index(raw["tab"]) + 1, "minutes": minutes, "count": raw["count"],
+            "tab": TABS.index(raw["tab"]) + 1 if raw["tab"] else None, "minutes": minutes, "count": raw["count"],
             "tools": parse_tools(where, raw, settings)}
 
 
+def parse_tool_slots(text):
+    """'0, 1 all' -> [(0, '1'), (1, 'All')]: bank slot and how many to take."""
+    places = []
+    for part in text.lower().split(","):
+        number = part.replace("all", "").strip()
+        quantity = "All" if "all" in part else "1"
+        if number:
+            places += [(slot, quantity) for slot in parse_slots(number, hi=3)]
+    if not places:
+        raise ValueError
+    return places
+
+
 def parse_tools(where, raw, settings):
-    """{inventory slot: (bank tab, bank slot)} for the step's locked slots, {} if not filled in."""
+    """{inventory slot: (bank tab, bank slot, quantity)} for the step's locked slots, {} if not filled in."""
     if not raw["tool_slots"]:
         return {}
     locked = sorted(settings.get("keep_slots", ()))
     if not locked:
         raise ValueError(f'{where}: "{raw["preset"]}" has no locked slots, so it needs no tool slot.')
     try:
-        places = parse_slots(raw["tool_slots"], hi=3)
+        places = parse_tool_slots(raw["tool_slots"])
     except ValueError:
-        raise ValueError(f"{where}: the tool must be in bank slot 0, 1, 2 or 3 of its tab.")
+        raise ValueError(f"{where}: the tool must be in bank slot 0, 1, 2 or 3 of its tab. Add 'all' to "
+                         f"take the whole stack, like: 0, 1 all")
     if len(places) != len(locked):
         raise ValueError(f"{where}: the preset has {len(locked)} locked slot(s), so give {len(locked)} "
                          f"tool slot(s), in the same order.")
@@ -85,27 +109,55 @@ def parse_tools(where, raw, settings):
     tab = raw["tool_tab"] or raw["tab"]
     if tab not in TABS:
         raise ValueError(f"{where}: pick the tool's bank tab from the list.")
-    if tab == raw["tab"] and set(places) & set(settings["bank_slots"]):
+    if tab == raw["tab"] and {place for place, _ in places} & bank_slots_used(settings):
         raise ValueError(f"{where}: the tool slot is also one of the preset's bank slots for materials. "
                          f"Tool and materials need places of their own.")
-    return {slot: (TABS.index(tab) + 1, place) for slot, place in zip(locked, places)}
+    return {slot: (TABS.index(tab) + 1, *place) for slot, place in zip(locked, places)}
+
+
+def bank_slots_used(settings):
+    """The bank slots the materials come from."""
+    if "bank_slots" in settings:                        # crafting
+        return set(settings["bank_slots"])
+    return {settings["bank_slot"]} if "bank_slot" in settings else set()
 
 
 def slots_used(step):
     s = step["settings"]
+    if step["kind"] == "Gathering":
+        return set()                    # fills whatever is free
     if step["kind"] == "Crafting":
         return {slot for combine in s["steps"] for slot in combine["a"] + combine["b"]}
     return set(s["inv_slots"]) if s["use_inv_slot"] else set()
 
 
+def check_spots(steps, bank_color):
+    """Gathering steps leave the bank, and the script knows where it is by the highlights: raise
+    ValueError if a resource looks like something at the bank. Sets the bank they come back to."""
+    at_bank = {bank_color: "the bank"}
+    for i, step in enumerate(steps, start=1):
+        for key in ("processor_color", "safety_color", "ge_color"):
+            if step["settings"].get(key):
+                at_bank.setdefault(step["settings"][key], f"step {i}'s {key.split('_')[0]} highlight")
+    for i, step in enumerate(steps, start=1):
+        if step["kind"] == "Gathering":
+            color = step["settings"]["resource_color"]
+            if color in at_bank:
+                raise ValueError(f"Step {i}'s resource is highlighted in {color}, like {at_bank[color]}. The script "
+                                 "would think it's already there while it's still at the bank. Pick another color.")
+            step["settings"]["bank_color"] = bank_color
+
+
 def check_together(steps):
     """The steps share one inventory and one bank spot: raise ValueError if they can't.
     Returns whether the script swaps the locked tools between steps."""
-    colors = {i: s["settings"].get("bank_color", "PINK") for i, s in enumerate(steps, start=1)}
+    colors = {i: s["settings"].get("bank_color", "PINK") for i, s in enumerate(steps, start=1)
+              if s["kind"] != "Gathering"}
     if len(set(colors.values())) > 1:
         listed = ", ".join(f"step {i} {color}" for i, color in colors.items())
         raise ValueError(f"All steps use the same bank, so its highlight color must be the same ({listed}). "
                          "Processing always uses PINK.")
+    check_spots(steps, next(iter(colors.values()), "PINK"))
     swap = any(step["tools"] for step in steps)
     for j, other in enumerate(steps, start=1):
         locked = set(other["settings"].get("keep_slots", ()))
@@ -185,7 +237,7 @@ def get_user_inputs():
                      values=[""] + TABS).grid(row=grid_row, column=2, padx=3)
         ttk.Entry(table, textvariable=row["minutes"], width=9).grid(row=grid_row, column=3, padx=3)
         ttk.Entry(table, textvariable=row["count"], width=9).grid(row=grid_row, column=4, padx=3)
-        ttk.Entry(table, textvariable=row["tool_slots"], width=8).grid(row=grid_row, column=5, padx=3)
+        ttk.Entry(table, textvariable=row["tool_slots"], width=9).grid(row=grid_row, column=5, padx=3)
         ttk.Combobox(table, textvariable=row["tool_tab"], state="readonly", width=8,
                      values=[""] + TABS).grid(row=grid_row, column=6, padx=3)
         step_rows.append(row)
@@ -232,7 +284,7 @@ def get_user_inputs():
     steps_frame = make_section("Steps (in this order, then from the top again until the run time is up)")
     table = ttk.Frame(steps_frame)
     table.grid(row=0, column=0, sticky="w")
-    for col, header in enumerate(["", "Crafting / processing preset", "Bank tab", "Minutes", "How many", "Tool slot", "Tool tab"]):
+    for col, header in enumerate(["", "Crafting / processing / gathering preset", "Bank tab", "Minutes", "How many", "Tool slot", "Tool tab"]):
         ttk.Label(table, text=header, font=("TkDefaultFont", 9, "bold")).grid(row=0, column=col, padx=3, pady=(0, 2))
     ttk.Button(steps_frame, text="+ Add step", command=add_step_row).grid(row=1, column=0, sticky="w", pady=(6, 0))
     ttk.Label(
@@ -245,6 +297,8 @@ def get_user_inputs():
              "Tool slot: only for presets with locked slots (a knife, say), when another step needs that\n"
              "inventory slot. Give the tool's place in the bank, 0-3 like bank slots, and its tab (blank =\n"
              "the step's tab). The script then unlocks and banks the tool, or takes it out and locks it.\n"
+             "Add 'all' for the whole stack: 0, 1 all = a rod from slot 0 and all feathers from slot 1.\n"
+             "Gathering: only its tools need a bank tab. A popup asks you to walk to the spot and back.\n"
              "The preset's own amount, run duration and long breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",
     ).grid(row=2, column=0, sticky="w", pady=(6, 0))
@@ -276,6 +330,6 @@ def ask():
     """Show the settings window (or use the rotation's preset) and return the settings."""
     settings = get_user_inputs()
     for i, step in enumerate(settings["steps"], start=1):
-        print(f"Step {i}: {step['preset']}, {TABS[step['tab'] - 1]}, minutes {step['minutes'] or '-'}, "
+        print(f"Step {i}: {step['preset']}, {TABS[step['tab'] - 1] if step['tab'] else 'no tab'}, minutes {step['minutes'] or '-'}, "
               f"how many {step['count'] or '-'}")
     return settings

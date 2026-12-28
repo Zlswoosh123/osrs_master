@@ -1,7 +1,7 @@
 """
-Go through several crafting and processing presets in one run, at one bank.
+Go through several crafting, processing and gathering presets in one run, from one bank.
 
-Each step is a preset saved in AIO_Crafting or AIO_Processing, the bank tab its materials are
+Each step is a preset saved in AIO_Crafting, AIO_Processing or AIO_Gathering, the bank tab its materials are
 in, and how long to do it (minutes, an amount, or until the materials run out). The steps
 repeat in order until the run time is up. When a step runs out of materials, or won't start
 3 trips in a row, the next one goes on; if it fails again on its next turn it's left out.
@@ -11,6 +11,9 @@ the bank. The script then takes the tool out and locks it when that step starts,
 and banks it when the next step doesn't use it. Without such a place, a tool you locked
 yourself stays in the inventory during all steps.
 
+Gathering steps (fishing, say) take their tools and bait out of the bank first, then the
+account goes to the spot, and back to the bank when the step ends (see travel.py).
+
 Start at the bank with everything highlighted that the presets need.
 """
 import random
@@ -19,10 +22,15 @@ import time
 import functions2 as f2
 import routine_box
 import runtime_vars as v
-from activity import Stop, UsedUp
+import travel
+from activity import Stop, ToolGone, UsedUp
 from crafting_activity import Crafting
+from gathering_activity import Gathering, visible
 from processing_activity import Processing
 from ui_common import parse_count
+
+
+KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Gathering': Gathering}
 
 
 class Step:
@@ -32,11 +40,9 @@ class Step:
         self.label = f"step {number}, {settings['preset']}"
         self.settings = settings
         self.tab = settings['tab']
-        self.tools = settings['tools']  # {inventory slot: (bank tab, bank slot)}
-        if settings['kind'] == 'Crafting':
-            self.work = Crafting(settings['settings'], keep=keep)
-        else:
-            self.work = Processing(settings['settings'], keep=keep)
+        self.tools = settings['tools']  # {inventory slot: (bank tab, bank slot, quantity)}
+        self.work = KINDS[settings['kind']](settings['settings'], keep=keep)
+        self.there = self.work.at_bank  # at the place where it's done
         self.expected_items = None      # how many slots a withdraw fills, learned on its first trip
         self.failed_turns = 0           # in a row, without anything made in between
         self.used_up = None             # why it's left out from now on
@@ -50,13 +56,13 @@ class Step:
         self.target = parse_count(count, self.label) if count else None
 
     def begin(self):
-        """Its turn starts: from here on the bank and the settings are this step's. (Walking to
-        another place would go here.)"""
+        """Its turn starts: from here on the bank and the settings are this step's."""
         self.new_limits()
-        f2.use_bank_tab(self.tab, self.expected_items)
+        self.work.begin()
+        self.use_bank_tab()
         f2.MAKE_MEMORY[0] += 1          # another step may have made something else since
         s = self.work.settings
-        f2.set_ge_color(s['ge_color'])
+        f2.set_ge_color(s.get('ge_color'))
         zoom = s['camera_zoom']
         if zoom is not None and zoom != f2.CAMERA_ZOOM:
             f2.CAMERA_ZOOM = zoom
@@ -64,15 +70,47 @@ class Step:
                 f2.reset_camera()
         ends = [f'{(self.ends_at - time.time()) / 60:.0f} min'] if self.ends_at else []
         ends += [f'{self.target} made'] if self.target else []
-        f2.say(f"=== Now {self.label}, {f2.bank_tab_name(self.tab)}, until {' or '.join(ends) or 'it runs out'} ===")
-        f2.log_event('routine_step', self.label, f"{f2.bank_tab_name(self.tab)}, until {' or '.join(ends) or 'used up'}")
+        where = f', {f2.bank_tab_name(self.tab)}' if self.tab else ''
+        f2.say(f"=== Now {self.label}{where}, until {' or '.join(ends) or 'it runs out'} ===")
+        f2.log_event('routine_step', self.label, f"{where[2:]} until {' or '.join(ends) or 'used up'}".strip())
+
+    def use_bank_tab(self):
+        if self.tab:                    # gathering doesn't need one
+            f2.use_bank_tab(self.tab, self.expected_items)
+
+    def arrive(self):
+        """Be at the place where it's done. False if the game logged out."""
+        if self.there:
+            return True
+        if not travel.leave_bank():
+            if not f2.in_game():
+                return False
+            raise Stop('bank would not close')
+        waited = travel.go(self.work.arrived, 'the gathering spot', self.settings['settings']['resource_color'])
+        if waited is None:
+            return False
+        self.work.waited += waited
+        self.there = True
+        return True
+
+    def leave(self):
+        """Go back to the bank, if it's done elsewhere. False if the game logged out."""
+        if self.work.at_bank or not self.there:
+            return True
+        self.work.finish()
+        waited = travel.go(lambda: visible(self.work.bank_bgr), 'the bank', self.work.bank_color)
+        if waited is None:
+            return False
+        self.work.waited += waited
+        self.there = False
+        return True
 
     def end(self):
         # it never started: maybe only half the materials came along, so learn that anew
         self.expected_items = None if self.work.failed else f2.EXPECTED_ITEMS
         self.work.failed = 0
         made = self.work.made - self.made_before
-        f2.say(f'=== Done with {self.label}: {made} made ===')
+        f2.say(f'=== Done with {self.label}: {made} {self.work.unit} ===')
         f2.log_event('routine_step_end', made, self.label)
 
     def cannot_go_on(self, why):
@@ -117,7 +155,7 @@ class Tools:
         problem = self._change(step)
         if problem is None:
             self.held = step.tools
-            f2.use_bank_tab(step.tab, step.expected_items)      # back to the materials
+            step.use_bank_tab()                 # back to the materials
             return True
         if not f2.in_game():
             return False
@@ -127,13 +165,16 @@ class Tools:
     def _change(step):
         if not f2.open_bank(step.work.bank_bgr):
             return 'bank did not open'
-        for slot in f2.locked_slots():
-            if not f2.set_slot_lock(slot, False):
+        locked, items = f2.locked_slots(), f2.occupied_slots()
+        f2.EMPTY_LOCKS.clear()
+        f2.EMPTY_LOCKS.update(set(locked) - set(items) - set(step.tools))
+        for slot in locked:
+            if slot in items and not f2.set_slot_lock(slot, False):
                 return f'could not unlock inventory slot {slot}'
         if f2.occupied_slots() and not f2.deposit_all():
             return 'could not empty the inventory'
-        for slot, (tab, bank_slot) in sorted(step.tools.items()):
-            problem = f2.take_tool(tab, bank_slot, slot)
+        for slot, (tab, bank_slot, quantity) in sorted(step.tools.items()):
+            problem = f2.take_tool(tab, bank_slot, slot, quantity)
             if problem:
                 return problem
         return None
@@ -167,12 +208,19 @@ def run(steps, tools, settings, log):
 
     def show_step():
         """The dashboard shows the current step, and when the whole run ends."""
-        f2.PROGRESS.begin(step.target, step_ends_at(), step=step.label, run_ends_at=t_end)
+        f2.PROGRESS.begin(step.target, step_ends_at(), step.work.unit, step.label, run_ends_at=t_end)
+
+    def add_time(seconds):
+        """Breaks and waiting for you don't count."""
+        nonlocal t_end
+        t_end += seconds
+        step.add_time(seconds)
 
     while True:
         paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
-        t_end += paused
-        step.add_time(paused)
+        if paused:
+            add_time(paused)
+            step.work.after_pause()
         if time.time() >= t_end:
             return 'run time reached'
         if f2.real_time_up():
@@ -186,8 +234,9 @@ def run(steps, tools, settings, log):
             begun = True
             show_step()
         elif step.over():
-            if not put_away(step.work):
+            if not step.leave() or not put_away(step.work):
                 continue                     # logged out: the top of the loop logs back in
+            add_time(step.work.take_waited())
             step.end()
             step = next_step(steps, step)
             if step is None:
@@ -196,23 +245,24 @@ def run(steps, tools, settings, log):
             show_step()
 
         try:
-            made = step.work.trip(log) if tools.fetch(step) else None
+            made = step.work.trip(log) if tools.fetch(step) and step.arrive() else None
         except UsedUp as why:
+            if isinstance(why, ToolGone):
+                tools.held = None
             step.cannot_go_on(str(why))
             continue
+        add_time(step.work.take_waited())
         if made is None:
-            continue                         # logged out: the top of the loop logs back in
+            continue                         # not done yet, or logged out: the top logs back in
         if made:
             step.failed_turns = 0
         log.end_trip()
         f2.PROGRESS.update(step.work.made - step.made_before, step_ends_at(), t_end)
         f2.say(f'{step.label}: {step.work.made - step.made_before}'
-               + (f'/{step.target}' if step.target else '') + ' made')
+               + (f'/{step.target}' if step.target else '') + f' {step.work.unit}')
 
         # Natural stopping point: end of a trip
-        rest = long_breaks.maybe_break()     # run time counts active time only
-        t_end += rest
-        step.add_time(rest)
+        add_time(long_breaks.maybe_break())  # run time counts active time only
         if v.breaks:
             f2.random_afk_roll(step.work.settings['break_every'])
 
@@ -229,7 +279,7 @@ def main():
     print(f"Running for {settings['run_hours']} hours")
     print(f"This session's habits: {f2.describe_habits()}")
     for step in steps:
-        if step.work.safety_bgr is None:
+        if step.work.at_bank and step.work.safety_bgr is None:
             print(f'No safety tile set in {step.label}: '
                   f'the script cannot tell if your character wanders off during it.')
     log = f2.start_session_log('routine')
@@ -254,7 +304,7 @@ def main():
             except Exception as error:
                 print(f'Could not log out: {error!r}')
         for step in steps:
-            print(f'{step.label}: {step.work.made} made' + (f' (left out: {step.used_up})' if step.used_up else ''))
+            print(f'{step.label}: {step.work.made} {step.work.unit}' + (f' (left out: {step.used_up})' if step.used_up else ''))
         log.close(reason)
 
 

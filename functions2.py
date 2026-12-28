@@ -2793,6 +2793,9 @@ def deposit_all(max_tries=3, keep=()):
         if wait_for(lambda: not [x for x in occupied_slots() if x not in keep], timeout=2.5, poll=(0.25, 0.45)):
             return True
         left = len([x for x in occupied_slots() if x not in keep])
+        for slot in EMPTY_LOCKS & set(occupied_slots()) - set(keep):    # something landed in one
+            set_slot_lock(slot, False)
+            EMPTY_LOCKS.discard(slot)
         if attempt < max_tries - 1:
             say(f'Inventory not empty after deposit-all ({left} items left) - clicking it again')
             log_event('deposit_retry', left)
@@ -2952,6 +2955,9 @@ MENU_LOCK_IMAGE = 'menu_lock_slot.png'            # "Lock-s"
 MENU_UNLOCK_IMAGE = 'menu_unlock_slot.png'        # "Unlock-s"
 
 
+EMPTY_LOCKS = set()      # locked slots whose item got used up (bait): there's no menu to unlock them with
+
+
 def locked_slots():
     """Inventory slots that are locked. The bank must be open."""
     img, left, top = _inventory_shot(pad=8)
@@ -2997,16 +3003,16 @@ def set_slot_lock(slot, lock):
     return right()
 
 
-def take_tool(tab, bank_slot, slot):
-    """Withdraw one item from this bank tab and slot into the (first free) inventory slot
-    `slot`, and lock it there. The bank must be open. Returns None, or what went wrong."""
+def take_tool(tab, bank_slot, slot, quantity='1'):
+    """Withdraw one item ('All': the whole stack, for bait) from this bank tab and slot into the
+    (first free) inventory slot `slot`, and lock it there. The bank must be open. Returns None, or what went wrong."""
     use_bank_tab(tab)
     where = f'{bank_tab_name(tab)}, bank slot {bank_slot}'
     problem = ensure_bank_tab()
     if problem:
         return problem
-    if not ensure_quantity('1'):
-        return 'could not switch the bank quantity to 1'
+    if not ensure_quantity(quantity):
+        return f'could not switch the bank quantity to {quantity}'
     for _ in range(3):
         if not bank_is_open():
             return 'the bank closed while taking a tool out'
@@ -3955,7 +3961,7 @@ LOG = None
 
 # Reasons to stop that need no picture; anything else is unexpected
 EXPECTED_STOPS = ('finished', 'run time reached', 'real-time limit', 'all ', 'stopped by you',
-                  'stopped at the manual-banking popup')
+                  'stopped at the manual-banking popup', 'stopped at the walking popup')
 
 
 def picture_of_stop(reason):

@@ -1,0 +1,61 @@
+"""
+Getting the account from the bank to an activity's spot and back. For now it asks you to walk
+in a popup; the script can't walk by itself yet.
+"""
+import time
+
+import functions2 as f2
+from activity import Stop
+
+ARRIVE_CHECK = 6        # seconds to look for the place's highlight before asking (again)
+
+
+def ask_you(text, title, what):
+    """Pop up and wait for you: 'Resume' or 'Stop'. what: for the log. Returns (choice, seconds
+    waited)."""
+    import pyautogui
+    f2.log_event(f'{what}_wait')
+    try:
+        import winsound
+        winsound.MessageBeep()
+    except Exception:
+        pass
+    started = time.time()
+    choice = pyautogui.confirm(text=text, title=title, buttons=['Resume', 'Stop'])
+    waited = time.time() - started
+    f2.PROGRESS.was_away(waited)
+    f2.log_event(f'{what}_done', round(waited), str(choice))
+    return choice, waited
+
+
+def go(there, place, highlight):
+    """Be at `place`. there(): is its highlight on screen? Returns the seconds spent waiting for
+    you, or None if the game logged out."""
+    total = 0.0
+    hint = ''
+    while not f2.wait_for(there, timeout=ARRIVE_CHECK, poll=(0.4, 0.9)):
+        if not f2.in_game():
+            return None
+        f2.say(f'Waiting for you to walk to {place} (see the popup)')
+        choice, waited = ask_you(f'{hint}Walk to {place}, then:\n- Resume: carry on there\n- Stop: end the run',
+                                 'Routine - time to walk', 'walk')
+        total += waited
+        if choice != 'Resume':
+            raise Stop('stopped at the walking popup')
+        f2.focus_game()
+        f2.hwait(0.8, 0.4, lo=0.3, hi=2.0)
+        hint = f"I can't see the {highlight} highlight there yet.\n\n"
+    return total
+
+
+def leave_bank():
+    """Close the bank if it's open. With it open, inventory clicks would deposit things."""
+    if not f2.bank_is_open():
+        return True
+    f2.close_bank()
+    if f2.wait_for(lambda: not f2.bank_is_open(), timeout=2.5, poll=(0.3, 0.5)):
+        return True
+    f2.focus_game()
+    f2.say('Bank still open - pressing Escape')
+    f2.pyautogui.press('escape')
+    return f2.wait_for(lambda: not f2.bank_is_open(), timeout=2.5, poll=(0.3, 0.5))
