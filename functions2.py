@@ -2750,31 +2750,38 @@ def bank_x_mode():
     return _quantity_selected(*BANK_X_BUTTON)
 
 
+QUANTITY_TRIES = 4              # clicks on a quantity button before giving up: one can get lost
+
+
+def _choose_quantity(name, spot, selected, on_prompt=None):
+    """Click a quantity button until it's selected. on_prompt: what to do if the game asks for
+    an amount instead."""
+    for attempt in range(QUANTITY_TRIES):
+        if selected():
+            return True
+        if not bank_is_open():                       # the button's spot is the game floor then
+            return False
+        say(f'Bank quantity is not {name} - clicking {name}' + (' again' if attempt else ''))
+        log_event('bank_quantity', attempt + 1, name)
+        move_mouse(*spot, click=True)
+        wait_for(lambda: selected() or (on_prompt and enter_amount_prompt()), timeout=2.5, poll=(0.3, 0.5))
+        if on_prompt and not selected() and enter_amount_prompt():
+            on_prompt()
+            wait_for(selected, timeout=2.0, poll=(0.3, 0.5))
+    return selected()
+
+
 def ensure_quantity(name):
     """Make sure the bank's quantity is '1' or 'All'."""
     left = BANK_QUANTITY[name]
-
-    def selected():
-        return _quantity_selected(left, left + 33, 606, 635)
-    if selected():
-        return True
-    say(f'Bank quantity is not {name} - clicking {name}')
-    log_event('bank_quantity', name)
-    for _ in range(2):
-        move_mouse(left + 4, left + 29, 610, 630, click=True)
-        if wait_for(selected, timeout=2.5, poll=(0.3, 0.5)):
-            return True
-    return False
+    return _choose_quantity(name, (left + 4, left + 29, 610, 630),
+                            lambda: _quantity_selected(left, left + 33, 606, 635))
 
 
-def ensure_x_mode():
-    """Make sure the bank's quantity is X (1 / 5 / 10 / All would withdraw the wrong amount)."""
-    if bank_x_mode():
-        return True
-    say('Bank quantity is not X - clicking X')
-    log_event('bank_x_mode')
-    move_mouse(*BANK_X_SPOT, click=True)
-    return wait_for(bank_x_mode, timeout=2.5, poll=(0.3, 0.5))
+def ensure_x_mode(amount):
+    """Make sure the bank's quantity is X (1 / 5 / 10 / All would withdraw the wrong amount). If
+    the game asks which amount (none set on this account yet, say), type it."""
+    return _choose_quantity('X', BANK_X_SPOT, bank_x_mode, on_prompt=lambda: _type_amount(amount))
 
 
 def enter_amount_prompt():
@@ -2903,11 +2910,28 @@ def take_tool(tab, bank_slot, slot, quantity='1'):
     return None
 
 
+def _type_amount(amount):
+    """Type a number at the "Enter amount:" prompt, then Enter. Types only while the prompt is
+    showing and the game has keyboard focus, so digits can't end up in chat. True if it worked."""
+    hwait(0.5, 0.4, lo=0.2, hi=1.5)
+    for digit in str(amount):
+        focus_game()
+        if not _game_has_keyboard() or not enter_amount_prompt():
+            say('Stopped typing the amount (focus lost or prompt closed)')
+            log_event('withdraw_x_aborted')
+            return False
+        pyautogui.press(digit, _pause=False)
+        time.sleep(human_wait(0.14, 0.35, lo=0.06, hi=0.45, mood=False))
+    if not _game_has_keyboard() or not enter_amount_prompt():
+        return False
+    pyautogui.press('enter', _pause=False)
+    return True
+
+
 def set_withdraw_x(slot, amount):
     """Right-click a bank slot, choose Withdraw-X, type the amount, Enter. That withdraws
-    `amount` of that item and makes left-clicks withdraw that many from now on.
-    Types only when the 'Enter amount:' prompt is showing and the game has keyboard focus,
-    so digits can't end up in chat. Returns True if it worked."""
+    `amount` of that item, and with the quantity on X left-clicks withdraw that many from now
+    on. Returns True if it worked."""
     for attempt in range(2):
         _right_click(*bank_spots[slot])
         point = _menu_withdraw_x_point()
@@ -2924,18 +2948,8 @@ def set_withdraw_x(slot, amount):
             say('No "Enter amount" prompt - not typing')
             log_event('withdraw_x_no_prompt', attempt + 1)
             continue
-        hwait(0.5, 0.4, lo=0.2, hi=1.5)
-        for digit in str(amount):
-            focus_game()
-            if not _game_has_keyboard() or not enter_amount_prompt():
-                say('Stopped typing the amount (focus lost or prompt closed)')
-                log_event('withdraw_x_aborted')
-                return False
-            pyautogui.press(digit, _pause=False)
-            time.sleep(human_wait(0.14, 0.35, lo=0.06, hi=0.45, mood=False))
-        if not _game_has_keyboard() or not enter_amount_prompt():
+        if not _type_amount(amount):
             return False
-        pyautogui.press('enter', _pause=False)
         say(f'Set Withdraw-X to {amount}')
         log_event('withdraw_x_set', amount)
         NEED_WITHDRAW_X[0] = False
@@ -2977,6 +2991,22 @@ def ran_out(problem):
     return problem.startswith('out of supplies')
 
 
+def only_this_activity(problem):
+    """Is this withdraw_and_close problem one that other activities needn't have?"""
+    return ran_out(problem) or problem.startswith(NO_QUANTITY)
+
+
+NO_QUANTITY = 'could not switch the bank quantity'
+
+
+def _quantity_problem(name, habit_rate):
+    """The reason to stop, with a picture of the bank as it was."""
+    path = _save_unknown_screen('bank_quantity')
+    if bank_is_open():
+        close_bank(habit_rate)
+    return f'{NO_QUANTITY} to {name} - see {path}'
+
+
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
                        before_close=None, uses=None):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
@@ -3007,17 +3037,15 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         return f'{problem} - see {path}'
     stacks = _bank_counts(bank_slot_list)
     if x_amount:                          # quantity X, and X = the amount (first trip / after a pause)
-        if not ensure_x_mode():
-            close_bank(habit_rate)
-            return 'could not switch the bank quantity to X'
+        if not ensure_x_mode(x_amount):
+            return _quantity_problem('X', habit_rate)
         if NEED_WITHDRAW_X[0] and bank_slot_list and set_withdraw_x(bank_slot_list[0], x_amount):
             missed = withdraw(bank_slot_list[1:]) if len(bank_slot_list) > 1 else []
         else:
             missed = withdraw(bank_slot_list)
     else:
         if not ensure_quantity('All'):
-            close_bank(habit_rate)
-            return 'could not switch the bank quantity to All'
+            return _quantity_problem('All', habit_rate)
         missed = withdraw(bank_slot_list)
     if not missed:
         ok, count = _inventory_ok(keep)
@@ -3064,8 +3092,14 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         log_event('reopen_bank', detail=str(missed))
         if not open_bank(bank_bgr):
             return 'bank did not open'
+        had = len([x for x in occupied_slots() if x not in keep])
         withdraw(missed, allow_misses=False)
         ok, count = _inventory_ok(keep)
+        if not ok and count <= had and bank_is_open():      # nothing came: a click that didn't take?
+            say('Nothing came out - clicking the bank slot(s) again')
+            log_event('withdraw_retry', count)
+            withdraw(missed, allow_misses=False)
+            ok, count = _inventory_ok(keep)
         if not ok:
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)

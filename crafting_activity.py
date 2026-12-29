@@ -86,7 +86,7 @@ class Crafting(Activity):
         if problem:
             if not f2.in_game():
                 return False
-            raise (UsedUp if f2.ran_out(problem) else Stop)(problem)
+            raise (UsedUp if f2.only_this_activity(problem) else Stop)(problem)
         return True
 
     def deposit(self):

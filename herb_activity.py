@@ -159,7 +159,7 @@ class HerbCleaning(Activity):
         problem = f2.withdraw_and_close([self.settings['bank_slot']], self.bank_bgr, keep=self.keep,
                                         before_close=self.remember_herbs)
         if problem:
-            raise (UsedUp if f2.ran_out(problem) else Stop)(problem)
+            raise (UsedUp if f2.only_this_activity(problem) else Stop)(problem)
         if not self.check_safety_tile():
             return None
         self.made += self.clean_by_hand() if self.by_hand else self.clean_by_spell()

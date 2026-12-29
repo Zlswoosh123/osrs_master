@@ -1,6 +1,7 @@
 """routine.py, AIO_Crafting.py and AIO_Processing.py at one bank with tabs, using the real settings
 windows' code (it writes presets files into the copy of the repo that it tests).
 scenarios: normal logout option optionkick runout allout leftover emptystart locked short fish* herb* swap*
+swapxprompt optionxprompt: the bank asks for an amount when X is clicked. swapxdead: X can't be chosen
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
 import sys, os, json
@@ -72,6 +73,8 @@ class G(Game):
         if n=='logout': s.kick=0.01
         s.tabsel=int(dict(craft=2,process=3).get(MODE,1)); s.q='All' if MODE=='process' else 'X'; s.menu=None; s.job=0; s.last=1
         if 'one' in n: s.q='1'
+        s.prompt=None; s.xset=False
+        if n in('swapxprompt','swapxdead','optionxprompt'): s.q='1'
         s.stock['chisel']=s.stock['knife']=1; s.stock['x']=0; s.rmenu=None
         s.locked=(0,) if n=='locked' else ()
         if n.startswith('swap'):
@@ -144,6 +147,9 @@ class G(Game):
                 else: s.bad['click on tab %d'%i]+=1
                 return
             if 606<=y<=635 and 150<=x<=334:
+                if s.rng.random()<s.lost: s.st['lost quantity clicks']+=1; return
+                if 'xdead' in SCEN and 264<=x<298: return
+                if 'xprompt' in SCEN and 264<=x<298 and not s.xset: s.prompt=''; return
                 s.q='X' if 264<=x<298 else 'All' if x>300 else '1' if x<187 else s.q; return
         super().click()
     def on_spot(s,n):
@@ -177,6 +183,10 @@ class G(Game):
             if not(x-10<=s.pos[0]<=x+132 and y-15<=s.pos[1]<=y+165): s.rmenu=None
     def shot(s,*a): s.move_off(); return super().shot(*a)
     def on_key(s,k):
+        if s.prompt is not None:
+            if k=='enter': s.xamt=int(s.prompt); s.q='X'; s.xset=True; s.prompt=None; s.st['amount typed']+=1
+            else: s.prompt+=k
+            return
         if k=='f6' and not s.bank: s.magic=not s.magic; s.tab=False; return
         if s.menu and (k=='space' or k in '123456789'):
             m,s.menu=s.menu,None
@@ -232,6 +242,10 @@ def right():
 _real=g.f2.bank_selected_tab; _rp=runpy.run_path
 def run_path(*a,**k): g.f2.bank_selected_tab=_real; up=g.f2.pyautogui.mouseUp; g.f2.pyautogui.mouseUp=lambda button='left',**k: right() if button=='right' else up(button=button,**k); return _rp(*a,**k)
 runpy.run_path=run_path
+if 'xprompt' in SCEN:
+    _run0=run_path
+    def run_path(*a,**k): g.f2.enter_amount_prompt=lambda:g.prompt is not None; g.f2._game_has_keyboard=lambda:True; return _run0(*a,**k)
+    runpy.run_path=run_path
 if 'clerk' in SCEN:
     _run=run_path; g.pos[:]=[379,373]
     def run_path(*a,**k):
