@@ -35,8 +35,14 @@ def step():
         return str(stop)
 
 
+def rest(breaks):
+    """The trips take the breaks themselves, at different places. The seconds of the long ones."""
+    work.breaks = breaks
+    return work.take_waited()
+
+
 if __name__ == "__main__":
-    b.run('fruit_basket', s, step, fresh=work.afk.plan, goal=s['total'],
+    b.run('fruit_basket', s, step, fresh=work.afk.plan, goal=s['total'], rest=rest,
           totals=lambda: [(work.made, 'baskets filled')],
           finished=lambda: 'all baskets done' if s['total'] and work.made >= s['total'] else None,
           about=f"Fruit from bank slot {s['fruit_slot']}, baskets from bank slot {s['basket_slot']}")

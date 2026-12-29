@@ -221,6 +221,8 @@ def run(steps, tools, settings, log):
     t_end = time.time() + 60 * 60 * settings['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     long_breaks = f2.BreakScheduler.from_settings(settings)
+    for each in steps:
+        each.work.breaks = long_breaks
     step = steps[0]
     begun = False
     check_account = True                     # at the start, and when you may have changed something
@@ -281,6 +283,7 @@ def run(steps, tools, settings, log):
         try:
             made = step.work.trip(log) if tools.fetch(step) and step.arrive() else None
         except UsedUp as why:
+            add_time(step.work.take_waited())
             if isinstance(why, ToolGone):
                 tools.held = None
             step.not_ready = isinstance(why, WrongSpellbook)
@@ -288,7 +291,7 @@ def run(steps, tools, settings, log):
             continue
         add_time(step.work.take_waited())
         if made is None:                     # not done yet, or logged out: the top logs back in
-            if long_breaks.short_due() and f2.in_game():
+            if not step.work.break_places and long_breaks.short_due() and f2.in_game():
                 long_breaks.maybe_short_break()
             continue
         if made:
@@ -298,8 +301,9 @@ def run(steps, tools, settings, log):
         f2.say(f'{step.label}: {step.work.made - step.made_before}'
                + (f'/{step.target}' if step.target else '') + f' {step.work.unit}')
 
-        # Natural stopping point: end of a trip
-        add_time(long_breaks.maybe_break())  # run time counts active time only
+        # Natural stopping point: end of a trip. Trips to the bank take their breaks themselves.
+        if not step.work.break_places:
+            add_time(long_breaks.maybe_break())  # run time counts active time only
 
 
 def main():

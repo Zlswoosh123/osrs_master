@@ -1,5 +1,7 @@
 """One herb cleaning trip: withdraw grimy herbs, clean them, deposit. Cleaning is either the
 Degrime spell (Arceuus spellbook) or clicking every herb."""
+import random
+
 import numpy as np
 
 import functions2 as f2
@@ -20,6 +22,7 @@ HERB_CHANGE_SHARE = 0.04
 class HerbCleaning(Activity):
     name = 'Herb cleaning'
     unit = 'herbs cleaned'
+    break_places = f2.BREAK_PLACES
 
     def __init__(self, settings, keep=None):
         super().__init__(settings, 'PINK', settings['keep_slots'] if keep is None else keep)
@@ -88,7 +91,11 @@ class HerbCleaning(Activity):
             raise Stop('the inventory did not open')
         self.before = self.steady_picture()
         left = self.slots
+        if self.break_due('batch start'):
+            left = self.break_partway()
         for attempt in range(MAX_PASSES):
+            if not left:
+                break
             f2.click_slots(left, give_up=self.no_use)
             f2.drift_toward_color(self.bank_bgr)         # off the herbs, or the pointer hides some
             f2.wait_for(lambda: not self.grimy(), timeout=2.0, poll=(0.2, 0.4))
@@ -96,11 +103,10 @@ class HerbCleaning(Activity):
                 raise Stop('logged out')                 # trip() just tries again after that
             f2.clear_selection()                         # or the banker gets the herb
             left = self.grimy()
-            if not left:
-                break
-            f2.say(f'Still grimy: {len(left)} of {len(self.slots)} herbs')
-            f2.log_event('still_grimy', len(left), f'pass {attempt + 1}')
-            f2.hwait(0.6, 0.35, lo=0.3, hi=1.5)
+            if left:
+                f2.say(f'Still grimy: {len(left)} of {len(self.slots)} herbs')
+                f2.log_event('still_grimy', len(left), f'pass {attempt + 1}')
+                f2.hwait(0.6, 0.35, lo=0.3, hi=1.5)
         cleaned = len(self.slots) - len(left)
         if cleaned <= len(self.slots) / 2:
             path = f2._save_unknown_screen('still_grimy')
@@ -108,9 +114,22 @@ class HerbCleaning(Activity):
                          f'{MAX_PASSES} times (Herblore level, wrong item?) - see {path}')
         if not f2.lapse(typical=6, hi=20):
             f2.hwait(0.45, 0.4, lo=0.2, hi=1.5)
+        self.break_at('batch end')
         if not f2.open_bank(self.bank_bgr):
             raise Stop('bank did not open')
         return cleaned
+
+    def break_partway(self):
+        """Click some of the herbs, then take the break. Returns the slots that are still grimy
+        after it: the game goes on cleaning by itself, unless it logged out."""
+        some = random.randint(1, max(1, len(self.slots) - 1))
+        f2.click_slots(self.slots, give_up=lambda clicked: clicked >= some)
+        self.break_at('batch start')
+        if not f2.ensure_inventory():
+            raise Stop('the inventory did not open')
+        f2.drift_toward_color(self.bank_bgr)             # off the herbs, or the pointer hides some
+        f2.clear_selection()
+        return self.grimy()
 
     def clean_by_spell(self):
         """Cast until the herbs are clean, ending with the bank open. Returns how many are."""
@@ -123,7 +142,9 @@ class HerbCleaning(Activity):
                 if problem:
                     raise WrongSpellbook(f'{problem} - see {path}')
                 raise UsedUp(f"Degrime can't be cast: out of runes, or Magic below 70 - see {path}")
-            f2.wait_processing(CAST_SECS, drift_bgr=self.bank_bgr, slack=0.8)
+            f2.wait_processing(CAST_SECS, drift_bgr=self.bank_bgr, slack=0.8,
+                               on_start=lambda: self.break_at('batch start'))
+            self.break_at('batch end')
             if not f2.open_bank(self.bank_bgr):
                 raise Stop('bank did not open')
             if f2.wait_for(self.herbs_cleaned, timeout=2.0, poll=(0.25, 0.45)):
@@ -160,8 +181,11 @@ class HerbCleaning(Activity):
                                         before_close=self.remember_herbs)
         if problem:
             raise (UsedUp if f2.only_this_activity(problem) else Stop)(problem)
+        if self.break_at('withdrawn') and not f2.in_game():
+            return None
         if not self.check_safety_tile():
             return None
         self.made += self.clean_by_hand() if self.by_hand else self.clean_by_spell()
         self.empty_inventory()
+        self.break_at('bank')
         return True

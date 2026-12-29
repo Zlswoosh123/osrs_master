@@ -18,7 +18,12 @@ OTHER_BASKETS_CHANCE = 0.2          # share of trips where it doesn't fill the f
 # What the hand does during an AFK moment
 AFK_MOODS = {'away': 45, 'still': 30, 'fidget': 15, 'wander': 10}
 # Where in a trip they happen. Each is planned for one of these places.
+# (the same four places as f2.BREAK_PLACES, where the usual breaks fall)
 AFK_PLACES = {'before withdrawing': 3, 'before filling': 2, 'between two baskets': 2, 'before banking': 3}
+
+
+BREAK_AT = {'before withdrawing': 'bank', 'before filling': 'withdrawn',
+            'between two baskets': 'batch start', 'before banking': 'batch end'}
 
 
 class AfkMoments:
@@ -56,14 +61,24 @@ class AfkMoments:
 class FruitBaskets(Activity):
     name = 'Fruit baskets'
     unit = 'baskets filled'
+    break_places = f2.BREAK_PLACES
 
     def __init__(self, settings):
         super().__init__(settings, 'PINK', settings['keep_slots'])
         self.afk = AfkMoments(settings['afk_every'], settings['afk_length'])
 
+    def away(self, place):
+        """Call at each of AFK_PLACES: takes the break or the AFK moment that is due there. True if it did."""
+        if self.break_at(BREAK_AT[place]):
+            self.afk.plan()
+            if not f2.in_game():
+                raise Stop('logged out')                # trip() just tries again after that
+            return True
+        return self.afk.maybe(place)
+
     def pause(self, place):
-        """Between two parts of a trip: an AFK moment if one is due, else the time to react."""
-        if not self.afk.maybe(place):
+        """Between two parts of a trip: a break or an AFK moment if one is due, else the time to react."""
+        if not self.away(place):
             b.react()
 
     def items(self):
@@ -125,8 +140,11 @@ class FruitBaskets(Activity):
             changed = f2.changed_slots(before)
             empty = [x for x in baskets if x not in changed]
             for i, slot in enumerate(self.choose(empty, min(fills - done, len(empty)))):
-                if i and not self.afk.maybe('between two baskets'):
-                    f2.hwait(0.12 if f2.attention() == 'focused' else 0.3, 0.5, lo=0.04, hi=2.0)
+                if i:
+                    if not self.away('between two baskets'):
+                        f2.hwait(0.12 if f2.attention() == 'focused' else 0.3, 0.5, lo=0.04, hi=2.0)
+                    elif not f2.ensure_inventory():     # it is closed after logging in again
+                        raise Stop('the inventory did not open')
                 f2.move_mouse(*f2.inventory_spots[slot], click=True, min_wait=.08, max_wait=.25)
             f2.drift_toward_color(self.bank_bgr)        # off the baskets, or the pointer hides one
             f2.wait_for(lambda: filled() >= fills, timeout=2.0, poll=(0.2, 0.4))

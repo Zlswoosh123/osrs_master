@@ -73,7 +73,7 @@ if __name__ == "__main__":
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
-    long_breaks = f2.BreakScheduler.from_settings(s)
+    work.breaks = f2.BreakScheduler.from_settings(s)       # the trips take them, at different places
     f2.PROGRESS.begin(s['object_count'], t_end)
     trips = math.ceil(s['object_count'] / work.per_trip)
     reason = 'finished'
@@ -98,6 +98,7 @@ if __name__ == "__main__":
                 break
 
             trip_ok = work.trip(log)
+            t_end += work.take_waited()            # run time counts active time only
             if trip_ok is None:
                 continue                           # logged out: the top of the loop logs back in
             if trip_ok:
@@ -105,9 +106,6 @@ if __name__ == "__main__":
             log.end_trip()
             f2.PROGRESS.update(work.made, t_end)
             f2.say(f'{trips} trips remaining')
-
-            # Natural stopping point: end of a trip (at the bank, if banking)
-            t_end += long_breaks.maybe_break()   # run time counts active time only
     except Stop as stop:
         reason = str(stop)
     except KeyboardInterrupt:

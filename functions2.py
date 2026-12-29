@@ -388,11 +388,12 @@ def random_afk_roll(max=50, wait_min=30, wait_max=220):
     _short_break(human_wait(median=wait_min * 1.6, sigma=0.6, lo=wait_min, hi=wait_max, mood=False))
 
 
-def _short_break(secs, wait=None):
-    """Stay logged in and do nothing for a while. wait(seconds) replaces the plain sleep."""
-    say(f'Short break: {secs:.0f}s')
-    log_event('short_break', round(secs))
-    ge = _ge_when(GE_SHORT_BREAK_CHANCE)
+def _short_break(secs, wait=None, place='', busy=False):
+    """Stay logged in and do nothing for a while. wait(seconds) replaces the plain sleep.
+    busy: the character is working, so no visit to the Grand Exchange."""
+    say(f'Short break: {secs:.0f}s' + (f' ({place})' if place else ''))
+    log_event('short_break', round(secs), place)
+    ge = None if busy else _ge_when(GE_SHORT_BREAK_CHANCE)
     if ge == 'start':
         visit_ge()
     if secs > 45 and random.random() < 0.6:
@@ -507,6 +508,16 @@ def blackout_problem():
     return blackout.TEXT if playable_minutes() <= 0 else None
 
 
+# Where in a trip a break can fall, for scripts with a bank, and how often it does. Each break
+# picks its place anew, so breaks don't all land on the same step.
+BREAK_PLACES = {
+    'batch start': 40,      # it's running: click and walk away (clicking by hand: partway through)
+    'batch end': 25,        # everything made, before going to the bank
+    'bank': 25,             # bank open, everything deposited
+    'withdrawn': 10,        # bank closed again, before starting the batch
+}
+
+
 class BreakScheduler:
     """
     Short and long breaks, each on its own timer, not per-action rolls.
@@ -520,6 +531,7 @@ class BreakScheduler:
         self.short_every = short_every_min
         self.short_secs = short_secs
         self.short_enabled = short_every_min is not None and short_secs is not None
+        self.place = None               # the place picked for the break that is due
         self._schedule_short()
         self.enabled = every_min is not None and length_min is not None
         if self.enabled:
@@ -559,7 +571,21 @@ class BreakScheduler:
     def short_due(self):
         return self.short_enabled and time.time() >= self.next_short
 
-    def maybe_short_break(self, wait=None, at_most=None):
+    def due_at(self, place, places):
+        """Is a break due, and is this the place in the trip for it? places: {place: weight},
+        the ones this script has; one is picked when a break has come due."""
+        if not (self.due() or self.short_due()):
+            return False
+        if self.place not in places:
+            self.place = random.choices(list(places), weights=list(places.values()))[0]
+        return place == self.place
+
+    def break_at(self, place):
+        """Take the break that due_at() said is for this place. Like maybe_break()."""
+        self.place = None
+        return self.maybe_break(place=place, busy=place == 'batch start')
+
+    def maybe_short_break(self, wait=None, at_most=None, place='', busy=False):
         """Take a short break if one is due, cut to at_most seconds. If that leaves less than
         the shortest one, it stays due. It counts as run time, so callers extend nothing."""
         if not self.short_due() or real_minutes_left() < 2:
@@ -569,16 +595,17 @@ class BreakScheduler:
             if at_most < self.short_secs[0]:
                 return
             secs = min(secs, at_most)
-        _short_break(secs, wait)
+        _short_break(secs, wait, place, busy)
         self._schedule_short()
 
-    def maybe_break(self, wait=None):
+    def maybe_break(self, wait=None, place='', busy=False):
         """Call at a natural stopping point. Takes a long or a short break if one is due.
         wait(seconds) replaces the plain sleep, for scripts that must keep an eye on the game
-        meanwhile. Returns the seconds spent on a long break (0 if none), so callers can extend
-        their end time."""
+        meanwhile. place: for the log. busy: the character is still working, so don't click
+        anything at the start. Returns the seconds spent on a long break (0 if none), so callers
+        can extend their end time."""
         if not self.due():
-            self.maybe_short_break(wait)
+            self.maybe_short_break(wait, place=place, busy=busy)
             return 0
         mins = self._draw(*self.length, sigma=0.3)
         room = real_minutes_left() - 5               # back with time to play, not to log straight out
@@ -586,11 +613,13 @@ class BreakScheduler:
             return 0
         mins = min(mins, room)
         back = time.strftime('%I:%M %p', time.localtime(time.time() + mins * 60)).lstrip('0')
-        print(f'--- ON BREAK: {mins:.1f} min, back around {back} ---')
+        print(f'--- ON BREAK: {mins:.1f} min, back around {back}' + (f' ({place})' if place else '') + ' ---')
         start = time.time()
         log_event('long_break_start')
         PROGRESS.breaks(on=True, until=start + mins * 60)
         ge = _ge_when(GE_LONG_BREAK_CHANCE)
+        if ge == 'start' and busy:
+            ge = 'end'
         if ge == 'start':
             visit_ge()                               # check prices, then step away
         logged_out = random.random() < LOGOUT_ON_LONG_BREAK_CHANCE and logout()
@@ -604,7 +633,7 @@ class BreakScheduler:
             visit_ge()                               # back: check prices, then resume
         secs = time.time() - start
         print(f"--- Break over, resuming at {time.strftime('%I:%M %p').lstrip('0')} ---")
-        log_event('long_break', round(secs))
+        log_event('long_break', round(secs), place)
         PROGRESS.was_away(secs)
         self._schedule_next()
         self._schedule_short()
@@ -3752,10 +3781,21 @@ def _resume(resume, action_secs):
     return False
 
 
+def _stopped_meanwhile(time_is_up, logged_out, action_secs, left):
+    """Back from a break during a batch: did it stop with items left to make?"""
+    ensure_inventory()
+    if logged_out or dialog_open():
+        return True                                  # the caller finds out how many are left
+    if not time_is_up or left is None or not action_secs:
+        return False                                 # still running, or can't tell
+    _wait_until_quiet(action_secs)                   # perhaps it is on its last items
+    return bool(left())
+
+
 def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
                     resume=None, max_resumes=8, finish_slot=None,
                     start_slots=None, restart=None, action_secs=None, start_watch=None,
-                    confirm_quiet=True, left=None):
+                    confirm_quiet=True, left=None, on_start=None):
     """
     Wait out a processing action like a person: jittered length, idle fidgets,
     optional drift toward drift_bgr near the end, and an occasional distracted pause.
@@ -3780,6 +3820,8 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
     confirm_quiet: when the batch looks finished early, first make sure the inventory has
     stopped changing (nothing processed for ~1.5 actions) before moving on, so a wrong
     'finished' reading can't send us to the bank in the middle of a batch.
+    on_start (optional): called once the batch is running. It may take a break, returning True
+    if it did: afterwards we look how far the batch got, and call resume() if it stopped.
     Otherwise returns 'done'.
     """
     if finish_slot is not None:
@@ -3816,11 +3858,24 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             hwait(0.8, 0.5, lo=0.3, hi=3.0)                      # "huh, it didn't start"
             clear_dialog()
             restart()
+    stopped = False
+    if on_start is not None:
+        start, logins = time.time(), MAKE_MEMORY[0]
+        if on_start():
+            if not in_game():
+                return 'done'                        # callers check for a logout themselves
+            running_for = time.time() - start
+            if resume is not None:
+                stopped = _stopped_meanwhile(running_for >= remaining, MAKE_MEMORY[0] != logins,
+                                             action_secs, left)
+            if MAKE_MEMORY[0] == logins:             # logging out stops the batch right away
+                remaining = max(0.0, remaining - running_for)
     resumes = 0
     while True:
         start = time.time()
-        interrupted = _wait_once(remaining, done_check, drift_bgr, slack,
-                                 watch_dialog=resume is not None)
+        interrupted = stopped or _wait_once(remaining, done_check, drift_bgr, slack,
+                                            watch_dialog=resume is not None)
+        stopped = False
         if not interrupted:
             break
         remaining = max(0.0, remaining - (time.time() - start))
@@ -3837,7 +3892,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             print('Interrupted too many times this batch, moving on')
             break
         resumes += 1
-        say('Level-up (or another message) interrupted it, '
+        say('It stopped (a level-up, another message or a logout), '
             + (f'{to_do} left to make' if to_do is not None else f'about {remaining:.0f}s left') + ' - going on')
         log_event('interrupted', round(remaining, 1), f'resume {resumes}')
         if not _resume(resume, action_secs):
@@ -3872,6 +3927,7 @@ class SessionLog:
         self.start = time.time()
         self.trip = 0
         self.trip_start = None
+        self.trip_breaks = 0.0       # seconds of this trip spent on breaks
         self.trip_times = []
         self.counts = collections.Counter()
         self.totals = collections.Counter()
@@ -3897,6 +3953,8 @@ class SessionLog:
         self._file.flush()  # so the file is complete even if the script crashes
         if self.reporter:
             self.reporter.event(event, value)
+        if event in ('short_break', 'long_break'):
+            self.trip_breaks += value
         self.counts[(event, detail)] += 1
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             self.totals[event] += value
@@ -3904,13 +3962,14 @@ class SessionLog:
     def start_trip(self):
         self.trip += 1
         self.trip_start = time.time()
+        self.trip_breaks = 0.0
         self.event('trip_start')
         say(f'--- Trip {self.trip} ---')
 
     def end_trip(self):
         if self.trip_start is None:
             return
-        secs = time.time() - self.trip_start
+        secs = max(0.0, time.time() - self.trip_start - self.trip_breaks)
         self.trip_times.append(secs)
         self.event('trip_end', round(secs, 1))
         self.trip_start = None
@@ -3937,10 +3996,17 @@ class SessionLog:
         if self.trip_times:
             t = sorted(self.trip_times)
             lines.append(f'Trip time: avg {sum(t) / len(t):.1f}s, min {t[0]:.1f}s, max {t[-1]:.1f}s')
-        lines.append(f"Short breaks: {c[('short_break', '')]} ({self.totals['short_break'] / 60:.1f} min total)")
+        places = collections.Counter()
+        for (event, place), n in c.items():
+            if event in ('short_break', 'long_break'):
+                places[event] += n
+                places[place] += n
+        lines.append(f"Short breaks: {places['short_break']} ({self.totals['short_break'] / 60:.1f} min total)")
         if c[('pause', '')]:
             lines.append(f"Paused by you: {c[('pause', '')]} times ({self.totals['resume'] / 60:.1f} min total)")
-        lines.append(f"Long breaks: {c[('long_break', '')]} ({self.totals['long_break'] / 60:.1f} min total)")
+        lines.append(f"Long breaks: {places['long_break']} ({self.totals['long_break'] / 60:.1f} min total)")
+        if any(places[place] for place in BREAK_PLACES):
+            lines.append('Breaks taken at: ' + ', '.join(f'{place} {places[place]}' for place in BREAK_PLACES))
         lines.append(f"Distracted pauses: {c[('distracted', '')]}, drifts toward target: {c[('drift', '')]}, "
                      f"trips to other screen: {c[('away', '')]}")
         afk = sum(n for (event, _), n in c.items() if event == 'afk')

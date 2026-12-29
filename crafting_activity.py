@@ -14,6 +14,8 @@ class Crafting(Activity):
                          settings['keep_slots'] if keep is None else keep)
         self.steps = settings['steps']
         self.per_trip = self.steps[0]['actions']
+        self.break_places = {place: weight for place, weight in f2.BREAK_PLACES.items()
+                             if settings['banking'] or place.startswith('batch')}
         self.worked = None          # what the inventory looked like before a trip that worked
         self.before = None          # and before this one
         self.chosen = {}            # combine step -> f2.MAKE_MEMORY when its option was last made
@@ -70,7 +72,8 @@ class Crafting(Activity):
                                     drift_bgr=self.bank_bgr if drift else None, resume=go_on,
                                     finish_slot=self.finish_slot(step),
                                     start_slots=first_slots, restart=go_on,
-                                    action_secs=step['ticks'] * f2.TICK, left=left)
+                                    action_secs=step['ticks'] * f2.TICK, left=left,
+                                    on_start=lambda: self.break_at('batch start'))
         if result == 'done':
             self.chosen[number] = f2.MAKE_MEMORY[0]
         return result
@@ -145,8 +148,11 @@ class Crafting(Activity):
     def trip(self, log):
         banking = self.settings['banking']
         log.start_trip()
-        if banking and not self.withdraw():
-            return None
+        if banking:
+            if not self.withdraw():
+                return None
+            if self.break_at('withdrawn') and not f2.in_game():
+                return None
         if not self.check_safety_tile():
             return None
 
@@ -163,6 +169,9 @@ class Crafting(Activity):
             self.worked = self.before
         self.count_trip(trip_ok, 'a step')
 
-        if banking and not self.deposit():
-            return None
+        self.break_at('batch end')
+        if banking:
+            if not self.deposit():
+                return None
+            self.break_at('bank')
         return trip_ok

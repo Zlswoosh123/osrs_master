@@ -7,6 +7,7 @@ CLOSE_HABIT_RATE = 0.2   # chance of using this session's habit to close the ban
 
 class Processing(Activity):
     name = 'Processing'
+    break_places = f2.BREAK_PLACES
 
     def __init__(self, settings, keep=()):
         super().__init__(settings, 'PINK', keep)
@@ -39,7 +40,8 @@ class Processing(Activity):
                                   drift_bgr=self.bank_bgr, slack=2, resume=self.resume,
                                   finish_slot=last if s['finish_early'] else None,
                                   start_slots=[0, 1, 2, 3], restart=self.resume,
-                                  action_secs=s['ticks_per_action'] * f2.TICK, left=self.left)
+                                  action_secs=s['ticks_per_action'] * f2.TICK, left=self.left,
+                                  on_start=lambda: self.break_at('batch start'))
 
     def resume(self):
         """After a level-up: use the last material left (if needed) on the processor and press space.
@@ -65,6 +67,8 @@ class Processing(Activity):
             return 'bank did not open'
         if not f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr):
             return 'could not empty the inventory'
+        if self.break_at('bank') and not f2.open_bank(self.bank_bgr):
+            return 'bank did not open'
         return f2.withdraw_and_close([self.settings['bank_slot']], self.bank_bgr,
                                      habit_rate=CLOSE_HABIT_RATE, keep=self.keep)
 
@@ -85,6 +89,8 @@ class Processing(Activity):
         if problem:                                      # out of materials / can't empty
             raise (UsedUp if f2.only_this_activity(problem) else Stop)(problem)
         self.bank_stuck = 0
+        if self.break_at('withdrawn') and not f2.in_game():
+            return None
         f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)               # between bank and next action
 
         f2.ensure_inventory()                            # closed after a login: no items to watch
@@ -108,4 +114,5 @@ class Processing(Activity):
         else:
             self.worked = self.before
         self.count_trip(ok, 'processing')
+        self.break_at('batch end')
         return ok

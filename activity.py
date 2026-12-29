@@ -9,9 +9,13 @@ through several.
                 None: not done yet, just call it again (the game logged out: log back in first).
                 Raises Stop when it can't go on.
     finish()    its turn is over and it is still at its spot
+    breaks      the run's f2.BreakScheduler, set by the script that runs it. trip() takes the breaks,
+                at the places in break_places. No places: the script takes them between trips.
     made        items / actions done so far
     per_trip    how many one trip makes
 """
+import time
+
 import functions2 as f2
 
 
@@ -36,6 +40,7 @@ class Activity:
     unit = 'made'
     per_trip = 0
     at_bank = True              # False: it has its own spot, away from the bank
+    break_places = {}           # see f2.BREAK_PLACES
     MAX_FAILED = 3              # trips in a row where nothing got made
 
     def __init__(self, settings, bank_color, keep):
@@ -47,7 +52,8 @@ class Activity:
         self.safety_bgr = getattr(f2, f'{safety}_BGR') if safety else None
         self.made = 0
         self.failed = 0
-        self.waited = 0.0           # seconds spent waiting for you
+        self.waited = 0.0           # seconds spent waiting for you, or on long breaks
+        self.breaks = None
 
     def begin(self):
         pass
@@ -64,9 +70,22 @@ class Activity:
         """You had the game for a while and may have changed things."""
 
     def take_waited(self):
-        """Seconds spent waiting for you since the last call: they don't count as run time."""
+        """Seconds spent waiting for you, or on long breaks, since the last call: they don't
+        count as run time."""
         waited, self.waited = self.waited, 0.0
         return waited
+
+    def break_due(self, place):
+        return self.breaks is not None and self.breaks.due_at(place, self.break_places)
+
+    def break_at(self, place):
+        """trip() calls this at each of its break_places. True if it took a break there: the bank
+        may be closed now, and the game logged out."""
+        if not self.break_due(place):
+            return False
+        start = time.time()
+        self.waited += self.breaks.break_at(place)
+        return time.time() - start > 1
 
     def check_safety_tile(self):
         """Once per trip, with the bank closed (the bank window covers the tile).
