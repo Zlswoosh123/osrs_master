@@ -75,7 +75,7 @@ class G(Game):
         if n=='logout': s.kick=0.01
         s.tabsel=int(dict(craft=2,process=3).get(MODE,1)); s.q='All' if MODE=='process' else 'X'; s.menu=None; s.job=0; s.last=1
         if 'one' in n: s.q='1'
-        s.prompt=None; s.xset=False
+        s.prompt=None; s.xset=False; s.pages=1
         if n in('swapxprompt','swapxdead','optionxprompt'): s.q='1'
         s.stock['chisel']=s.stock['knife']=1; s.stock['x']=0; s.rmenu=None
         s.locked=(0,) if n=='locked' else ()
