@@ -1,6 +1,7 @@
 """routine.py, AIO_Crafting.py and AIO_Processing.py at one bank with tabs, using the real settings
 windows' code (it writes presets files into the copy of the repo that it tests).
 scenarios: normal logout option optionkick runout allout leftover emptystart locked short fish* herb* swap*
+pie piemiss piemoved piestop: four ingredients; many misclicks; the bank's order changes after 10 min
 stop gemstop gemstopoften fishstop: level-ups interrupt (gem*: one tool on 27 items)
 swapxprompt optionxprompt: the bank asks for an amount when X is clicked. swapxdead: X can't be chosen
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
@@ -39,12 +40,16 @@ json.dump({'presets':{'herbs':dict(**(dict(method='Click the herbs') if 'hand' i
 json.dump({'presets':{'gems2':gems2,'craft':craft,'gems':gems,'arrows':arrows}},open(R+'/presets.json','w'))
 json.dump({'presets':{'cook':cook}},open(R+'/processing_presets.json','w'))
 json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-150',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
+PIE='pie' in SCEN
+if PIE:                                                   # four ingredients, three steps
+    pie=dict(craft,bank_slots='0-3',steps=[dict(a='0-6',b='7-13',actions='7',ticks='2'),dict(a='7-13',b='14-20',actions='7',ticks='2'),dict(a='14-20',b='21-27',actions='7',ticks='2')])
+    json.dump({'presets':{'craft':pie}},open(R+'/presets.json','w'))
 if 'gem' in SCEN: json.dump({'presets':{'craft':gems}},open(R+'/presets.json','w'))      # one tool on 27 items
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
-TABS={1:[],2:['A','B'],3:['raw'],4:['shaft','head'],5:['gem','chisel'],6:['ruby'],7:['log','x','knife'],8:['grimy'],9:['rune']}
-MAKES={('A','B'):'AB',('shaft','head'):'arrow',('chisel','gem'):'cut',('chisel','ruby'):'cutruby',('knife','log'):'bow'}
+TABS={1:[],2:['A','B'],3:['raw'],4:['shaft','head'],5:['gem','chisel'],6:['ruby'],7:['log','x','knife'],8:['grimy'],9:['rune'],10:['shell','fr1','fr2','fr3']}
+MAKES={('A','B'):'AB',('shaft','head'):'arrow',('chisel','gem'):'cut',('chisel','ruby'):'cutruby',('knife','log'):'bow',('shell','fr1'):'pie1',('pie1','fr2'):'pie2',('pie2','fr3'):'pie3'}
 A=ASSETS+'menu_'
 MENU={True:cv2.imread(A+'unlock.png'),False:cv2.imread(A+'lock.png')}
 # fish*: real pictures of raw / cooked / burnt fish (FISH=salmon|monkfish|...), which look much alike.
@@ -55,7 +60,7 @@ def f2_spots(): return game.f2.inventory_spots
 class G(Game):
     script={'routine':'routine','craft':'AIO_Crafting','process':'AIO_Processing'}[MODE]; lost=0.03
     def setup(s):
-        s.spr={k:dot(c) for k,c in dict(A=(200,40,40),B=(40,200,40),AB=(40,220,220),raw=(180,150,220),cooked=(30,90,160),shaft=(90,130,170),head=(200,200,210),arrow=(120,60,200),chisel=(150,150,150),gem=(220,40,200),cut=(250,160,60),ruby=(60,20,180),cutruby=(90,60,240),log=(40,80,120),x=(9,99,9),knife=(180,180,180),bow=(230,230,60)).items()}
+        s.spr={k:dot(c) for k,c in dict(A=(200,40,40),B=(40,200,40),AB=(40,220,220),raw=(180,150,220),cooked=(30,90,160),shaft=(90,130,170),head=(200,200,210),arrow=(120,60,200),chisel=(150,150,150),gem=(220,40,200),cut=(250,160,60),ruby=(60,20,180),cutruby=(90,60,240),log=(40,80,120),x=(9,99,9),knife=(180,180,180),bow=(230,230,60),shell=(120,170,200),fr1=(60,60,230),fr2=(60,160,60),fr3=(0,90,220),pie1=(90,120,250),pie2=(120,220,150),pie3=(20,190,250)).items()}
         if 'fish' in SCEN:
             for k,f in dict(raw='raw_'+FISH,cooked=FISH,burnt='burnt').items(): s.spr[k]=im(f'{SPR}{f}.png')
         else: s.spr['burnt']=s.spr['cooked']
@@ -84,6 +89,8 @@ class G(Game):
             if 'other' in n: s.inv={0:'knife'}; s.stock['knife']=0; s.locked=(0,)
             if 'kick' in n and 'swap' in n: s.kick=0.01
             if 'notool' in n: s.stock['knife']=0
+        if PIE:
+            s.tabsel=10; f2=sys.modules['functions2']; f2.MISCLICK_RATE=.25 if 'miss' in n else f2.MISCLICK_RATE; TABS[10]=['shell','fr1','fr2','fr3']
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
@@ -217,6 +224,7 @@ class G(Game):
             if i in s.locked: continue
             s.stock[k]+=1; del s.inv[i]
     def on_bank_slot(s,i):
+        if 'moved' in SCEN and clock[0]-s.t0>600 and TABS[10][0]=='shell': TABS[10]=['fr1','shell','fr2','fr3']     # the bank's order changes
         t=TABS[s.tabsel]
         if 'shift' in SCEN and t==['raw'] and s.stock['raw']<28: s.stock['raw']=0; t=['cooked']
         if i>=len(t): s.bad['empty bank slot %d in tab %d'%(i,s.tabsel)]+=1; return

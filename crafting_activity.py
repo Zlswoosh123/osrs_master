@@ -2,6 +2,7 @@
 import functions2 as f2
 from activity import Activity, Stop, UsedUp
 
+ORDER_TRIES = 3             # withdraws before giving up on items that keep coming out differently
 MENU_SECS = 0.7             # the make menu usually opens this soon after using A on B
 
 
@@ -13,6 +14,8 @@ class Crafting(Activity):
                          settings['keep_slots'] if keep is None else keep)
         self.steps = settings['steps']
         self.per_trip = self.steps[0]['actions']
+        self.worked = None          # what the inventory looked like before a trip that worked
+        self.before = None          # and before this one
         self.chosen = {}            # combine step -> f2.MAKE_MEMORY when its option was last made
 
     def finish_slot(self, step):
@@ -72,8 +75,36 @@ class Crafting(Activity):
             self.chosen[number] = f2.MAKE_MEMORY[0]
         return result
 
+    def full_trip(self):
+        """How many slots a withdraw should fill, or None if the preset doesn't tell (stacks)."""
+        used = {x for step in self.steps for x in step['a'] + step['b']} - self.keep
+        count = self.per_trip * len(self.settings['bank_slots'])
+        return count if count == len(used) else None
+
+    def out_of_order(self):
+        """True if the materials aren't where they were on the last trip that worked. A few slots
+        may differ: the number on a stack changes every trip."""
+        f2.ensure_inventory()
+        self.before = f2.inventory_pictures()
+        return self.worked is not None and len(f2.changed_slots(self.worked, self.before) - self.keep) > 4
+
     def withdraw(self):
-        """False if the game logged out."""
+        """Take the materials out, in the right order. False if the game logged out."""
+        for attempt in range(ORDER_TRIES):
+            if not self.withdraw_once():
+                return False
+            if not self.out_of_order():
+                return True
+            if not f2.in_game():
+                return False
+            f2.say('The items are in a different order than before - putting them back'
+                   + (' and trying again' if attempt < ORDER_TRIES - 1 else ''))
+            f2.log_event('wrong_order', attempt + 1)
+        path = f2._save_unknown_screen('wrong_order')
+        raise UsedUp(f"the bank gives other items than before, or in another order (did something run out "
+                     f"or move in the bank?) - see {path}")
+
+    def withdraw_once(self):
         if not f2.open_bank(self.bank_bgr):              # normally already open
             if not f2.in_game():
                 return False
@@ -88,6 +119,8 @@ class Crafting(Activity):
                 if not f2.in_game():
                     return False
                 raise Stop(self.not_emptied())
+        if f2.EXPECTED_ITEMS is None:
+            f2.EXPECTED_ITEMS = self.full_trip()         # so the first trip is checked too
         problem = f2.withdraw_and_close(self.settings['bank_slots'], self.bank_bgr,
                                         x_amount=self.per_trip,      # X = items per slot
                                         keep=self.keep)
@@ -126,6 +159,8 @@ class Crafting(Activity):
                 break
         if not f2.in_game():
             return None          # logged out: not a failed step, and not a whole batch either
+        if trip_ok:
+            self.worked = self.before
         self.count_trip(trip_ok, 'a step')
 
         if banking and not self.deposit():

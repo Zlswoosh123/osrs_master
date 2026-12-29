@@ -2705,6 +2705,8 @@ def withdraw(bank_slot_list, allow_misses=True):
     """Bank must be open. Clicks each bank slot once, in order (does not close the bank).
     Sometimes misses into the gap between two items first. Usually that's corrected right
     away; sometimes it isn't noticed until after closing the bank (see withdraw_and_close).
+    Only the last one can go unnoticed: taken out later, an earlier one would end up behind
+    the others, and recipes count on the order in the inventory.
     Returns the slots that were missed and NOT corrected."""
     say(f'Withdrawing bank slot(s) {bank_slot_list}')
     missed = []
@@ -2714,7 +2716,7 @@ def withdraw(bank_slot_list, allow_misses=True):
             if gap:
                 human_move(*gap)
                 human_click()
-                if random.random() < 0.35:
+                if slot == bank_slot_list[-1] and random.random() < 0.35:
                     log_event('misclick', detail=f'bank slot {slot} (gap, not noticed yet)')
                     missed.append(slot)
                     hwait(0.25, 0.4, lo=0.08, hi=1.2)
@@ -3011,7 +3013,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
                        before_close=None, uses=None):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
-    - Some but fewer than a normal trip: deposit everything and withdraw again once
+    - Some but fewer than a normal trip: deposit everything and withdraw again, up to twice
       (a withdraw click that didn't take).
     - Still nothing, or still short: keep a screenshot of the open bank and stop (a
       material ran out, bank scrolled...).
@@ -3060,15 +3062,18 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         elif not ok and bank_is_open():
             # Some came out but not all: probably one withdraw click didn't take. Clicking
             # again would add more of what's already there, so put it all back and redo
-            # the whole withdraw once. Still short after that = a material really ran out.
-            say(f'Withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} - '
-                f'depositing and withdrawing again')
-            log_event('withdraw_redo', count)
-            hwait(0.7, 0.45, lo=0.25, hi=2.5)               # "huh, that's short"
-            if deposit_all(keep=keep, bank_bgr=bank_bgr):
-                ensure_bank_tab()
-                withdraw(bank_slot_list, allow_misses=False)
-                ok, count = _inventory_ok(keep)
+            # the whole withdraw, up to twice. Still short after that = a material really ran out.
+            for _ in range(2):
+                if ok or count == 0 or not bank_is_open():
+                    break
+                say(f'Withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} - '
+                    f'depositing and withdrawing again')
+                log_event('withdraw_redo', count)
+                hwait(0.7, 0.45, lo=0.25, hi=2.5)               # "huh, that's short"
+                if deposit_all(keep=keep, bank_bgr=bank_bgr):
+                    ensure_bank_tab()
+                    withdraw(bank_slot_list, allow_misses=False)
+                    ok, count = _inventory_ok(keep)
         if not ok:
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
