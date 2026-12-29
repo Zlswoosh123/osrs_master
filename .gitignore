@@ -7,6 +7,8 @@ logs/
 # Per-VM account rotation (rotate.py)
 rotation.json
 rotation_state.json
+# Accounts the blackout doesn't apply to on this VM (blackout.py)
+blackout.json
 accounts/
 # GOTR: altar icons the script hasn't seen before (rename the ones you want to keep)
 images/gotr/new_icons/

@@ -15,6 +15,7 @@ import collections
 import base64
 import re
 import traceback
+import blackout
 import run_report
 import run_progress
 
@@ -462,16 +463,48 @@ def start_real_clock():
     RUN_STARTED = time.time()
     latest = time.strftime('%I:%M %p', time.localtime(RUN_STARTED + MAX_REAL_HOURS * 3600)).lstrip('0')
     print(f'Hard stop at {latest} at the latest ({MAX_REAL_HOURS}h of real time, breaks included)')
+    left = playable_minutes()
+    if left < MAX_REAL_HOURS * 60:
+        print(f'Blackout tonight: this run stops around {blackout.clock(blackout.in_minutes(left))} Pacific')
 
 
 def real_minutes_left():
     if RUN_STARTED is None:
         return float('inf')
-    return (RUN_STARTED + MAX_REAL_HOURS * 3600 - time.time()) / 60
+    return min((RUN_STARTED + MAX_REAL_HOURS * 3600 - time.time()) / 60, playable_minutes())
 
 
 def real_time_up():
     return real_minutes_left() <= 0
+
+
+def time_up_reason():
+    """Why real_time_up() said stop, for the log and the dashboard."""
+    if playable_minutes() <= 0:
+        return blackout.TEXT
+    return f'real-time limit ({MAX_REAL_HOURS}h incl. breaks) reached'
+
+
+# ---------------------------------------------------------------- blackout
+# Nobody is online from 2 AM to 7 AM Pacific, except accounts exempt on this VM: blackout.py
+def playable_minutes():
+    """Minutes until this account has to be offline for the blackout (0 = now)."""
+    if os.environ.get('OSRS_IGNORE_BLACKOUT') == '1':
+        return float('inf')
+    return blackout.minutes_left(os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0])
+
+
+def blackout_problem():
+    """Why nobody may play now, or None. Reads the account's name first if it isn't known yet:
+    it may be an exempt one."""
+    if playable_minutes() > 0:
+        return None
+    if not os.environ.get('OSRS_ACCOUNT') and not SEEN_ACCOUNT[0]:
+        if game_state() == 'login':
+            remember_account()
+        else:
+            remember_account_in_game()
+    return blackout.TEXT if playable_minutes() <= 0 else None
 
 
 class BreakScheduler:
@@ -548,7 +581,7 @@ class BreakScheduler:
             self.maybe_short_break(wait)
             return 0
         mins = self._draw(*self.length, sigma=0.3)
-        room = real_minutes_left() - 1               # never run past the real-time limit
+        room = real_minutes_left() - 5               # back with time to play, not to log straight out
         if room < 2:
             return 0
         mins = min(mins, room)
@@ -747,6 +780,10 @@ def ensure_logged_in():
         state = game_state()
         if state in ('in_game', 'logout_panel'):
             return None
+        problem = blackout_problem()
+        if problem:
+            say(f'Not logging in: {problem}')
+            return problem
         if state == 'login_message':
             kind = login_message_kind()
             if kind == 'unknown':
@@ -3858,6 +3895,11 @@ def picture_of_stop(reason):
 def start_session_log(script):
     """Call once at the start of a script. Everything after this gets logged."""
     global LOG
+    problem = blackout_problem()
+    if problem:                                  # nothing touched: you may be playing yourself
+        sys.exit(f'Not starting: {problem}.\n'
+                 'For an account it should not apply to: python blackout.py exempt NAME\n'
+                 'For this one time: set OSRS_IGNORE_BLACKOUT=1')
     run_report.drop_old_logs()
     LOG = SessionLog(script)
     remember_account_in_game()                   # already in the game: send the name from the start

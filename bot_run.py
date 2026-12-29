@@ -192,7 +192,7 @@ def run(script, s, step, totals, begin=None, fresh=None, resting=lambda: True, f
                 reason = 'run time reached'
                 break
             if f2.real_time_up():
-                reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
+                reason = f2.time_up_reason()
                 break
             if not f2.in_game():
                 problem = f2.ensure_logged_in()      # logged out / disconnected: get back in
@@ -235,7 +235,12 @@ def run(script, s, step, totals, begin=None, fresh=None, resting=lambda: True, f
                             leave()
                     except Exception as error:       # still try to log out
                         print(f'Could not get ready to log out: {error!r}')
-                    f2.logout()
+                    for _ in range(4):               # still in a fight: get away and try again
+                        if f2.logout():
+                            break
+                        time.sleep(15)
+                        if leave:
+                            leave()
             except Exception as error:
                 print(f'Could not log out: {error!r}')
         for number, what in totals():

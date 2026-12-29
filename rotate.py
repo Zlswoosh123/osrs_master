@@ -40,6 +40,7 @@ import pyautogui
 import win32con
 import win32gui
 
+import blackout
 import rotation_link
 import run_report
 import shared_presets
@@ -66,6 +67,8 @@ SCRIPTS = {                             # script -> its presets file
     'gem_crab.py': 'gem_crab_presets.json',
 }
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
+MIN_SESSION = 15                        # minutes: don't log in for less before the blackout
+BLACKOUT_KILL = 5                       # minutes before it: a script still running is stopped
 GOOD_ENDINGS = run_report.EXPECTED_STOPS
 MISSING_TRIES = 3                       # no window for an account this many times: done for today
 MISSING_WAIT = 20 * 60                  # seconds before looking for its window again
@@ -367,14 +370,24 @@ def run_session(account, hwnd, hours_left):
     env = dict(os.environ, OSRS_PRESET=account['preset'], OSRS_CLIENT_HWND=str(hwnd),
                OSRS_ACCOUNT=account['name'],
                OSRS_MAX_HOURS=f'{hours_left:.2f}')
+    env.pop('OSRS_IGNORE_BLACKOUT', None)            # the rotation always keeps to it
     started = time.time()
     say(f"Session: {account['name']} - {account['script']} \"{account['preset']}\" "
         f"(up to {hours_left:.1f}h left today)")
     rotation_log('session_start', account['name'], f"{account['script']} {account['preset']}")
-    code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env)
+    # Scripts stop by themselves well before the blackout. This is for one that hangs or is
+    # paused: it is stopped here, and the caller logs the account out.
+    minutes = blackout.minutes_to_start(account['name']) - BLACKOUT_KILL
+    try:
+        code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env,
+                               timeout=None if minutes == float('inf') else max(1, minutes * 60))
+        ending = f'script exited with code {code}'
+    except subprocess.TimeoutExpired:
+        ending = 'blackout: the script was still running, so it was stopped'
+        pyautogui.keyUp('shift')                     # it may have been dropping items
     hours = (time.time() - started) / 3600
     reason, stats = session_result(started)
-    reason = reason or f'script exited with code {code}'
+    reason = reason or ending
     rotation_log('session_end', account['name'], f'{hours:.2f}h; {reason}')
     say(f"{account['name']} done after {hours:.2f}h: {reason}")
     return hours, reason, stats
@@ -517,6 +530,16 @@ def run():
             doing('done_today')
             while datetime.datetime.now() < tomorrow and not LINK.changed.is_set():
                 time.sleep(1)                        # not changed.wait(): on Windows Ctrl+C can't end that
+            continue
+        back = {a['name']: blackout.resting(a['name'], need=MIN_SESSION) for a in ready}
+        ready = [a for a in ready if not back[a['name']]]
+        if not ready:
+            until = min(back.values())
+            say(f'Blackout - going on {until:%a} around {blackout.clock(until)} Pacific')
+            rotation_log('blackout', detail=f'until {until:%Y-%m-%d %H:%M} Pacific')
+            doing('blackout')
+            while blackout.now() < until and not LINK.changed.is_set():
+                time.sleep(1)
             continue
         there = [a for a in ready if looked.get(a['name'], (0, 0))[1] <= time.time()]
         if not there:                               # only accounts without a window are left

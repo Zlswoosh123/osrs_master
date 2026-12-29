@@ -7,6 +7,7 @@ ASSETS = os.path.join(HERE, 'assets') + os.sep
 ITEMS = os.path.join(ASSETS, 'items') + os.sep
 TEMP = os.path.join(tempfile.gettempdir(), 'osrs_sim')
 sys.dont_write_bytecode = True
+os.environ.setdefault('OSRS_IGNORE_BLACKOUT', '1')      # their clock may run through the night
 
 
 def _copy():

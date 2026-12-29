@@ -249,7 +249,7 @@ def run(steps, tools, settings, log):
         if time.time() >= t_end:
             return 'run time reached'
         if f2.real_time_up():
-            return f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
+            return f2.time_up_reason()
         problem = f2.ensure_logged_in()      # logged out / disconnected: get back in
         if problem:
             return problem

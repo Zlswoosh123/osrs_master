@@ -7,8 +7,9 @@ T=TEMP+'/rotation'; PY=sys.executable
 shutil.rmtree(T,ignore_errors=True)
 for d in ('pc','vm','vm/stubs','vm/logs'): os.makedirs(f'{T}/{d}')
 for f in ('dashboard.py','dashboard.html','run_report.py'): shutil.copy(f'{R}/{f}',T+'/pc')
-for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py'): shutil.copy(f'{R}/{f}',T+'/vm')
+for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py','blackout.py'): shutil.copy(f'{R}/{f}',T+'/vm')
 def w(p,t): open(f'{T}/{p}','w').write(t)
+w('vm/blackout.json','{"exempt":["fox","owl","elk"]}');            # works at any time of day
 w('vm/stubs/cv2.py',''); w('vm/stubs/numpy.py',''); w('vm/stubs/win32con.py','SW_MINIMIZE=SW_RESTORE=0'); w('vm/stubs/pyautogui.py','def press(k):0')
 w('vm/stubs/win32gui.py','''
 import os

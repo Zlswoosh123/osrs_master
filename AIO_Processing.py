@@ -61,7 +61,7 @@ if __name__ == "__main__":
                 reason = 'run time reached'
                 break
             if f2.real_time_up():
-                reason = f'real-time limit ({f2.MAX_REAL_HOURS}h incl. breaks) reached'
+                reason = f2.time_up_reason()
                 break
             if work.made >= s['total_actions']:
                 reason = 'all actions done'
