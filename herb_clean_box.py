@@ -15,8 +15,11 @@ MIN_WINDOW_WIDTH = 420
 # Names must match the *_BGR constants in functions2.py
 COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
 
+BY_SPELL, BY_HAND = "Cast Degrime", "Click the herbs"
+
 # Raw form values (strings for text fields, bools for checkboxes).
 DEFAULTS = {
+    "method": BY_SPELL,             # presets from before this setting cast Degrime
     "safety_color": "(none)",
     "ge_check": False,
     "ge_color": "BLUE",
@@ -49,6 +52,9 @@ def parse_values(values):
             raise ValueError(f"{label} must be at most {hi}.")
         return value
 
+    if values["method"] not in (BY_SPELL, BY_HAND):
+        raise ValueError(f'How to clean must be "{BY_SPELL}" or "{BY_HAND}".')
+
     keep_text = values["keep_slots"].strip()
     try:
         keep_slots = parse_slots(keep_text) if keep_text else []
@@ -75,6 +81,7 @@ def parse_values(values):
         raise ValueError(f"{who} can't share the same highlight color ({', '.join(clash)}).")
 
     return {
+        "by_hand": values["method"] == BY_HAND,
         "safety_color": None if values["safety_color"] == "(none)" else values["safety_color"],
         "ge_color": values["ge_color"] if values["ge_check"] else None,
         "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
@@ -92,7 +99,7 @@ def get_user_inputs():
     preset_bar = PresetBar(PRESETS_FILE)
 
     window = tk.Tk()
-    window.title("Degrime Settings")
+    window.title("Herb Cleaning Settings")
     window.resizable(False, False)
 
     form = {
@@ -141,15 +148,31 @@ def get_user_inputs():
 
     # Each trip
     trip_frame = make_section("Each trip")
-    add_row(trip_frame, 0, "Bank slot with the grimy herbs (0-3):", form["bank_slot"])
-    add_row(trip_frame, 1, "Locked slots, never deposited (runes, e.g. 0 or 0-1):", form["keep_slots"])
+    ttk.Label(trip_frame, text="How to clean:").grid(row=0, column=0, sticky="w", padx=(0, 16), pady=4)
+    method = ttk.Combobox(trip_frame, textvariable=form["method"], values=[BY_SPELL, BY_HAND],
+                          state="readonly", width=15)
+    method.grid(row=0, column=1, columnspan=2, sticky="e", pady=4)
+
+    def method_picked(_event):
+        """Clicking needs no runes, so no locked slot for them either (unless you typed your own)."""
+        old, new = ("", DEFAULTS["keep_slots"]) if form["method"].get() == BY_SPELL else (DEFAULTS["keep_slots"], "")
+        if form["keep_slots"].get().strip() == old:
+            form["keep_slots"].set(new)
+
+    method.bind("<<ComboboxSelected>>", method_picked)
+    ttk.Label(trip_frame, foreground="#555",
+              text="Degrime: 70 Magic, Arceuus spellbook, runes. Clicking: none of that.\n"
+                   "Both need the Herblore level for the herb.").grid(
+        row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
+    add_row(trip_frame, 2, "Bank slot with the grimy herbs (0-3):", form["bank_slot"])
+    add_row(trip_frame, 3, "Locked slots, never deposited (runes, e.g. 0 or 0-1; blank = none):", form["keep_slots"])
     ttk.Label(trip_frame, text="Safety tile color (stop if it's gone):").grid(
-        row=2, column=0, sticky="w", padx=(0, 16), pady=4
+        row=4, column=0, sticky="w", padx=(0, 16), pady=4
     )
     ttk.Combobox(
         trip_frame, textvariable=form["safety_color"], values=["(none)"] + COLOR_OPTIONS,
         state="readonly", width=8,
-    ).grid(row=2, column=1, columnspan=2, sticky="e", pady=4)
+    ).grid(row=4, column=1, columnspan=2, sticky="e", pady=4)
 
     # Grand Exchange checks during breaks
     ge_frame = make_section("Grand Exchange (during breaks)")

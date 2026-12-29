@@ -3231,17 +3231,16 @@ def inventory_pictures():
     return img.astype(np.int16), left, top, int(mx) - left, int(my) - top
 
 
-def changed_slots(before, now=None):
+def changed_slots(before, now=None, pixel=SLOT_CHANGE_PIXEL, share=SLOT_CHANGE_SHARE):
     """Slots that look different from `before` (an inventory_pictures()). The mouse pointer
     shows in VM screenshots, so the spots under it (then and now) don't count."""
     now = now or inventory_pictures()
     img, left, top = before[:3]
-    diff = np.abs(now[0] - img).max(axis=2) > SLOT_CHANGE_PIXEL
+    diff = np.abs(now[0] - img).max(axis=2) > pixel
     for px, py in (before[3:], now[3:]):
         diff[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False
     return {i for i, (x1, x2, y1, y2) in enumerate(inventory_spots)
-            if diff[int(y1) - top:int(y2) - top, int(x1) - left:int(x2) - left].mean()
-            > SLOT_CHANGE_SHARE}
+            if diff[int(y1) - top:int(y2) - top, int(x1) - left:int(x2) - left].mean() > share}
 
 
 def started_watch(slots):
@@ -3397,29 +3396,46 @@ _DROP_HABIT = random.choices(list(_DROP_BASE), weights=[w * random.uniform(0.6, 
 DROP_SKIP_CHANCE = 0.015 * random.uniform(0.6, 1.4)   # skip a slot now and then; picked up after
 
 
-def _drop_pass(slots, order_name):
-    """One shift-drop pass over `slots` in the given order. Returns how many were clicked."""
+def _click_pass(slots, order_name, needs_click=None, give_up=None):
+    """Click each of `slots` once, quickly, in the given order. Returns how many were clicked.
+    needs_click(slot), just before a click: False leaves that slot out.
+    give_up(clicked so far): True ends the pass."""
     wanted = set(slots)
     order = [s_ for s_ in DROP_ORDERS[order_name] if s_ in wanted]
     clicked = 0
+    for slot in order:
+        if give_up is not None and give_up(clicked):
+            break
+        if needs_click is not None and not needs_click(slot):
+            continue
+        if random.random() < DROP_SKIP_CHANCE:
+            log_event('drop_skip', slot)
+            continue
+        x1, x2, y1, y2 = inventory_spots[slot]
+        human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2), .08, .22)
+        time.sleep(human_wait(0.035, 0.4, lo=0.01, hi=0.15, mood=False))   # settle
+        _press()
+        clicked += 1
+        if random.random() < 0.04:                                       # tiny hesitation
+            time.sleep(human_wait(0.35, 0.5, lo=0.15, hi=1.2, mood=False))
+    return clicked
+
+
+def _drop_pass(slots, order_name):
+    """One shift-drop pass over `slots` in the given order. Returns how many were clicked."""
     pyautogui.keyDown('shift', _pause=False)
     try:
         time.sleep(human_wait(0.08, 0.4, lo=0.03, hi=0.3, mood=False))
-        for slot in order:
-            if random.random() < DROP_SKIP_CHANCE:
-                log_event('drop_skip', slot)
-                continue
-            x1, x2, y1, y2 = inventory_spots[slot]
-            human_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2), .08, .22)
-            time.sleep(human_wait(0.035, 0.4, lo=0.01, hi=0.15, mood=False))   # settle
-            _press()
-            clicked += 1
-            if random.random() < 0.04:                                       # tiny hesitation
-                time.sleep(human_wait(0.35, 0.5, lo=0.15, hi=1.2, mood=False))
+        return _click_pass(slots, order_name)
     finally:
         time.sleep(human_wait(0.06, 0.4, lo=0.02, hi=0.2, mood=False))
         pyautogui.keyUp('shift', _pause=False)
-    return clicked
+
+
+def click_slots(slots, needs_click=None, give_up=None):
+    """Click these inventory slots one by one (grimy herbs), in this session's drop order.
+    The inventory must be showing. See _click_pass."""
+    return _click_pass(slots, _DROP_HABIT, needs_click, give_up)
 
 
 def drop_slots(slots):

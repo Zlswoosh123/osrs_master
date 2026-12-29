@@ -15,8 +15,9 @@ yourself stays in the inventory during all steps.
 Gathering steps (fishing, say) take their tools and bait out of the bank first, then the
 account goes to the spot, and back to the bank when the step ends (see travel.py).
 
-Herb cleaning needs the Arceuus spellbook. On another one those steps are left out, and the
-dashboard says so. Changed it during a pause (Ctrl+Shift+P)? Then they're back in.
+Herb cleaning with Degrime needs the Arceuus spellbook. On another one those steps are left out,
+and the dashboard says so. Changed it during a pause (Ctrl+Shift+P)? Then they're back in. A
+preset set to "Click the herbs" works on any spellbook.
 
 Start at the bank with everything highlighted that the presets need.
 """

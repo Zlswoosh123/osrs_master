@@ -296,8 +296,9 @@ def get_user_inputs():
              "inventory slot. Give the tool's place in the bank, 0-3 like bank slots, and its tab (blank =\n"
              "the step's tab). The script then unlocks and banks the tool, or takes it out and locks it.\n"
              "Add 'all' for the whole stack: 0, 1 all = a rod from slot 0 and all feathers from slot 1.\n"
-             "Herb cleaning needs the Arceuus spellbook: on another one the step is skipped. Its runes in\n"
-             "locked slots count as tools (0 all, 1 all = both rune stacks).\n"
+             "Herb cleaning with Degrime needs the Arceuus spellbook: on another one the step is skipped.\n"
+             "Its runes in locked slots count as tools (0 all, 1 all = both rune stacks). A preset set to\n"
+             "Click the herbs works on any spellbook and needs no runes.\n"
              "Gathering: only its tools need a bank tab. A popup asks you to walk to the spot and back.\n"
              "The preset's own amount, run duration and breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",

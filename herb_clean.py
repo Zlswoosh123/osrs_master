@@ -1,13 +1,14 @@
-"""Clean grimy herbs with the Degrime spell (Arceuus spellbook, 70 Magic).
+"""Clean grimy herbs, either with the Degrime spell (Arceuus spellbook, 70 Magic) or by clicking
+each herb (any spellbook, no runes). Both need the Herblore level for the herb.
 
 Before you press Start:
   - bank open on the tab with the grimy herbs, herbs in the bank slot you set
   - withdraw quantity set to All, banker highlighted pink
-  - runes for the spell where deposit-all can't bank them: worn, or in a locked
-    inventory slot listed under "Locked slots"
+  - Degrime only: runes for the spell where deposit-all can't bank them: worn, or in a
+    locked inventory slot listed under "Locked slots"
 
-Each trip: withdraw, close the bank, cast, wait, open the bank, check the herbs really
-changed (recasting if not), deposit.
+Each trip: withdraw, close the bank, cast or click, check the herbs really changed (once
+more if not), deposit.
 """
 import time
 
@@ -51,7 +52,7 @@ if __name__ == "__main__":
     print(f"This session's habits: {f2.describe_habits()}")
     if work.safety_bgr is None:
         print('No safety tile set: the script cannot tell if your character wanders off.')
-    log.event('settings', detail=f"run_hours={s['run_hours']} bank_slot={s['bank_slot']} "
+    log.event('settings', detail=f"run_hours={s['run_hours']} by_hand={s['by_hand']} bank_slot={s['bank_slot']} "
                                  f"keep={sorted(work.keep)} habits: {f2.describe_habits()}")
 
     t_end = time.time() + 60 * 60 * s['run_hours']

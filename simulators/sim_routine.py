@@ -26,12 +26,13 @@ if SCEN.startswith('swap'):      # a knife step, a step that needs slot 0, and o
 gems2=dict(gems)
 # herb*: a herb cleaning step (Degrime). herbrunes: its runes come out of the bank. herbwrong: not on
 # Arceuus. herbfix: not on Arceuus until a pause after 20 min. herblogout: random logouts.
+# herbhand*: click the herbs instead, not on Arceuus. herbhandlogout: with random logouts.
 HERB='herb' in SCEN
 if HERB:
     steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='6-9',count=''),dict(preset='Herb cleaning: herbs',tab='Tab 7',minutes='6-9',count=''),dict(preset='Processing: cook',tab='Tab 2',minutes='6',count='')]
     if 'first' in SCEN: steps=steps[1:]+steps[:1]
     if 'runes' in SCEN: next(x for x in steps if 'herbs' in x['preset']).update(tool_slots='0 all',tool_tab='Tab 8')
-json.dump({'presets':{'herbs':dict(bank_slot='0',keep_slots='0' if 'runes' in SCEN else '',total_herbs='100000',run_hours=H)}},open(R+'/herb_clean_presets.json','w'))
+json.dump({'presets':{'herbs':dict(**(dict(method='Click the herbs') if 'hand' in SCEN else {}),bank_slot='0',keep_slots='0' if 'runes' in SCEN else '',total_herbs='100000',run_hours=H)}},open(R+'/herb_clean_presets.json','w'))
 json.dump({'presets':{'gems2':gems2,'craft':craft,'gems':gems,'arrows':arrows}},open(R+'/presets.json','w'))
 json.dump({'presets':{'cook':cook}},open(R+'/processing_presets.json','w'))
 json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-150',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
@@ -55,7 +56,7 @@ class G(Game):
             for k,f in dict(raw='raw_'+FISH,cooked=FISH,burnt='burnt').items(): s.spr[k]=im(f'{SPR}{f}.png')
         else: s.spr['burnt']=s.spr['cooked']
         for k in ('grimy','clean','rune'): s.spr[k]=im(f'{SPR}{k}.png')
-        s.magic=False; s.arceuus='wrong' not in SCEN and 'fix' not in SCEN; s.casting=False
+        s.magic=False; s.arceuus='wrong' not in SCEN and 'hand' not in SCEN and 'fix' not in SCEN; s.casting=False
         s.book=im(ASSETS+'spells.png')[...,:3]; s.book2=s.book.copy(); q=s.book2[8:36,8:34]; q[:]=s.book2[8,34]; paste(s.book2,im(f'{SPR}lumbridge_home.png'),10,12); s.book2[128:158,134:166]=s.book2[8,34]
         s.stock=collections.Counter({k:10**6 for t in TABS.values() for k in t})
         n=SCEN
@@ -66,7 +67,7 @@ class G(Game):
         if n=='allout': s.stock['raw']=28*5+9; s.stock['B']=14*12; s.stock['head']=60
         if n=='emptystart': s.stock['B']=0
         if n=='optionkick': s.kick=0.01
-        if n=='herblogout': s.kick=0.01
+        if n in('herblogout','herbhandlogout'): s.kick=0.01
         if n=='logout': s.kick=0.01
         s.tabsel=int(dict(craft=2,process=3).get(MODE,1)); s.q='All' if MODE=='process' else 'X'; s.menu=None; s.job=0; s.last=1
         if 'one' in n: s.q='1'
@@ -152,6 +153,14 @@ class G(Game):
     def on_slot(s,i):
         k=s.inv.get(i)
         if s.bank or k is None: return
+        if k=='grimy' and s.selected is None:            # clean it, then the others by itself
+            s.job+=1; j=s.job
+            def clean(i,first=True):
+                if (s.job!=j and not first) or not s.logged or s.bank: return
+                if s.inv.get(i)=='grimy': s.inv[i]='clean'; s.st['cleaned']+=1
+                rest=[x for x in range(28) if s.inv.get(x)=='grimy']
+                if rest: s.after(1.2,lambda:clean(rest[0],False))
+            s.after(s.rng.uniform(.05,.65),lambda:clean(i)); return
         if s.selected is None: s.selected=i; return
         a=s.inv.get(s.selected)
         for (p,q) in MAKES:

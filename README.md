@@ -35,7 +35,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `AIO_Gathering.py` | Woodcutting, mining, fishing. Full inventory: drop, bank or process |
 | `AIO_Combat.py` | Fight tagged monsters, eat, follow their health in RuneLite's box |
 | `gem_crab.py` | Fight the Gemstone Crab through the caves, with a special attack weapon swap |
-| `herb_clean.py` | Clean herbs with the Degrime spell |
+| `herb_clean.py` | Clean herbs with the Degrime spell, or by clicking them |
 | `alch.py` | High or low alch, teleports, or both |
 | `salvaging.py` | Sailing salvage: collect, sort, drop |
 | `gotr.py` | Guardians of the Rift |

@@ -1,4 +1,5 @@
-"""One herb cleaning trip: withdraw grimy herbs, cast Degrime (Arceuus spellbook), deposit."""
+"""One herb cleaning trip: withdraw grimy herbs, clean them, deposit. Cleaning is either the
+Degrime spell (Arceuus spellbook) or clicking every herb."""
 import numpy as np
 
 import functions2 as f2
@@ -8,6 +9,8 @@ from activity import Activity, Stop, UsedUp, WrongSpellbook
 SPELL_IMAGE = 'degrime.PNG'
 CAST_SECS = 8 * f2.TICK                  # the spell takes 8 ticks
 MAX_CASTS = 3                            # casts per inventory before giving up
+MAX_PASSES = 3                           # the same by hand: times it goes over the herbs left
+NOTICE_AFTER = 8                         # clicks without one clean herb before it stops to look
 # Grimy and clean herbs look alike: across all 14 herbs only 10-13% of a slot's pixels
 # change, some by no more than 20 (of 255).
 HERB_CHANGE_PIXEL = 15
@@ -22,8 +25,11 @@ class HerbCleaning(Activity):
         super().__init__(settings, 'PINK', settings['keep_slots'] if keep is None else keep)
         self.before = None          # the inventory with the grimy herbs
         self.slots = []             # where they are
+        self.by_hand = settings['by_hand']      # click the herbs instead of casting Degrime
 
     def not_ready(self):
+        if self.by_hand:
+            return None                         # any spellbook will do
         if not travel.leave_bank():             # the bank covers the spellbook
             return None                         # not known: the first cast will tell
         found = f2.on_arceuus()
@@ -48,8 +54,46 @@ class HerbCleaning(Activity):
                 changed += 1
         return changed > len(self.slots) / 2
 
-    def clean(self):
-        """Cast until the herbs are clean, ending with the bank open."""
+    def grimy(self):
+        """The slots whose herb still looks as it did when the clicking began."""
+        changed = f2.changed_slots(self.before, pixel=HERB_CHANGE_PIXEL, share=HERB_CHANGE_SHARE)
+        return [x for x in self.slots if x not in changed]
+
+    def clean_by_hand(self):
+        """Click the herbs until they are clean, ending with the bank open. Returns how many are.
+        After a click the game goes on with the other herbs by itself, one per 2 ticks, until the
+        next click. So it looks at each herb first: a click on a clean one would select it."""
+        if not f2.ensure_inventory():
+            raise Stop('the inventory did not open')
+        self.before = f2.inventory_pictures()
+        left = self.slots
+        for attempt in range(MAX_PASSES):
+            f2.click_slots(left, needs_click=lambda slot: slot in self.grimy(),
+                           give_up=lambda clicked: clicked == NOTICE_AFTER and self.grimy() == self.slots)
+            f2.drift_toward_color(self.bank_bgr)         # off the herbs, or the pointer hides one
+            f2.wait_for(lambda: not self.grimy(), timeout=2.0, poll=(0.2, 0.4))
+            if not f2.in_game():
+                raise Stop('logged out')                 # trip() just tries again after that
+            f2.clear_selection()                         # or the banker gets the herb
+            left = self.grimy()
+            if not left:
+                break
+            f2.say(f'Still grimy: {len(left)} of {len(self.slots)} herbs')
+            f2.log_event('still_grimy', len(left), f'pass {attempt + 1}')
+            f2.hwait(0.6, 0.35, lo=0.3, hi=1.5)
+        cleaned = len(self.slots) - len(left)
+        if cleaned <= len(self.slots) / 2:
+            path = f2._save_unknown_screen('still_grimy')
+            raise UsedUp(f'{len(left)} of {len(self.slots)} herbs still grimy after clicking them '
+                         f'{MAX_PASSES} times (Herblore level, wrong item?) - see {path}')
+        if not f2.lapse(typical=6, hi=20):
+            f2.hwait(0.45, 0.4, lo=0.2, hi=1.5)
+        if not f2.open_bank(self.bank_bgr):
+            raise Stop('bank did not open')
+        return cleaned
+
+    def clean_by_spell(self):
+        """Cast until the herbs are clean, ending with the bank open. Returns how many are."""
         for attempt in range(MAX_CASTS):
             if not f2.cast_spell(SPELL_IMAGE, 'Degrime'):
                 if not f2.in_game():
@@ -63,7 +107,7 @@ class HerbCleaning(Activity):
             if not f2.open_bank(self.bank_bgr):
                 raise Stop('bank did not open')
             if f2.wait_for(self.herbs_cleaned, timeout=2.0, poll=(0.25, 0.45)):
-                return
+                return len(self.slots)
             f2.say('The herbs are still grimy - casting again')
             f2.log_event('recast', attempt + 1)
             if attempt < MAX_CASTS - 1:
@@ -98,7 +142,6 @@ class HerbCleaning(Activity):
             raise (UsedUp if f2.ran_out(problem) else Stop)(problem)
         if not self.check_safety_tile():
             return None
-        self.clean()
-        self.made += len(self.slots)
+        self.made += self.clean_by_hand() if self.by_hand else self.clean_by_spell()
         self.empty_inventory()
         return True
