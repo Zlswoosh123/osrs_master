@@ -6,7 +6,6 @@ import core
 import yaml
 global hwnd
 import functions2 as f2
-import runtime_vars as v
 import message_box
 from activity import Stop
 from crafting_activity import Crafting
@@ -74,7 +73,7 @@ if __name__ == "__main__":
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
-    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    long_breaks = f2.BreakScheduler.from_settings(s)
     f2.PROGRESS.begin(s['object_count'], t_end)
     trips = math.ceil(s['object_count'] / work.per_trip)
     reason = 'finished'
@@ -109,9 +108,6 @@ if __name__ == "__main__":
 
             # Natural stopping point: end of a trip (at the bank, if banking)
             t_end += long_breaks.maybe_break()   # run time counts active time only
-
-            if v.breaks:
-                f2.random_afk_roll(s['break_every'])
     except Stop as stop:
         reason = str(stop)
     except KeyboardInterrupt:

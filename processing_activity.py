@@ -81,7 +81,6 @@ class Processing(Activity):
         if problem:                                      # out of materials / can't empty
             raise (UsedUp if f2.ran_out(problem) else Stop)(problem)
         self.bank_stuck = 0
-        f2.random_afk_roll(s['break_every'])
         f2.hwait(0.5, 0.4, lo=0.2, hi=2.5)               # between bank and next action
 
         f2.ensure_inventory()                            # closed after a login: no items to watch

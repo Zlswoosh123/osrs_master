@@ -117,10 +117,9 @@ def eat():
 def react(wait=time.sleep):
     """The pause before noticing something: quick when focused, slower when not. wait(seconds)
     replaces the plain sleep, for scripts that keep an eye on the game meanwhile."""
-    if random.random() < 0.04:
-        seconds = f2.human_wait(8, 0.5, lo=3, hi=30)
-        f2.log_event('distracted', round(seconds, 1))
-    elif f2.attention() == 'focused':
+    if f2.lapse(wait=wait):
+        return
+    if f2.attention() == 'focused':
         seconds = f2.human_wait(0.6, 0.45, lo=0.25, hi=2.0)
     else:
         seconds = f2.human_wait(2.5, 0.55, lo=0.8, hi=10)
@@ -161,11 +160,7 @@ def run(script, s, step, totals, begin=None, fresh=None, resting=lambda: True, f
     leave():    in the game with the run over: get to where logging out works."""
     fresh = fresh or (lambda: None)
 
-    def normal_rest(breaks):
-        seconds = breaks.maybe_break()
-        f2.random_afk_roll(s['break_every'])
-        return seconds
-    rest = rest or normal_rest
+    rest = rest or (lambda breaks: breaks.maybe_break())
     f2.CAMERA_ZOOM = s['camera_zoom']
     f2.set_ge_color(None)                    # none of these places has a Grand Exchange
     log = f2.start_session_log(script)
@@ -175,7 +170,7 @@ def run(script, s, step, totals, begin=None, fresh=None, resting=lambda: True, f
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
-    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    long_breaks = f2.BreakScheduler.from_settings(s)
     f2.PROGRESS.begin(goal, t_end, totals()[0][1])
     started = False
     reason = 'finished'

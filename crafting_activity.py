@@ -1,6 +1,5 @@
 """One crafting trip: withdraw, use items on each other step by step, deposit."""
 import functions2 as f2
-import runtime_vars as v
 from activity import Activity, Stop, UsedUp
 
 MENU_SECS = 0.7             # the make menu usually opens this soon after using A on B
@@ -121,8 +120,6 @@ class Crafting(Activity):
             return None          # logged out: not a failed step, and not a whole batch either
         self.count_trip(trip_ok, 'a step')
 
-        if v.breaks:
-            f2.random_afk_roll(self.settings['break_every'])
         if banking and not self.deposit():
             return None
         return trip_ok

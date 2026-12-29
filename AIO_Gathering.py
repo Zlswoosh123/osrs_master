@@ -54,7 +54,7 @@ if __name__ == "__main__":
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()
-    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    long_breaks = f2.BreakScheduler.from_settings(s)
     f2.PROGRESS.begin(total, t_end, work.unit)
     reason = 'finished'
     try:
@@ -82,12 +82,13 @@ if __name__ == "__main__":
 
             made = work.trip(log)
             t_end += work.take_waited()
-            if made is None:
-                continue                         # inventory not full yet (or logged out)
+            if made is None:                     # inventory not full yet (or logged out)
+                if long_breaks.short_due() and f2.in_game():
+                    long_breaks.maybe_short_break()
+                continue
             log.end_trip()
             f2.PROGRESS.update(work.made, t_end)
             f2.say(f'{work.made} items gathered' + (f'/{total}' if total else ''))
-            f2.random_afk_roll(s['break_every'])
             t_end += long_breaks.maybe_break()   # run time counts active time only
     except Stop as stop:
         reason = str(stop)

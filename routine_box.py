@@ -8,12 +8,12 @@ import herb_clean_box
 import message_box
 import processing_box
 import shared_presets
-from ui_common import PresetBar, parse_count, parse_hours, parse_minutes_range, parse_slots
+from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows, parse_breaks,
+                       parse_count, parse_hours, parse_minutes_range, parse_slots)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routine_presets.json")
 SCREEN_MARGIN = 40
 START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
-MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; long breaks stay under it
 # whose presets a step can use
 KINDS = {"Crafting": message_box, "Processing": processing_box,
          "Herb cleaning": herb_clean_box, "Gathering": gathering_box}
@@ -26,8 +26,7 @@ STEP_FIELDS = ("preset", "tab", "minutes", "count", "tool_slots", "tool_tab")
 DEFAULTS = {
     "steps": [],
     "run_hours": "1-5.5",
-    "long_break_every": "10-35",
-    "long_break_length": "5-13",
+    **BREAK_DEFAULTS,
 }
 
 
@@ -192,12 +191,9 @@ def parse_values(values, step_presets):
         run_hours = parse_hours(values["run_hours"])
     except ValueError:
         raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
-    break_every = parse_minutes_range(values["long_break_every"], "Long break every")
-    break_length = parse_minutes_range(values["long_break_length"], "Long break length", MAX_BREAK_MIN)
-    if (break_every is None) != (break_length is None):
-        raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+    breaks = parse_breaks(values)
     return {"steps": steps, "swap_tools": swap_tools, "run_hours": run_hours,
-            "long_break_every": break_every, "long_break_length": break_length}
+            **breaks}
 
 
 # ------------------------------------------------------------------------ UI
@@ -303,16 +299,14 @@ def get_user_inputs():
              "Herb cleaning needs the Arceuus spellbook: on another one the step is skipped. Its runes in\n"
              "locked slots count as tools (0 all, 1 all = both rune stacks).\n"
              "Gathering: only its tools need a bank tab. A popup asks you to walk to the spot and back.\n"
-             "The preset's own amount, run duration and long breaks are not used here.\n"
+             "The preset's own amount, run duration and breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",
     ).grid(row=2, column=0, sticky="w", pady=(6, 0))
 
     run_frame = make_section("Run settings")
-    for r, (label, key) in enumerate([("Run duration (hours, or range 1-5.5):", "run_hours"),
-                                      ("Long break every (min, e.g. 10-35):", "long_break_every"),
-                                      ("Long break length (min, e.g. 5-13):", "long_break_length")]):
-        ttk.Label(run_frame, text=label).grid(row=r, column=0, sticky="w", padx=(0, 16), pady=3)
-        ttk.Entry(run_frame, textvariable=form[key], width=10).grid(row=r, column=1, sticky="e", pady=3)
+    ttk.Label(run_frame, text="Run duration (hours, or range 1-5.5):").grid(row=0, column=0, sticky="w", padx=(0, 16), pady=3)
+    ttk.Entry(run_frame, textvariable=form["run_hours"], width=10).grid(row=0, column=1, sticky="e", pady=3)
+    add_break_rows(run_frame, 1, form)
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 

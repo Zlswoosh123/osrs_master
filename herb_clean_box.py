@@ -3,11 +3,11 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import PresetBar, parse_count, parse_hours, parse_zoom, parse_minutes_range, parse_slots
+from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows, parse_breaks,
+                       parse_count, parse_hours, parse_slots, parse_zoom)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(HERE, "herb_clean_presets.json")
-MAX_BREAK_MIN = 14  # in-game logout timer is 15 min; long breaks stay under it
 
 SCREEN_MARGIN = 40
 MIN_WINDOW_WIDTH = 420
@@ -24,9 +24,7 @@ DEFAULTS = {
     "keep_slots": "0",
     "total_herbs": "",
     "run_hours": "1-5.5",
-    "break_every": "100",
-    "long_break_every": "10-35",
-    "long_break_length": "5-13",
+    **BREAK_DEFAULTS,
     "camera_zoom": "",
 }
 
@@ -64,12 +62,7 @@ def parse_values(values):
     except ValueError:
         raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
 
-    break_every_min = parse_minutes_range(values["long_break_every"], "Long break every")
-    break_length_min = parse_minutes_range(
-        values["long_break_length"], "Long break length", MAX_BREAK_MIN
-    )
-    if (break_every_min is None) != (break_length_min is None):
-        raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+    breaks = parse_breaks(values)
 
     used = {"banker": "PINK"}
     if values["ge_check"]:
@@ -89,9 +82,7 @@ def parse_values(values):
         "total_herbs": parse_count(values["total_herbs"], "Total herbs"),
         "run_hours": run_hours,
         "camera_zoom": parse_zoom(values["camera_zoom"]),
-        "break_every": to_int("break_every", "Break every", 1),
-        "long_break_every": break_every_min,
-        "long_break_length": break_length_min,
+        **breaks,
     }
 
 
@@ -175,10 +166,8 @@ def get_user_inputs():
     run_frame = make_section("Run settings")
     total_entry = add_row(run_frame, 0, "Total herbs (number, or range 4000-6000):", form["total_herbs"])
     add_row(run_frame, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
-    add_row(run_frame, 2, "Break chance (1 in N per roll):", form["break_every"])
-    add_row(run_frame, 3, "Long break every (min, e.g. 10-35):", form["long_break_every"])
-    add_row(run_frame, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
-    add_row(run_frame, 5, "Camera zoom (ctrl = Camera plugin reset, or notches out; blank = off):", form["camera_zoom"])
+    add_break_rows(run_frame, 2, form)
+    add_row(run_frame, 4, "Camera zoom (ctrl = Camera plugin reset, or notches out; blank = off):", form["camera_zoom"])
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 

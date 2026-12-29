@@ -29,6 +29,8 @@ import alch_box as m   # shows the settings window when imported
 import core
 import functions2 as f2
 
+LAPSE_CHANCE = 1 / 150        # per cast: about 8 an hour, like the other scripts
+
 
 def gfindWindow(data):  # find window name returns PID of the window
     global hwnd
@@ -338,7 +340,7 @@ if __name__ == "__main__":
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
-    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    long_breaks = f2.BreakScheduler.from_settings(s)
     f2.PROGRESS.begin(total, t_end, 'casts')
     reason = 'finished'
     fails = 0
@@ -401,7 +403,7 @@ if __name__ == "__main__":
 
             before = time.time()
             t_end += long_breaks.maybe_break()   # run time counts active time only
-            f2.random_afk_roll(s['break_every'])
+            f2.lapse(LAPSE_CHANCE)
             if time.time() - before > 5:
                 fresh_look()
     except KeyboardInterrupt:

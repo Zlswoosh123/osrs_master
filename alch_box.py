@@ -3,11 +3,11 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import PresetBar, parse_count, parse_hours, parse_minutes_range, parse_slots
+from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows,
+                       parse_breaks, parse_count, parse_hours, parse_slots)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(HERE, "alch_presets.json")
-MAX_BREAK_MIN = 14  # in-game logout timer is 15 min; long breaks stay under it
 
 SCREEN_MARGIN = 40
 MIN_WINDOW_WIDTH = 420
@@ -30,9 +30,7 @@ DEFAULTS = {
     "ge_color": "BLUE",
     "total_casts": "",
     "run_hours": "1-5.5",
-    "break_every": "800",
-    "long_break_every": "10-35",
-    "long_break_length": "5-13",
+    **BREAK_DEFAULTS,
 }
 
 
@@ -84,12 +82,7 @@ def get_user_inputs():
         except ValueError:
             raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
 
-        break_every_min = parse_minutes_range(form["long_break_every"].get(), "Long break every")
-        break_length_min = parse_minutes_range(
-            form["long_break_length"].get(), "Long break length", MAX_BREAK_MIN
-        )
-        if (break_every_min is None) != (break_length_min is None):
-            raise ValueError("Fill in both long break boxes, or leave both blank to turn them off.")
+        breaks = parse_breaks({key: form[key].get() for key in BREAK_DEFAULTS})
 
         teleport_ticks = to_int("teleport_ticks", "Ticks between teleports", 1, 100)
         if form["mode"].get() != "Alch" and form["ge_check"].get():
@@ -106,9 +99,7 @@ def get_user_inputs():
             "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
             "total_casts": parse_count(total_text, "Total casts") if total_text else None,
             "run_hours": run_hours,
-            "break_every": to_int("break_every", "Break every", 1),
-            "long_break_every": break_every_min,
-            "long_break_length": break_length_min,
+            **breaks,
         }
 
     # --------------------------------------------------------------- actions
@@ -176,9 +167,7 @@ def get_user_inputs():
     run_frame = make_section("Run settings")
     total_entry = add_row(run_frame, 0, "Total casts (number or range; blank = all items):", form["total_casts"])
     add_row(run_frame, 1, "Run duration (hours, or range 1-5.5):", form["run_hours"])
-    add_row(run_frame, 2, "Break chance (1 in N per cast):", form["break_every"])
-    add_row(run_frame, 3, "Long break every (min, e.g. 10-35):", form["long_break_every"])
-    add_row(run_frame, 4, "Long break length (min, e.g. 5-13):", form["long_break_length"])
+    add_break_rows(run_frame, 2, form)
 
     ttk.Button(outer, text="Start", command=submit).pack(fill="x", ipady=4)
 

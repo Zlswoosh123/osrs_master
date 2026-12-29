@@ -60,7 +60,6 @@ class HerbCleaning(Activity):
                     raise WrongSpellbook(f'{problem} - see {path}')
                 raise UsedUp(f"Degrime can't be cast: out of runes, or Magic below 70 - see {path}")
             f2.wait_processing(CAST_SECS, drift_bgr=self.bank_bgr, slack=0.8)
-            f2.random_afk_roll(self.settings['break_every'])
             if not f2.open_bank(self.bank_bgr):
                 raise Stop('bank did not open')
             if f2.wait_for(self.herbs_cleaned, timeout=2.0, poll=(0.25, 0.45)):

@@ -25,7 +25,6 @@ import time
 
 import functions2 as f2
 import routine_box
-import runtime_vars as v
 import travel
 from activity import Stop, ToolGone, UsedUp, WrongSpellbook
 from crafting_activity import Crafting
@@ -220,7 +219,7 @@ def run(steps, tools, settings, log):
     """Returns why it stopped."""
     t_end = time.time() + 60 * 60 * settings['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
-    long_breaks = f2.BreakScheduler(settings['long_break_every'], settings['long_break_length'])
+    long_breaks = f2.BreakScheduler.from_settings(settings)
     step = steps[0]
     begun = False
     check_account = True                     # at the start, and when you may have changed something
@@ -287,8 +286,10 @@ def run(steps, tools, settings, log):
             step.cannot_go_on(str(why), for_good=step.not_ready)
             continue
         add_time(step.work.take_waited())
-        if made is None:
-            continue                         # not done yet, or logged out: the top logs back in
+        if made is None:                     # not done yet, or logged out: the top logs back in
+            if long_breaks.short_due() and f2.in_game():
+                long_breaks.maybe_short_break()
+            continue
         if made:
             step.failed_turns = 0
         log.end_trip()
@@ -298,8 +299,6 @@ def run(steps, tools, settings, log):
 
         # Natural stopping point: end of a trip
         add_time(long_breaks.maybe_break())  # run time counts active time only
-        if v.breaks:
-            f2.random_afk_roll(step.work.settings['break_every'])
 
 
 def main():

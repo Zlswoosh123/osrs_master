@@ -79,7 +79,7 @@ def parse_hours(text):
     return value
 
 
-def parse_minutes_range(text, label, max_value=None):
+def parse_minutes_range(text, label, max_value=None, unit="minutes", example="5-13"):
     """'10-35' -> (10.0, 35.0), '8' -> (8.0, 8.0), blank -> None (turned off)."""
     text = text.replace(" ", "")
     if not text:
@@ -91,12 +91,60 @@ def parse_minutes_range(text, label, max_value=None):
         else:
             lo = hi = float(text)
     except ValueError:
-        raise ValueError(f"{label} must be minutes like 8 or a range like 5-13, or blank for off.")
+        raise ValueError(f"{label} must be {unit} like {example.split('-')[0]} or a range like {example}, "
+                         "or blank for off.")
     if lo <= 0:
         raise ValueError(f"{label} must be greater than 0.")
     if max_value is not None and hi > max_value:
-        raise ValueError(f"{label} can't go above {max_value} min (stays under the in-game logout timer).")
+        raise ValueError(f"{label} can't go above {max_value} {unit} (stays under the in-game logout timer).")
     return lo, hi
+
+
+# ------------------------------------------------------------------- breaks
+MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; breaks stay under it
+BREAK_DEFAULTS = {
+    "short_break_every": "4-12",        # minutes
+    "short_break_length": "20-150",     # seconds
+    "long_break_every": "45-100",       # minutes
+    "long_break_length": "5-13",        # minutes
+}
+OLD_LONG_BREAKS = ("10-35", "25-70")    # what "long break every" was filled in with before
+
+
+def parse_breaks(values):
+    """The break boxes of a settings window -> the settings functions2.BreakScheduler takes."""
+    breaks = {
+        "short_break_every": parse_minutes_range(values["short_break_every"], "Short break every", example="4-12"),
+        "short_break_length": parse_minutes_range(values["short_break_length"], "Short break length",
+                                                  MAX_BREAK_MIN * 60, "seconds", "20-150"),
+        "long_break_every": parse_minutes_range(values["long_break_every"], "Long break every", example="45-100"),
+        "long_break_length": parse_minutes_range(values["long_break_length"], "Long break length", MAX_BREAK_MIN),
+    }
+    for kind in ("short", "long"):
+        if (breaks[f"{kind}_break_every"] is None) != (breaks[f"{kind}_break_length"] is None):
+            raise ValueError(f"Fill in both {kind} break boxes, or leave both blank to turn them off.")
+    return breaks
+
+
+def add_break_rows(parent, row, form):
+    """The two break lines of a settings window, from this grid row on. Takes up two rows."""
+    for i, (kind, unit) in enumerate((("short", "s"), ("long", "min"))):
+        line = ttk.Frame(parent)            # across the columns, so it doesn't make the window wider
+        line.grid(row=row + i, column=0, columnspan=3, sticky="ew", pady=3)
+        line.columnconfigure(0, weight=1)
+        ttk.Label(line, text=f"{kind.capitalize()} breaks (blank = off):").grid(row=0, column=0, sticky="w")
+        for column, (text, key) in enumerate((("every", f"{kind}_break_every"), ("min, for", f"{kind}_break_length"))):
+            ttk.Label(line, text=text).grid(row=0, column=1 + 2 * column)
+            ttk.Entry(line, textvariable=form[key], width=7).grid(row=0, column=2 + 2 * column, padx=4)
+        ttk.Label(line, text=unit, width=4).grid(row=0, column=5)
+
+
+def with_new_breaks(preset):
+    """A preset from before short breaks had their own timer: its long breaks go to today's
+    default if they were at an old default. A range you picked yourself stays."""
+    if "short_break_every" in preset or str(preset.get("long_break_every")).replace(" ", "") not in OLD_LONG_BREAKS:
+        return preset
+    return {**preset, "long_break_every": BREAK_DEFAULTS["long_break_every"]}
 
 
 # ------------------------------------------------------------------- presets
@@ -112,7 +160,8 @@ class PresetBar:
 
     def _read(self):
         data = shared_presets.read_file(self.path)
-        self.presets, self.last_used, self.shared = data["presets"], data["last_used"], data["shared"]
+        self.presets = {name: with_new_breaks(preset) for name, preset in data["presets"].items()}
+        self.last_used, self.shared = data["last_used"], data["shared"]
 
     def build(self, window, make_section, snapshot, apply_values, parse_form):
         """Add the section. The other arguments are the window's own functions."""

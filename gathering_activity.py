@@ -30,9 +30,8 @@ def click_slot(slot, label):
 
 def react():
     """The pause before noticing something changed: quick when focused, slower when not."""
-    if random.random() < 0.04:
-        t = f2.hwait(8, 0.5, lo=3, hi=30)
-        f2.log_event('distracted', round(t, 1))
+    if f2.lapse():
+        pass
     elif f2.attention() == 'focused':
         f2.hwait(0.6, 0.45, lo=0.25, hi=2.0)
     else:

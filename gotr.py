@@ -266,9 +266,8 @@ def stored():
 def react():
     """The pause before noticing something changed: quick when focused, slower when not.
     Short here - mid-game you pay attention."""
-    if random.random() < 0.02:
-        t = f2.hwait(3.5, 0.5, lo=1.5, hi=9)
-        f2.log_event('distracted', round(t, 1))
+    if f2.lapse(0.06, typical=3.5, lo=1.5, hi=9):
+        pass
     elif f2.attention() == 'focused':
         f2.hwait(0.45, 0.45, lo=0.18, hi=1.6)
     else:
@@ -1090,7 +1089,7 @@ def game_over(log, reason):
 
 def long_break(breaks):
     """A long break between games, sometimes walking out the door first."""
-    if not breaks.enabled or time.time() < breaks.next_break:
+    if not breaks.due():
         return 0
     outside = False
     if random.random() < s['door_chance']:
@@ -1126,6 +1125,10 @@ def lobby(img, ui, breaks):
     extra = long_break(breaks)
     img, ui = look(game_check=False)
     left = time_to_start(img)
+    if breaks.short_due() and left is not None:
+        breaks.maybe_short_break(at_most=left - 20)      # back before the game starts
+        img, ui = look(game_check=False)
+        left = time_to_start(img)
     if current_side() != 'remains' and (left is None or left <= random.uniform(18, 40)):
         go_temple()
         if need_cells():
@@ -1153,7 +1156,7 @@ if __name__ == "__main__":
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()
-    breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    breaks = f2.BreakScheduler.from_settings(s)
     f2.PROGRESS.begin(s['games'], t_end, 'games')
     reason = 'finished'
     stuck_in_row = 0

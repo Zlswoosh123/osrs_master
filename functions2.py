@@ -384,17 +384,22 @@ def random_afk_roll(max=50, wait_min=30, wait_max=220):
     """
     if random.randint(0, max) != 1:
         return
-    wait = human_wait(median=wait_min * 1.6, sigma=0.6, lo=wait_min, hi=wait_max, mood=False)
-    print(f'Afk roll success. Pausing for: {wait:.0f}s')
-    log_event('short_break', round(wait))
+    _short_break(human_wait(median=wait_min * 1.6, sigma=0.6, lo=wait_min, hi=wait_max, mood=False))
+
+
+def _short_break(secs, wait=None):
+    """Stay logged in and do nothing for a while. wait(seconds) replaces the plain sleep."""
+    say(f'Short break: {secs:.0f}s')
+    log_event('short_break', round(secs))
     ge = _ge_when(GE_SHORT_BREAK_CHANCE)
     if ge == 'start':
         visit_ge()
-    if wait > 45 and random.random() < 0.6:
+    if secs > 45 and random.random() < 0.6:
         _move_off_client()
-    time.sleep(wait)
+    (wait or time.sleep)(secs)
     if ge == 'end':
         visit_ge()
+
 
 def _screen_layout():
     """(left, top, width, height) of the whole desktop across all monitors, plus the
@@ -471,13 +476,18 @@ def real_time_up():
 
 class BreakScheduler:
     """
-    Long breaks based on time played, not per-action rolls.
-    every_min / length_min are (low, high) ranges in minutes, or None to turn breaks off.
+    Short and long breaks, each on its own timer, not per-action rolls.
+    every_min / length_min (long) and short_every_min are (low, high) ranges in minutes,
+    short_secs in seconds; None turns that kind off. A long break starts the short timer anew.
     Keep length_min's high end under your in-game logout timer.
     """
-    def __init__(self, every_min=(10, 35), length_min=(5, 13)):
+    def __init__(self, every_min=(45, 100), length_min=(5, 13), short_every_min=None, short_secs=None):
         self.every = every_min
         self.length = length_min
+        self.short_every = short_every_min
+        self.short_secs = short_secs
+        self.short_enabled = short_every_min is not None and short_secs is not None
+        self._schedule_short()
         self.enabled = every_min is not None and length_min is not None
         if self.enabled:
             self._schedule_next()
@@ -485,6 +495,11 @@ class BreakScheduler:
             PROGRESS.break_share = typical[0] / max(1, typical[1])
         else:
             PROGRESS.breaks()
+
+    @classmethod
+    def from_settings(cls, s):
+        """From what ui_common.parse_breaks() returned."""
+        return cls(s['long_break_every'], s['long_break_length'], s['short_break_every'], s['short_break_length'])
 
     @staticmethod
     def _draw(lo, hi, sigma):
@@ -500,14 +515,37 @@ class BreakScheduler:
         print(f'Next long break in {mins:.0f} min (around {at})')
         PROGRESS.breaks(until=self.next_break)
 
+    def _schedule_short(self):
+        if self.short_enabled:
+            self.next_short = time.time() + self._draw(*self.short_every, sigma=0.28) * 60
+
     def due(self):
+        """Is it time for a long break?"""
         return self.enabled and time.time() >= self.next_break
 
+    def short_due(self):
+        return self.short_enabled and time.time() >= self.next_short
+
+    def maybe_short_break(self, wait=None, at_most=None):
+        """Take a short break if one is due, cut to at_most seconds. If that leaves less than
+        the shortest one, it stays due. It counts as run time, so callers extend nothing."""
+        if not self.short_due() or real_minutes_left() < 2:
+            return
+        secs = self._draw(*self.short_secs, sigma=0.5)
+        if at_most is not None:
+            if at_most < self.short_secs[0]:
+                return
+            secs = min(secs, at_most)
+        _short_break(secs, wait)
+        self._schedule_short()
+
     def maybe_break(self, wait=None):
-        """Call at a natural stopping point. Takes a break if one is due. wait(seconds) replaces
-        the plain sleep, for scripts that must keep an eye on the game meanwhile.
-        Returns the seconds spent on break (0 if none), so callers can extend their end time."""
+        """Call at a natural stopping point. Takes a long or a short break if one is due.
+        wait(seconds) replaces the plain sleep, for scripts that must keep an eye on the game
+        meanwhile. Returns the seconds spent on a long break (0 if none), so callers can extend
+        their end time."""
         if not self.due():
+            self.maybe_short_break(wait)
             return 0
         mins = self._draw(*self.length, sigma=0.3)
         room = real_minutes_left() - 1               # never run past the real-time limit
@@ -536,6 +574,7 @@ class BreakScheduler:
         log_event('long_break', round(secs))
         PROGRESS.was_away(secs)
         self._schedule_next()
+        self._schedule_short()
         return secs
 
 
@@ -547,7 +586,7 @@ class BreakScheduler:
 
 GE_BGR = None                    # set by set_ge_color(); None = never visit
 GE_LONG_BREAK_CHANCE = 0.75      # share of long breaks with a GE check
-GE_SHORT_BREAK_CHANCE = 1 / 3    # share of short breaks with a GE check
+GE_SHORT_BREAK_CHANCE = 0.1      # share of short breaks with a GE check
 GE_OPEN_IMAGE = 'ge_open.png'    # the "Grand Exchange" title text, in images/
 GE_TITLE_AREA = (40, 150, 600, 260)          # where to look for that title (left, top, right, bottom)
 GE_LOOK_AREA = (85, 255, 540, 470)           # the offer slots, for idle hovering (no clicks)
@@ -3027,7 +3066,7 @@ class _Attention:
     next target while waiting) and 'distracted' (watching something else: a few seconds
     late, mouse mostly left alone). Each phase lasts a few minutes, varied.
     """
-    PHASE_MIN = {'focused': (2, 20, 6), 'distracted': (3, 25, 8)}   # (shortest, longest, typical) minutes
+    PHASE_MIN = {'focused': (2, 12, 4), 'distracted': (3, 25, 10)}   # (shortest, longest, typical) minutes
 
     def __init__(self):
         self.mode = random.choice(['focused', 'distracted'])
@@ -3057,6 +3096,20 @@ def attention():
     if ATTENTION is None:
         ATTENTION = _Attention()
     return ATTENTION.state()
+
+
+LAPSE_CHANCE = 0.12          # share of the moments to react to something that are missed for a while
+
+
+def lapse(chance=LAPSE_CHANCE, typical=8, lo=3, hi=30, wait=time.sleep):
+    """Now and then the mind wanders: wait some seconds (wait(seconds) replaces the plain
+    sleep). Returns True if it did."""
+    if random.random() >= chance:
+        return False
+    secs = human_wait(typical, 0.5, lo=lo, hi=hi)
+    log_event('distracted', round(secs, 1))
+    wait(secs)
+    return True
 
 
 # What the idle hand does while waiting, by attention. Overall this matches your
@@ -3625,9 +3678,8 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             _wait_until_quiet(action_secs)
         log_event('finished_early')
         say('Batch finished early (the inventory shows it is done)')
-    if random.random() < 0.04:                       # occasionally "distracted"
-        t = hwait(6, 0.5, lo=3, hi=20)
-        log_event('distracted', round(t, 1))
+    if lapse(typical=6, hi=20):
+        pass
     elif attention() == 'focused':
         hwait(0.45, 0.4, lo=0.2, hi=1.5)             # watching: react quickly
     else:

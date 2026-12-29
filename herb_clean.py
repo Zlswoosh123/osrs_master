@@ -56,7 +56,7 @@ if __name__ == "__main__":
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
-    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    long_breaks = f2.BreakScheduler.from_settings(s)
     f2.PROGRESS.begin(s['total_herbs'], t_end, 'herbs cleaned')
     reason = 'finished'
     try:
@@ -84,7 +84,6 @@ if __name__ == "__main__":
 
             # Natural stopping point: end of a trip, at the bank
             t_end += long_breaks.maybe_break()   # run time counts active time only
-            f2.random_afk_roll(s['break_every'])
     except Stop as stop:
         reason = str(stop)
     except KeyboardInterrupt:

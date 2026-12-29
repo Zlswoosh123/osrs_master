@@ -131,7 +131,7 @@ f2.in_game=lambda:g['logged']
 f2.ensure_logged_in=lambda:(g['logged'] or g.update(logged=True,tab='other',sel=False)) and None
 f2.LOGOUT_WHEN_DONE=False; f2.LOGOUT_ON_LONG_BREAK_CHANCE=0
 mod('alch_box',settings=dict(mode=MODE,teleport=TELE,teleport_ticks=4,spell=spell,item_slots=slots if scen=='many' else [],item_warning=scen=='warn',ge_color=None,
- total_casts=(300 if MODE=='Teleport' and scen!='total' else None) if scen!='total' else 30 if scen=='total' else None,run_hours=3,break_every=800,long_break_every=(10,35),long_break_length=(5,13)))
+ total_casts=(300 if MODE=='Teleport' and scen!='total' else None) if scen!='total' else 30 if scen=='total' else None,run_hours=3,short_break_every=(4,12),short_break_length=(20,150),long_break_every=(45,100),long_break_length=(5,13)))
 import io,contextlib; out=io.StringIO()
 try:
     with contextlib.redirect_stdout(out): runpy.run_path(R+'/alch.py',run_name='__main__')

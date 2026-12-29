@@ -295,16 +295,7 @@ def leave():
 
 def rest(long_breaks):
     """Breaks. While logged in it keeps looking at your hitpoints, and eats."""
-    if long_breaks.due():
-        return long_breaks.maybe_break(wait=watch)
-    if random.randint(0, s['break_every']) == 1:
-        wait = f2.human_wait(median=48, sigma=0.6, lo=30, hi=220, mood=False)
-        f2.say(f'Short break: {wait:.0f}s')
-        f2.log_event('short_break', round(wait))
-        if wait > 45 and random.random() < 0.6:
-            f2._move_off_client()
-        watch(wait)
-    return 0
+    return long_breaks.maybe_break(wait=watch)
 
 
 def begin():

@@ -74,9 +74,8 @@ def salvage_slots():
 def react():
     """The pause before a person notices something changed: quick when watching,
     a few seconds when not, now and then a longer distracted moment."""
-    if random.random() < 0.04:
-        t = f2.hwait(8, 0.5, lo=3, hi=30)
-        f2.log_event('distracted', round(t, 1))
+    if f2.lapse():
+        pass
     elif f2.attention() == 'focused':
         f2.hwait(0.6, 0.45, lo=0.25, hi=2.0)
     else:
@@ -281,7 +280,7 @@ if __name__ == "__main__":
 
     t_end = time.time() + 60 * 60 * s['run_hours']
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
-    long_breaks = f2.BreakScheduler(s['long_break_every'], s['long_break_length'])
+    long_breaks = f2.BreakScheduler.from_settings(s)
     f2.PROGRESS.begin(total, t_end, 'salvage sorted')
     run = {'sorted': 0, 'trip_open': False}
     world = None
@@ -341,7 +340,6 @@ if __name__ == "__main__":
             log.end_trip()
             run['trip_open'] = False
         f2.say(f"{run['sorted']} salvage sorted" + (f'/{total}' if total else ''))
-        f2.random_afk_roll(s['break_every'])
         return None
 
     try:

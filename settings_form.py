@@ -15,16 +15,17 @@ import tkinter as tk
 from collections import namedtuple
 from tkinter import messagebox, ttk
 
-from ui_common import PresetBar, parse_count, parse_hours, parse_minutes_range, parse_slots, parse_zoom
+from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows, parse_breaks, parse_count, parse_hours,
+                       parse_minutes_range, parse_slots, parse_zoom)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAX_BREAK_MIN = 14      # in-game logout timer is 15 min; long breaks stay under it
 SCREEN_MARGIN = 40
 MIN_WINDOW_WIDTH = 420
 
 Text = namedtuple('Text', 'key label default parse')
 Check = namedtuple('Check', 'key label default')
 Choice = namedtuple('Choice', 'key label default options')
+BREAKS = 'breaks'       # in place of a field: the short and long break settings (see ui_common)
 
 
 # ------------------------------------------------------------------ parsers for Text fields
@@ -92,10 +93,7 @@ def run_section(*extra):
     """The settings every script has. extra: more fields, shown first."""
     return ('Run settings', list(extra) + [
         Text('run_hours', 'Run duration (hours, or range 1-5.5):', '1-5.5', _hours),
-        Text('break_every', 'Break chance (1 in N per roll):', '100', whole('Break chance', 1, 100000)),
-        Text('long_break_every', 'Long break every (min, e.g. 10-35):', '10-35', minutes('Long break every')),
-        Text('long_break_length', 'Long break length (min, e.g. 5-13):', '5-13',
-             minutes('Long break length', MAX_BREAK_MIN)),
+        BREAKS,
         Text('camera_zoom', 'Camera zoom (ctrl = Camera plugin reset, or notches out; blank = off):', '', parse_zoom),
     ])
 
@@ -106,10 +104,11 @@ def read_values(sections, raw, check=None):
     result = {}
     for _, fields in sections:
         for field in fields:
+            if field is BREAKS:
+                result.update(parse_breaks(raw))
+                continue
             value = raw[field.key]
             result[field.key] = field.parse(value) if isinstance(field, Text) else value
-    if 'long_break_every' in result and (result['long_break_every'] is None) != (result['long_break_length'] is None):
-        raise ValueError('Fill in both long break boxes, or leave both blank to turn them off.')
     if check is not None:
         check(result)
     return result
@@ -120,8 +119,9 @@ def ask(title, presets_name, sections, check=None):
     load that preset and return right away. Closing the window ends the script.
     check(settings): raise ValueError for combinations that can't work."""
     presets_file = os.path.join(HERE, presets_name)
-    fields = [field for _, group in sections for field in group]
-    defaults = {field.key: field.default for field in fields}
+    defaults = {}
+    for field in [field for _, group in sections for field in group]:
+        defaults.update(BREAK_DEFAULTS if field is BREAKS else {field.key: field.default})
     preset_bar = PresetBar(presets_file)
 
     auto_preset = os.environ.get('OSRS_PRESET')
@@ -178,6 +178,10 @@ def ask(title, presets_name, sections, check=None):
     for text, group in sections:
         frame = make_section(text)
         for row, field in enumerate(group):
+            row *= 2                            # the break settings take two rows
+            if field is BREAKS:
+                add_break_rows(frame, row, form)
+                continue
             var = form[field.key]
             if isinstance(field, Check):
                 ttk.Checkbutton(frame, text=field.label, variable=var).grid(

@@ -9,9 +9,9 @@ WATCH=bool(os.environ.get('SIM_WATCH'))
 MODE,SCEN,SEED,HOURS=sys.argv[1],sys.argv[2],int(sys.argv[3]),float(sys.argv[4])
 _mod=game.mod; game.mod=lambda n,**k: None if n.endswith('_box') else _mod(n,**k)      # the real windows
 H=str(HOURS)
-craft=dict(steps=[dict(a='0-13',b='14-27',actions='14',ticks='2')],bank_slots='0,1',object_count='100000',run_hours=H,bank_color='PINK',banking=True,break_every='50')
+craft=dict(steps=[dict(a='0-13',b='14-27',actions='14',ticks='2')],bank_slots='0,1',object_count='100000',run_hours=H,bank_color='PINK',banking=True)
 if 'option' in SCEN: craft['steps'][0]['option']='3'      # the game's own default makes something else
-gems=dict(steps=[dict(a='0',b='1-27',actions='27',ticks='2')],bank_slots='0',keep_slots='0',object_count='100000',run_hours=H,bank_color='PINK',banking=True,break_every='50')
+gems=dict(steps=[dict(a='0',b='1-27',actions='27',ticks='2')],bank_slots='0',keep_slots='0',object_count='100000',run_hours=H,bank_color='PINK',banking=True)
 arrows=dict(craft,steps=[dict(a='1-13',b='14-26',actions='13',ticks='2')],finish_watch='Highest Slot B slot')
 cook=dict(processor_color='GREEN',walk_ticks='4',actions_per_trip='28',ticks_per_action='4',bank_slot='0',total_actions='100000',run_hours=H)
 if 'inv' in SCEN: cook.update(use_inv_slot=True,inv_slots='0',finish_early=True)     # like GE Cooking
@@ -34,7 +34,7 @@ if HERB:
 json.dump({'presets':{'herbs':dict(bank_slot='0',keep_slots='0' if 'runes' in SCEN else '',total_herbs='100000',run_hours=H)}},open(R+'/herb_clean_presets.json','w'))
 json.dump({'presets':{'gems2':gems2,'craft':craft,'gems':gems,'arrows':arrows}},open(R+'/presets.json','w'))
 json.dump({'presets':{'cook':cook}},open(R+'/processing_presets.json','w'))
-json.dump({'presets':{'r':dict(steps=steps,run_hours=H,long_break_every='10-35',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
+json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-150',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q

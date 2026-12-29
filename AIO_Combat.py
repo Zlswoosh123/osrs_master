@@ -106,10 +106,9 @@ def watch(seconds):
 
 def react():
     """The pause before noticing something: quick when focused, slower when not."""
-    if random.random() < 0.04:
-        seconds = f2.human_wait(8, 0.5, lo=3, hi=30)
-        f2.log_event('distracted', round(seconds, 1))
-    elif f2.attention() == 'focused':
+    if f2.lapse(wait=watch):
+        return
+    if f2.attention() == 'focused':
         seconds = f2.human_wait(0.6, 0.45, lo=0.25, hi=2.0)
     else:
         seconds = f2.human_wait(2.5, 0.55, lo=0.8, hi=10)
@@ -375,18 +374,9 @@ def step_aside():
 
 def rest(long_breaks):
     """Breaks. While logged in it keeps looking at your hitpoints, and eats."""
-    seconds = 0
     if long_breaks.due():
         step_aside()
-        seconds = long_breaks.maybe_break(wait=watch)
-    elif random.randint(0, s['break_every']) == 1:
-        wait = f2.human_wait(median=48, sigma=0.6, lo=30, hi=220, mood=False)
-        f2.say(f'Short break: {wait:.0f}s')
-        f2.log_event('short_break', round(wait))
-        if wait > 45 and random.random() < 0.6:
-            f2._move_off_client()
-        watch(wait)
-    return seconds
+    return long_breaks.maybe_break(wait=watch)
 
 
 def fresh():
