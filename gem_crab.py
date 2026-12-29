@@ -18,9 +18,12 @@ moment: the game doesn't let you log out during a fight.
 import random
 import time
 
+import cv2
+import numpy as np
 import pyautogui
 
 import bot_run as b
+import combat_vision as see
 import functions2 as f2
 import gem_crab_box as m   # shows the settings window when imported
 
@@ -48,9 +51,33 @@ def crab_here():
     return f2.onscreen_check('gemcrab_name.PNG') > 0
 
 
+def crab_shape():
+    """The crab's whole outline, or None. Health bars and the names of things on the ground cut
+    it into pieces, so this goes around all of them."""
+    pieces = [piece['shape'] for piece in see.tagged(see.look(), f2.PINK_BGR)]
+    return cv2.convexHull(np.vstack(pieces)) if pieces else None
+
+
 def attack():
-    if not b.click(f2.PINK_BGR, 'crab'):
-        return False
+    """Click the crab, and again if the click only hit the ground (the game's yellow cross).
+    False if it isn't on screen."""
+    for tries in range(4):
+        shape = crab_shape()
+        if shape is None:
+            return False
+        for _ in range(20):
+            x, y = f2.pick_point_in_contour(shape, (830, 865))
+            if cv2.pointPolygonTest(shape, (float(x), float(y)), True) >= 10:
+                break                                # well inside, not on the edge
+        f2.human_move(x, y)
+        at = pyautogui.position()
+        f2.human_click()
+        if see.click_mark(at) != 'miss':
+            break
+        f2.say('The click only hit the ground - clicking again')
+        f2.log_event('missed_crab', tries + 1)
+        f2.hwait(0.25, 0.4, lo=0.1, hi=0.7)
+    f2.say('Clicked crab')
     run['hit_at'] = time.time() + random.uniform(*s['reclick_every'])
     return True
 
@@ -97,6 +124,12 @@ def own_weapon_back():
         f2.hwait(0.9, 0.25, lo=0.7, hi=1.6)
 
 
+def is_food(slot):
+    """True if the item in this slot is tagged green."""
+    red, green, blue = (b.slot_picture(slot)[..., i] for i in range(3))
+    return int(((green > 200) & (red < 80) & (blue < 80)).sum()) >= 15
+
+
 def check_weapon():
     """Being logged out halfway through a special attack leaves the wrong weapon in hand."""
     if run['weapon'] is not None and f2.ensure_inventory() and not weapon_in_slot():
@@ -117,6 +150,11 @@ def special_attack():
     if slot not in f2.occupied_slots():
         f2.say(f'No weapon in slot {slot} - skipping the special attack')
         f2.log_event('spec_no_weapon', slot)
+        return
+    if is_food(slot):
+        f2.say(f'*** Slot {slot} holds green-tagged food, not a weapon: no special attacks this run ***')
+        f2.log_event('spec_slot_is_food', slot)
+        s['use_spec'] = False
         return
     if run['weapon'] is None:
         run['weapon'] = b.slot_picture(slot)         # what the slot looks like normally

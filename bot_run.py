@@ -5,6 +5,7 @@ A script hands run() a step function that plays a short stretch and returns None
 or the reason to stop. Used by AIO_Combat and gem_crab.
 """
 import random
+import sys
 import time
 
 import numpy as np
@@ -28,13 +29,16 @@ def place_window():
     """Pin the game window at 0,0 in the size every script expects."""
     with open('pybot-config.yaml', 'r') as yamlfile:
         title = yaml.load(yamlfile, Loader=yaml.FullLoader)[0]['Config']['client_title']
-    try:
-        hwnd = f2.client_window()      # the window the rotation runner picked, else by title
-        win32gui.SetActiveWindow(hwnd)
-        win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
-    except BaseException:
+    hwnd = f2.client_window()          # the window the rotation runner picked, else by title
+    if not hwnd:                       # every position on the screen would be wrong: don't start
         print('Unable to find window:', title, '| Please see list of window names below:')
         core.printWindows()
+        sys.exit(f'Stopped: no window called "{title}" or "{title} - your name" is open')
+    try:
+        win32gui.SetActiveWindow(hwnd)
+    except Exception:
+        pass
+    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
 
 
 # ------------------------------------------------------------------ looking at the game
@@ -226,8 +230,11 @@ def run(script, s, step, totals, begin=None, fresh=None, resting=lambda: True, f
         if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
             try:
                 if f2.in_game():
-                    if leave:
-                        leave()
+                    try:
+                        if leave:
+                            leave()
+                    except Exception as error:       # still try to log out
+                        print(f'Could not get ready to log out: {error!r}')
                     f2.logout()
             except Exception as error:
                 print(f'Could not log out: {error!r}')

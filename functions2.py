@@ -127,7 +127,7 @@ def client_window(title=None):
     """The game window to drive: the one the rotation runner picked, else by title."""
     if CLIENT_HWND and win32gui.IsWindow(CLIENT_HWND):
         return CLIENT_HWND
-    return win32gui.FindWindow(None, title or data[0]['Config']['client_title'])
+    return core.game_window(title or data[0]['Config']['client_title'])
 
 x_win, y_win, w_win, h_win = None, None, None, None
 
@@ -259,8 +259,8 @@ def get_client_origin():
     Caches into x_win/y_win/w_win/h_win globals when we discover them.
     """
     global x_win, y_win, w_win, h_win
-    x0 = globals().get('x_win', 0)
-    y0 = globals().get('y_win', 0)
+    x0 = globals().get('x_win') or 0
+    y0 = globals().get('y_win') or 0
     if x0 == 0 and y0 == 0:
         # Try core.getWindow first
         try:
@@ -271,7 +271,7 @@ def get_client_origin():
             try:
                 hwnd_local = client_window()
                 l, t, r, b = win32gui.GetWindowRect(hwnd_local)
-                x_win, y_win, w_win, h_win = l, t, r - l, b - t
+                x_win, y_win, w_win, h_win = l, t + 30, r - l, b - t - 60     # as core.getWindow does
                 x0, y0 = x_win, y_win
             except Exception:
                 # Leave (0,0); caller may warn if window isn't pinned there

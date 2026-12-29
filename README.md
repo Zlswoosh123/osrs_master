@@ -15,7 +15,7 @@ The working branch is `claude`. `main` is caught up now and then.
   older scripts.
 
 **RuneLite**
-- Turn off "Show display name in title", so the window is called just "RuneLite".
+- "Show display name in title" can be on or off for the newer scripts; the older ones need it off.
 - Keep the side toolbar visible. The scripts place the window at the top left, 865 x 830.
 - Object Markers, Ground Markers, NPC Indicators and Inventory Tags highlight what a script should
   click. Which color means what is in the settings window or at the top of the script. Banker: pink.
