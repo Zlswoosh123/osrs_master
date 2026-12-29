@@ -19,6 +19,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_gem_crab.py` | `gem_crab` | `normal`, `hit`, `food`, `hurt`, `tinyfood`, `blind` or `logout`, seed, hours |
 | `sim_alch.py` | `alch` | scenario, `"High alch"` or `"Low alch"`, seed, items |
 | `sim_degrime.py` | `herb_clean`, both ways of cleaning | scenario, seed, hours |
+| `sim_fruit_basket.py` | `fruit_basket` | scenario, seed, hours |
 | `sim_trade.py` | `trade_all` | scenario, seed |
 | `sim_rotation.py` | `rotate.py` steered by a real dashboard server | |
 | `sim_rotation_hours.py` | `rotate.py` keeps the hours of today when stopped, killed or running past midnight | |

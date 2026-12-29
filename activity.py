@@ -1,6 +1,6 @@
 """
 What the activities (crafting_activity.py, processing_activity.py, herb_activity.py,
-gathering_activity.py) have in common. An activity knows how to do one trip: AIO_Crafting.py,
+gathering_activity.py, fruit_activity.py) have in common. An activity knows how to do one trip: AIO_Crafting.py,
 AIO_Processing.py, herb_clean.py and AIO_Gathering.py repeat one of them, routine.py goes
 through several.
 

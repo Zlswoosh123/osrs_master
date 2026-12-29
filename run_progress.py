@@ -64,10 +64,13 @@ class Progress:
 
     def bank_counts(self, counts, needed, taken=True):
         """What the bank stacks said just before this trip's withdraw. counts: {slot: (count,
-        rounded) or None}, needed: items per slot per trip, taken: the withdraw went fine."""
+        rounded) or None}, needed: items per slot per trip, or {slot: items}, taken: the withdraw went
+        fine."""
         if not self.active:
             return
+        per_slot = needed if isinstance(needed, dict) else dict.fromkeys(counts, needed)
         for slot, found in counts.items():
+            needed = per_slot[slot]
             if found:
                 left, rounded = found
                 if taken and not rounded:

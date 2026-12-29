@@ -67,6 +67,7 @@ SCRIPTS = {                             # script -> its presets file
     'routine.py': 'routine_presets.json',
     'AIO_Combat.py': 'combat_presets.json',
     'gem_crab.py': 'gem_crab_presets.json',
+    'fruit_basket.py': 'fruit_basket_presets.json',
 }
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
 MIN_SESSION = 15                        # minutes: don't log in for less before the blackout

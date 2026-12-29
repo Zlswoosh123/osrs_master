@@ -2,7 +2,8 @@
 breaks, pause, run time, session log, dashboard) and a few ways of looking at the game.
 
 A script hands run() a step function that plays a short stretch and returns None to carry on
-or the reason to stop. Used by AIO_Combat and gem_crab.
+or the reason to stop. Used by AIO_Combat, gem_crab
+and fruit_basket.
 """
 import random
 import sys
@@ -166,7 +167,7 @@ def run(script, s, step, totals, begin=None, fresh=None, resting=lambda: True, f
 
     rest = rest or (lambda breaks: breaks.maybe_break())
     f2.CAMERA_ZOOM = s['camera_zoom']
-    f2.set_ge_color(None)                    # none of these places has a Grand Exchange
+    f2.set_ge_color(s.get('ge_color'))       # GE checks during breaks, where there is a Grand Exchange
     log = f2.start_session_log(script)
     print(f"{about}\nRunning for {s['run_hours']} hours")
     print(f"This session's habits: {f2.describe_habits()}")

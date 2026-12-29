@@ -36,6 +36,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `AIO_Combat.py` | Fight tagged monsters, eat, follow their health in RuneLite's box |
 | `gem_crab.py` | Fight the Gemstone Crab through the caves, with a special attack weapon swap |
 | `herb_clean.py` | Clean herbs with the Degrime spell, or by clicking them |
+| `fruit_basket.py` | Fill baskets with oranges, apples or other fruit to sell |
 | `alch.py` | High or low alch, teleports, or both |
 | `salvaging.py` | Sailing salvage: collect, sort, drop |
 | `gotr.py` | Guardians of the Rift |
@@ -83,7 +84,7 @@ before it as `....bak`.
 
 - `functions2.py`: mouse, waiting, bank, inventory, login, breaks, session log. Every current script uses it.
 - `*_box.py`: settings windows. `ui_common.py`, `settings_form.py` and `shared_presets.py` are what they share.
-- `activity.py`, `*_activity.py`: one trip of crafting, processing, gathering or herb cleaning.
+- `activity.py`, `*_activity.py`: one trip of crafting, processing, gathering, herb cleaning or fruit baskets.
 - `bot_run.py`: the main loop for newer scripts.
 - `images/`: pictures the scripts look for. Before removing one, search the code for its name without
   the extension too: some names are put together while running.

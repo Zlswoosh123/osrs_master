@@ -2945,7 +2945,7 @@ def ran_out(problem):
 
 
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
-                       before_close=None):
+                       before_close=None, uses=None):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
     - Some but fewer than a normal trip: deposit everything and withdraw again once
@@ -2958,6 +2958,8 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
     x_amount: withdraw this many per slot. Without it: All, as many as there's room for. The
     bank's quantity button is set to match every time, whatever it was left on.
     before_close (optional): called once the inventory is right, just before the bank closes.
+    uses (optional): {bank slot: how many a trip uses up}, for the dashboard, when that isn't
+    what it withdraws because some go back.
     Returns None if all went well, otherwise the reason to stop the run."""
     global EXPECTED_ITEMS
     if not bank_is_open():                 # bank slots are the game floor when it's closed
@@ -3009,7 +3011,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         if not ok:
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
-            PROGRESS.bank_counts(stacks, x_amount or EXPECTED_ITEMS or 1, taken=False)
+            PROGRESS.bank_counts(stacks, uses or x_amount or EXPECTED_ITEMS or 1, taken=False)
             close_bank(habit_rate)
             if count == 0:
                 return f'out of supplies: the bank gave nothing - see {path}'
@@ -3018,7 +3020,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         if EXPECTED_ITEMS is None and in_game():   # the login screen looks like a few items
             EXPECTED_ITEMS = count
             say(f'A normal trip fills {count} inventory slots - will check this every trip')
-        PROGRESS.bank_counts(stacks, x_amount or max(1, count // max(1, len(bank_slot_list))))
+        PROGRESS.bank_counts(stacks, uses or x_amount or max(1, count // max(1, len(bank_slot_list))))
         if before_close is not None:
             before_close()
     close_bank(habit_rate)
@@ -3035,9 +3037,9 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
             path = _save_unknown_screen('withdraw_problem')
             log_event('out_of_materials', count, path)
             close_bank(habit_rate)
-            PROGRESS.bank_counts(stacks, x_amount or EXPECTED_ITEMS or 1, taken=False)
+            PROGRESS.bank_counts(stacks, uses or x_amount or EXPECTED_ITEMS or 1, taken=False)
             return f'out of supplies: the bank gave {count} items - see {path}'
-        PROGRESS.bank_counts(stacks, x_amount or max(1, count // max(1, len(bank_slot_list))))
+        PROGRESS.bank_counts(stacks, uses or x_amount or max(1, count // max(1, len(bank_slot_list))))
         if before_close is not None:
             before_close()
         close_bank(habit_rate)
@@ -3826,6 +3828,9 @@ class SessionLog:
         lines.append(f"Long breaks: {c[('long_break', '')]} ({self.totals['long_break'] / 60:.1f} min total)")
         lines.append(f"Distracted pauses: {c[('distracted', '')]}, drifts toward target: {c[('drift', '')]}, "
                      f"trips to other screen: {c[('away', '')]}")
+        afk = sum(n for (event, _), n in c.items() if event == 'afk')
+        if afk:
+            lines.append(f"AFK moments: {afk} ({self.totals['afk'] / 60:.1f} min total)")
         multi = sum(n for (event, _), n in c.items() if event == 'multi_click')
         misses = sum(n for (event, _), n in c.items() if event in ('misclick', 'near_miss'))
         spaces = sum(n for (event, _), n in c.items() if event == 'multi_space')

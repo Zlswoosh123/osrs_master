@@ -114,14 +114,16 @@ def read_values(sections, raw, check=None):
     return result
 
 
-def ask(title, presets_name, sections, check=None):
+def ask(title, presets_name, sections, check=None, defaults=None):
     """Show the window and return the settings. Started by the rotation runner (OSRS_PRESET):
     load that preset and return right away. Closing the window ends the script.
-    check(settings): raise ValueError for combinations that can't work."""
+    check(settings): raise ValueError for combinations that can't work.
+    defaults: {key: text} where this script starts out different from what the fields say."""
     presets_file = os.path.join(HERE, presets_name)
-    defaults = {}
+    own, defaults = defaults or {}, {}
     for field in [field for _, group in sections for field in group]:
         defaults.update(BREAK_DEFAULTS if field is BREAKS else {field.key: field.default})
+    defaults.update(own)
     preset_bar = PresetBar(presets_file)
 
     auto_preset = os.environ.get('OSRS_PRESET')
