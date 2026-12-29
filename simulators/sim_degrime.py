@@ -1,12 +1,14 @@
 """Pixel-level model of bank + spellbook for herb_clean.py. args: scenario seed hours
 scenarios: normal runes herbs unlocked leftover nospell nolevel logout. The same with hand in front
 (handnormal, handherbs, handnolevel, handlogout...) clicks the herbs; handlevel: level-ups on top of that,
-handlocked: with a locked item in slot 0."""
+handlocked: with a locked item in slot 0. HAND_TIP=0: without RuneLite's mouse tooltip, which covers the
+herbs around the pointer."""
 import sys, os, types, random, runpy, collections, time, math
 import numpy as np, cv2
 from PIL import Image, ImageGrab
 scen, seed, hours = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
 HAND=scen.startswith('hand'); scen=scen[4:] if HAND else scen
+TIP=os.environ.get('HAND_TIP','1')!='0'
 from setup_paths import REPO as R, ASSETS, work_folder
 W=work_folder(f'degrime_{"hand"*HAND}{scen}_{seed}_{os.getpid()}')
 os.chdir(W); sys.path.insert(0,R)
@@ -104,6 +106,9 @@ def tick():
 def shot(l,t,r,b):
     clock[0]+=0.02; tick(); d=frame()[t:b,l:r].copy()
     x,y=int(pos[0])-l,int(pos[1])-t                    # VM pointer in the picture
+    if HAND and TIP and g['logged'] and not g['bank'] and g['tab']=='inv' and any(inside(f2.inventory_spots[k],8) for k in g['inv']):
+        X=min(int(pos[0]),855-140)-l; Y=int(pos[1])+24-t      # a box under the pointer, kept inside the window
+        q=d[max(Y,0):max(Y+20,0),max(X,0):max(X+140,0)]; q[:]=(40,46,51); q[6:14:2,4::3]=230
     for i in range(16):
         for j in range(max(1,i*10//16)):
             if 0<=y+i<d.shape[0] and 0<=x+j<d.shape[1]: d[y+i,x+j]=255 if 0<j<i*10//16-1 else 0

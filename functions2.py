@@ -3398,19 +3398,16 @@ _DROP_HABIT = random.choices(list(_DROP_BASE), weights=[w * random.uniform(0.6, 
 DROP_SKIP_CHANCE = 0.015 * random.uniform(0.6, 1.4)   # skip a slot now and then; picked up after
 
 
-def _click_pass(slots, order_name, needs_click=None, give_up=None):
+def _click_pass(slots, order_name, give_up=None, skip_chance=DROP_SKIP_CHANCE, longest_pause=1.2):
     """Click each of `slots` once, quickly, in the given order. Returns how many were clicked.
-    needs_click(slot), just before a click: False leaves that slot out.
-    give_up(clicked so far): True ends the pass."""
+    give_up(clicked so far), before each click: True ends the pass."""
     wanted = set(slots)
     order = [s_ for s_ in DROP_ORDERS[order_name] if s_ in wanted]
     clicked = 0
     for slot in order:
         if give_up is not None and give_up(clicked):
             break
-        if needs_click is not None and not needs_click(slot):
-            continue
-        if random.random() < DROP_SKIP_CHANCE:
+        if random.random() < skip_chance:
             log_event('drop_skip', slot)
             continue
         x1, x2, y1, y2 = inventory_spots[slot]
@@ -3419,7 +3416,7 @@ def _click_pass(slots, order_name, needs_click=None, give_up=None):
         _press()
         clicked += 1
         if random.random() < 0.04:                                       # tiny hesitation
-            time.sleep(human_wait(0.35, 0.5, lo=0.15, hi=1.2, mood=False))
+            time.sleep(human_wait(0.35, 0.5, lo=0.15, hi=longest_pause, mood=False))
     return clicked
 
 
@@ -3434,10 +3431,13 @@ def _drop_pass(slots, order_name):
         pyautogui.keyUp('shift', _pause=False)
 
 
-def click_slots(slots, needs_click=None, give_up=None):
-    """Click these inventory slots one by one (grimy herbs), in this session's drop order.
-    The inventory must be showing. See _click_pass."""
-    return _click_pass(slots, _DROP_HABIT, needs_click, give_up)
+def click_slots(slots, give_up=None):
+    """Click every one of these inventory slots (grimy herbs), like dropping: the order is picked
+    anew each time by the _DROP_BASE weights, so mostly pairs. No slot is skipped, and no pause is
+    so long that the game starts cleaning by itself. The inventory must be showing."""
+    order = random.choices(list(_DROP_BASE), weights=list(_DROP_BASE.values()))[0]
+    log_event('click_slots', len(slots), order)
+    return _click_pass(slots, order, give_up, skip_chance=0, longest_pause=0.6)
 
 
 def drop_slots(slots):

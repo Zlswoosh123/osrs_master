@@ -10,7 +10,7 @@ SPELL_IMAGE = 'degrime.PNG'
 CAST_SECS = 8 * f2.TICK                  # the spell takes 8 ticks
 MAX_CASTS = 3                            # casts per inventory before giving up
 MAX_PASSES = 3                           # the same by hand: times it goes over the herbs left
-NOTICE_AFTER = 8                         # clicks without one clean herb before it stops to look
+NOTICE_AFTER = 12                        # clicks before it notices that the herbs stay grimy
 # Grimy and clean herbs look alike: across all 14 herbs only 10-13% of a slot's pixels
 # change, some by no more than 20 (of 255).
 HERB_CHANGE_PIXEL = 15
@@ -59,18 +59,38 @@ class HerbCleaning(Activity):
         changed = f2.changed_slots(self.before, pixel=HERB_CHANGE_PIXEL, share=HERB_CHANGE_SHARE)
         return [x for x in self.slots if x not in changed]
 
+    def steady_picture(self):
+        """The inventory once it has stopped changing: just after the bank closes it may still be
+        redrawn, and then every herb would look changed."""
+        shots = [f2.inventory_pictures()]
+
+        def steady():
+            shots.append(f2.inventory_pictures())
+            return not f2.changed_slots(shots[-2], shots[-1], pixel=HERB_CHANGE_PIXEL, share=0.01)
+
+        f2.wait_for(steady, timeout=2.0, poll=(0.08, 0.15))
+        return shots[-1]
+
+    def no_use(self, clicked):
+        """Clicking on makes no sense: nothing gets cleaned, or the game logged out."""
+        if clicked == 0 or clicked % NOTICE_AFTER:
+            return False
+        changed = len(self.slots) - len(self.grimy())        # a few may just be under RuneLite's text
+        return changed < clicked / 2 or not f2.in_game()
+
     def clean_by_hand(self):
         """Click the herbs until they are clean, ending with the bank open. Returns how many are.
-        After a click the game goes on with the other herbs by itself, one per 2 ticks, until the
-        next click. So it looks at each herb first: a click on a clean one would select it."""
+        It clicks all of them and only then looks which ones it missed: during the clicking, the
+        text RuneLite shows at the pointer covers other herbs, which then look changed. (Looking
+        before each click skipped whole rows.) The game cleans the others by itself too, a herb
+        per 2 ticks, but only once the clicking stops for that long."""
         if not f2.ensure_inventory():
             raise Stop('the inventory did not open')
-        self.before = f2.inventory_pictures()
+        self.before = self.steady_picture()
         left = self.slots
         for attempt in range(MAX_PASSES):
-            f2.click_slots(left, needs_click=lambda slot: slot in self.grimy(),
-                           give_up=lambda clicked: clicked == NOTICE_AFTER and self.grimy() == self.slots)
-            f2.drift_toward_color(self.bank_bgr)         # off the herbs, or the pointer hides one
+            f2.click_slots(left, give_up=self.no_use)
+            f2.drift_toward_color(self.bank_bgr)         # off the herbs, or the pointer hides some
             f2.wait_for(lambda: not self.grimy(), timeout=2.0, poll=(0.2, 0.4))
             if not f2.in_game():
                 raise Stop('logged out')                 # trip() just tries again after that
