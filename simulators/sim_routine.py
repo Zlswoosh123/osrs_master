@@ -1,6 +1,7 @@
 """routine.py, AIO_Crafting.py and AIO_Processing.py at one bank with tabs, using the real settings
 windows' code (it writes presets files into the copy of the repo that it tests).
 scenarios: normal logout option optionkick runout allout leftover emptystart locked short fish* herb* swap*
+stop gemstop gemstopoften fishstop: level-ups interrupt (gem*: one tool on 27 items)
 swapxprompt optionxprompt: the bank asks for an amount when X is clicked. swapxdead: X can't be chosen
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
@@ -38,6 +39,7 @@ json.dump({'presets':{'herbs':dict(**(dict(method='Click the herbs') if 'hand' i
 json.dump({'presets':{'gems2':gems2,'craft':craft,'gems':gems,'arrows':arrows}},open(R+'/presets.json','w'))
 json.dump({'presets':{'cook':cook}},open(R+'/processing_presets.json','w'))
 json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-150',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
+if 'gem' in SCEN: json.dump({'presets':{'craft':gems}},open(R+'/presets.json','w'))      # one tool on 27 items
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
@@ -82,6 +84,7 @@ class G(Game):
             if 'other' in n: s.inv={0:'knife'}; s.stock['knife']=0; s.locked=(0,)
             if 'kick' in n and 'swap' in n: s.kick=0.01
             if 'notool' in n: s.stock['knife']=0
+        if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
     def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1
@@ -164,6 +167,7 @@ class G(Game):
     def on_slot(s,i):
         k=s.inv.get(i)
         if s.bank or k is None: return
+        if s.dialog and MODE=='craft': s.dialog=False; return      # a level-up message swallows the click
         if k=='grimy' and s.selected is None:            # clean it, then the others by itself
             s.job+=1; j=s.job
             def clean(i,first=True):
@@ -187,6 +191,7 @@ class G(Game):
             if k=='enter': s.xamt=int(s.prompt); s.q='X'; s.xset=True; s.prompt=None; s.st['amount typed']+=1
             else: s.prompt+=k
             return
+        if k=='space' and s.dialog: s.dialog=s.pages>1; s.pages-=1; return
         if k=='f6' and not s.bank: s.magic=not s.magic; s.tab=False; return
         if s.menu and (k=='space' or k in '123456789'):
             m,s.menu=s.menu,None
@@ -205,7 +210,7 @@ class G(Game):
                     for i in at: del s.inv[i]
                     s.inv[at[-1]]=out
                 s.st['made '+out]+=1; s.after(2.4 if m==('raw',) else 1.2,one)
-                if 'stop' in SCEN and s.rng.random()<.03: s.job+=1; s.dialog=True; s.st['level-ups']+=1
+                if 'stop' in SCEN and s.rng.random()<(.1 if 'often' in SCEN else .03): s.job+=1; s.dialog=True; s.pages=s.rng.choice((1,1,2)); s.st['level-ups']+=1
             s.after(1.2,one)
     def on_deposit(s):
         for i,k in list(s.inv.items()):

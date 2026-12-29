@@ -1916,7 +1916,7 @@ def clear_view():
     left, top, right, bottom = HOVER_TEXT_AREA
     if not (left <= x <= right and top <= y <= bottom):
         return False
-    human_move(random.uniform(60, 420), random.uniform(695, 755))
+    human_move(random.uniform(60, 420), random.uniform(678, 712))     # not on "Click here to continue"
     log_event('view_cleared')
     hwait(0.3, 0.3, lo=0.2, hi=0.8)
     return True
@@ -3125,6 +3125,19 @@ def dialog_open():
                        left=left, top=top, right=right, bottom=bottom) > 0
 
 
+def clear_dialog(max_pages=5):
+    """Press space until no 'Click here to continue' box is left: a level-up can have more than
+    one page. Returns True once it's gone."""
+    for page in range(max_pages):
+        if not dialog_open():
+            return True
+        focus_game()
+        pyautogui.press('space')
+        log_event('dialog_cleared', page + 1)
+        hwait(0.7, 0.35, lo=0.4, hi=1.8)             # the next page, or the chat again
+    return not dialog_open()
+
+
 # The title of the "What would you like to make?" menu ("How many would you like to cook?"...) is
 # bold dark brown at the top of the chatbox. That exact colour is hardly used otherwise: at most
 # 47 pixels in 72 of your screenshots, against 620 to 719 in pictures of three such titles.
@@ -3715,10 +3728,29 @@ def _wait_until_quiet(action_secs, max_wait=60):
     return still_going
 
 
+def _resume(resume, action_secs):
+    """Go on after an interruption, and check that something is being made again. False if not."""
+    for attempt in range(3):
+        if attempt:
+            say('Not going on yet - trying again')
+            log_event('resume_retry', attempt)
+            clear_dialog()
+        resume()
+        if not action_secs:
+            return True
+        going = started_watch(occupied_slots())
+        if idle_wait(action_secs * 2 + 2.5, done_check=going, mode='still'):
+            return True
+    say('Could not get it going again - moving on')
+    log_event('resume_gave_up')
+    clear_selection()
+    return False
+
+
 def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
-                    resume=None, max_resumes=3, finish_slot=None,
+                    resume=None, max_resumes=8, finish_slot=None,
                     start_slots=None, restart=None, action_secs=None, start_watch=None,
-                    confirm_quiet=True):
+                    confirm_quiet=True, left=None):
     """
     Wait out a processing action like a person: jittered length, idle fidgets,
     optional drift toward drift_bgr near the end, and an occasional distracted pause.
@@ -3726,7 +3758,10 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
 
     resume (optional): a function that restarts the action. If given, a level-up
     'Click here to continue' box is watched for; when it appears, we react like a
-    person, call resume(), and wait only for the time that was left.
+    person, clear it, call resume(), and wait only for what was left. With action_secs we
+    also check that it really goes on, and call resume() again if not.
+    left (optional): how many actions are still to do, going by the inventory (None = can't
+    tell). Without it the time that has passed decides what's left.
 
     finish_slot (optional): the inventory slot that is processed LAST. Once it changes,
     the batch is done and we move on (the timer becomes just a backstop).
@@ -3766,6 +3801,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
                 clear_selection()
                 return 'done'
             if attempt == 2:
+                clear_dialog()
                 say('Still nothing being made after 2 redos - giving up on this batch')
                 log_event('restart_gave_up')
                 clear_selection()
@@ -3773,6 +3809,7 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             say('Nothing is being made - redoing it')
             log_event('restart', attempt + 1)
             hwait(0.8, 0.5, lo=0.3, hi=3.0)                      # "huh, it didn't start"
+            clear_dialog()
             restart()
     resumes = 0
     while True:
@@ -3782,7 +3819,12 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
         if not interrupted:
             break
         remaining = max(0.0, remaining - (time.time() - start))
-        if remaining < 1.5:
+        hwait(1.3, 0.5, lo=0.5, hi=6)                # notice it and read the message
+        clear_dialog()
+        to_do = left() if left is not None else None
+        if to_do is not None and action_secs:
+            remaining = to_do * action_secs
+        if to_do == 0 or (to_do is None and remaining < 1.5):
             log_event('interrupted', round(remaining, 1), 'almost done, not resuming')
             break                                    # it was the last item anyway
         if resumes >= max_resumes:
@@ -3790,10 +3832,11 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             print('Interrupted too many times this batch, moving on')
             break
         resumes += 1
-        print(f'Level-up (or dialog) interrupted processing, about {remaining:.0f}s left. Resuming.')
+        say('Level-up (or another message) interrupted it, '
+            + (f'{to_do} left to make' if to_do is not None else f'about {remaining:.0f}s left') + ' - going on')
         log_event('interrupted', round(remaining, 1), f'resume {resumes}')
-        hwait(1.3, 0.5, lo=0.5, hi=6)                # notice it and read the message
-        resume()
+        if not _resume(resume, action_secs):
+            break
 
     if done_check is not None and done_check():
         if confirm_quiet and action_secs:

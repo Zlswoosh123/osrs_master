@@ -21,6 +21,10 @@ class Processing(Activity):
         made = f2.changed_slots(self.before)
         return [x for x in f2.occupied_slots() if x not in self.keep and x not in made]
 
+    def left(self):
+        """How many are still to be made, or None if it takes several materials for one."""
+        return len(self.materials()) if len(self.slots) == self.per_trip else None
+
     def process(self):
         s = self.settings
         # Extra habit clicks only when we didn't select an item first: with an item selected,
@@ -35,7 +39,7 @@ class Processing(Activity):
                                   drift_bgr=self.bank_bgr, slack=2, resume=self.resume,
                                   finish_slot=last if s['finish_early'] else None,
                                   start_slots=[0, 1, 2, 3], restart=self.resume,
-                                  action_secs=s['ticks_per_action'] * f2.TICK)
+                                  action_secs=s['ticks_per_action'] * f2.TICK, left=self.left)
 
     def resume(self):
         """After a level-up: use the last material left (if needed) on the processor and press space.

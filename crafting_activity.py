@@ -35,20 +35,28 @@ class Crafting(Activity):
     def run_step(self, step, number, drift):
         """Use slot A on slot B, choose what to make, then wait out the processing like a person.
         Returns 'done', or 'not_started' if the step never got going (even after redos)."""
+        f2.ensure_inventory()
+        before = f2.inventory_pictures()
+
+        def unused(slots):
+            """Which of these slots still hold what was in them at the start."""
+            made = f2.changed_slots(before)
+            return [x for x in f2.occupied_slots() if x in slots and x not in made]
+
+        def left():
+            """How many are still to be made. None for stacks, where every slot changes each time."""
+            if len(step['b']) != step['actions'] and len(step['a']) != step['actions']:
+                return None
+            return len(unused(step['b'] if len(step['b']) == step['actions'] else step['a']))
+
         if f2.use_item_on_item(step['a'], step['b'], f'step{number}'):
             self.make(step, number)
 
-        def resume():
-            """After a level-up: the game works through items in inventory order, so the
-            highest slot in each range is still unprocessed. Use those."""
-            f2.move_mouse(*f2.inventory_spots[max(step['a'])], click=True)
-            f2.hwait(0.12, 0.4, lo=0.05, hi=0.6)
-            f2.move_mouse(*f2.inventory_spots[max(step['b'])], click=True)
-            self.make(step, number)
-
-        def restart():
-            """Nothing started (a click didn't take): do the combine again."""
-            if f2.use_item_on_item(step['a'], step['b'], f'step{number} again'):
+        def go_on():
+            """After a level-up, or when nothing started: do the combine again with what's left. The
+            game works through items in inventory order, so the last slots are used up last."""
+            a, b = unused(step['a']) or step['a'], unused(step['b']) or step['b']
+            if f2.use_item_on_item([max(a)], [max(b)], f'step{number} again'):
                 self.make(step, number)
 
         # The first items of the batch are in the lowest slots of each range: if none of
@@ -56,10 +64,10 @@ class Crafting(Activity):
         first_slots = [min(step['a']), min(step['a']) + 1,
                        min(step['b']), min(step['b']) + 1, min(step['b']) + 2]
         result = f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
-                                    drift_bgr=self.bank_bgr if drift else None, resume=resume,
+                                    drift_bgr=self.bank_bgr if drift else None, resume=go_on,
                                     finish_slot=self.finish_slot(step),
-                                    start_slots=first_slots, restart=restart,
-                                    action_secs=step['ticks'] * f2.TICK)
+                                    start_slots=first_slots, restart=go_on,
+                                    action_secs=step['ticks'] * f2.TICK, left=left)
         if result == 'done':
             self.chosen[number] = f2.MAKE_MEMORY[0]
         return result
