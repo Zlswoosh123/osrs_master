@@ -12,6 +12,7 @@ class G(Game):
         if s.scen=='logout': s.kick=0.03
         s.surface(); s.regen()
         s.dmg()
+        s.after(1,lambda:setattr(s.f2,'LOGOUT_WHEN_DONE',True))
     def dmg(s):
         s.after(20,s.dmg)
         if s.scen=='food' and s.fight: s.hp=max(1,s.hp-3); s.st['min hp']=min(s.st['min hp'] or 99,s.hp)
@@ -19,6 +20,7 @@ class G(Game):
     def surface(s): s.here=True; s.near=False; s.st['crabs up']+=1; s.after(600,s.burrow)
     def burrow(s): s.here=False; s.fight=False; s.near=False; s.after(18,s.surface)
     def on_logout(s):
+        s.tick()
         if s.fight: s.bad['logged out in fight']+=1
         s.events=[]; s.fight=False; s.armed=False; s.surface(); s.regen(); s.dmg()
     def spots(s):
@@ -31,7 +33,10 @@ class G(Game):
     armed=False
     def on_spot(s,n):
         if n=='cave':
-            if s.here and s.near: s.bad['left the crab']+=1
+            if s.here and s.near:                        # only right when the run is over
+                if s.scen!='food' or 'food' in s.inv.values(): s.bad['left the crab']+=1
+                else: s.st['walked away at the end']+=1
+                s.after(9,lambda:setattr(s,'fight',False)); return
             s.after(9,lambda:setattr(s,'near',s.here))
         else:
             s.fight=True

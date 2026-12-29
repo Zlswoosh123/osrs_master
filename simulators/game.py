@@ -89,7 +89,7 @@ class Game:
                         d[Y-2:Y+h+2,X-2:X+w+2][o]=255
                     paste(d,q,X,Y)
                     if (k in s.green): cv2.rectangle(d,(X-1,Y-1),(X+w,Y+h),(0,255,0),2)
-            for v,(l,t) in ((s.hp,(616,92)),(s.spec,(644,182))):
+            for v,(l,t) in ((s.hp,(616,92)),(s.spec,(650 if s.spec==100 else 652,183))):
                 if v is not None: s.text(d,'orb',str(v),l,t,(0,230,120))
             if s.dialog: paste(d,s.cont,190,740)
             if s.bank:

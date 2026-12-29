@@ -16,6 +16,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_routine.py` | `AIO_Crafting`, `AIO_Processing`, `routine` | `craft`, `process` or `routine`, scenario, seed, hours |
 | `sim_gather.py` | `AIO_Gathering`, fishing in `routine` | `gather` or `routine`, scenario, seed, hours |
 | `sim_combat.py` | `AIO_Combat` (slow: use 0.25 hours) | scenario, seed, hours |
+| `sim_gem_crab.py` | `gem_crab` | `normal`, `hit`, `food` or `logout`, seed, hours |
 | `sim_alch.py` | `alch` | scenario, `"High alch"` or `"Low alch"`, seed, items |
 | `sim_degrime.py` | `herb_clean` | scenario, seed, hours |
 | `sim_trade.py` | `trade_all` | scenario, seed |
@@ -23,7 +24,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_shared_presets.py` | shared presets and the real settings windows | |
 | `sim_dashboard.py` | reporting runs to the dashboard | |
 | `sim_names.py`, `sim_path_tiles.py` | reading names and path numbers | |
-| `sim_ardy_knight.py`, `sim_blisterwood_trees.py`, `sim_Blast_Furnace.py`, `sim_gem_crab.py`, `sim_Giants_Foundry.py`, `sim_MM_Main_Game.py` | the new versions on the branch `claude-modern-scripts`, not the older ones here: set `SIM_REPO` to a copy of that branch | scenario, seed, hours |
+| `sim_ardy_knight.py`, `sim_blisterwood_trees.py`, `sim_Blast_Furnace.py`, `sim_Giants_Foundry.py`, `sim_MM_Main_Game.py` | the new versions on the branch `claude-modern-scripts`, not the older ones here: set `SIM_REPO` to a copy of that branch | scenario, seed, hours |
 
 The scenarios are listed at the top of each file, or are the `scen` names in it. `normal` always works, except for `sim_alch.py` and
 `sim_trade.py` (`full`) and `sim_gather.py` with a bank (`bank`).

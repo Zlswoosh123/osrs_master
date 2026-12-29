@@ -63,6 +63,7 @@ SCRIPTS = {                             # script -> its presets file
     'alch.py': 'alch_presets.json',
     'routine.py': 'routine_presets.json',
     'AIO_Combat.py': 'combat_presets.json',
+    'gem_crab.py': 'gem_crab_presets.json',
 }
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
 GOOD_ENDINGS = run_report.EXPECTED_STOPS

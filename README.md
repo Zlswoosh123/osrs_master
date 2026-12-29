@@ -34,6 +34,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `AIO_Processing.py` | Use a range, furnace, anvil... near a bank |
 | `AIO_Gathering.py` | Woodcutting, mining, fishing. Full inventory: drop, bank or process |
 | `AIO_Combat.py` | Fight tagged monsters, eat, follow their health in RuneLite's box |
+| `gem_crab.py` | Fight the Gemstone Crab through the caves, with a special attack weapon swap |
 | `herb_clean.py` | Clean herbs with the Degrime spell |
 | `alch.py` | High or low alch, teleports, or both |
 | `salvaging.py` | Sailing salvage: collect, sort, drop |
@@ -88,10 +89,10 @@ before it as `....bak`.
 
 ## Older scripts
 
-`agility.py`, `ardy_knight.py`, `blisterwood_trees.py`, `Blast_Furnace.py`, `chaos_altar.py`, `gem_crab.py`,
+`agility.py`, `ardy_knight.py`, `blisterwood_trees.py`, `Blast_Furnace.py`, `chaos_altar.py`,
 `Giants_Foundry.py`, `Giants_Foundry_Simple.py`, `magic_lightorb.py`, `MM_Main_Game.py`, `MM_Herb_deposit.py`,
 `nmz.py`, `shopscape.py`, `superglass_make.py` and `wine_grabber*.py` have their settings in the code. Most use
-the old `functions.py`. New versions of six of them wait on the branch `claude-modern-scripts` to be tried
+the old `functions.py`. New versions of five of them wait on the branch `claude-modern-scripts` to be tried
 in the game.
 
 Some of them read text with [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki): install it and set

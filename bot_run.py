@@ -2,7 +2,7 @@
 breaks, pause, run time, session log, dashboard) and a few ways of looking at the game.
 
 A script hands run() a step function that plays a short stretch and returns None to carry on
-or the reason to stop. Used by AIO_Combat.
+or the reason to stop. Used by AIO_Combat and gem_crab.
 """
 import random
 import time
