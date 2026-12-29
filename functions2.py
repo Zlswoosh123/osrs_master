@@ -1514,8 +1514,8 @@ def click_color_bgr_in_region(
             # ---- Fallback: centroid of all non-zero pixels ----
             nz = cv2.findNonZero(mask)
             if nz is not None and len(nz) > 0:
-                cx = int(np.mean(nz[:, 0, 0]))
-                cy = int(np.mean(nz[:, 0, 1]))
+                cx = int(np.mean(nz[..., 0]))
+                cy = int(np.mean(nz[..., 1]))
                 rel_x = cx + (0 if region is None else region[0])
                 rel_y = cy + (0 if region is None else region[1])
                 if debug:
@@ -1561,8 +1561,8 @@ def click_color_bgr_in_region(
                     print(f"[color] attempt {attempt+1}: small area={area:.1f}, no nonzero; retrying…")
                 # time.sleep(random.uniform(0.15, 0.30))
                 continue
-            cx = int(np.mean(nz[:, 0, 0]))
-            cy = int(np.mean(nz[:, 0, 1]))
+            cx = int(np.mean(nz[..., 0]))
+            cy = int(np.mean(nz[..., 1]))
         else:
             cx, cy = pick_point_in_contour(c, mask.shape)
 
@@ -1905,6 +1905,38 @@ def _point_outside_bbox(bbox, region, x0, y0):
     return x0 + rx + px, y0 + ry + py
 
 
+HOVER_TEXT_AREA = (0, 150, 620, 665)        # screen: with the pointer here, its hover text can cover the game
+
+
+def clear_view():
+    """RuneLite draws what's under the pointer as a text box beside it ("Exchange Grand Exchange
+    Clerk"), which can cover the banker next door. If the pointer is over the game, move it
+    down to the chatbox. Returns True if it was moved."""
+    x, y = pyautogui.position()
+    left, top, right, bottom = HOVER_TEXT_AREA
+    if not (left <= x <= right and top <= y <= bottom):
+        return False
+    human_move(random.uniform(60, 420), random.uniform(695, 755))
+    log_event('view_cleared')
+    hwait(0.3, 0.3, lo=0.2, hi=0.8)
+    return True
+
+
+def _find_highlight(target_bgr, region, dark_ok, label):
+    """Where a highlighted object is: click_color_bgr_in_region's info, or None if it isn't seen."""
+    def look():
+        ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
+        return info if ok and 'click_x' in info else None
+
+    info = look()
+    if (info is None or info['area'] < 30) and clear_view():     # covered, or only a sliver showing
+        seen = look()
+        if seen is not None and info is None:
+            say(f'Found {label or "it"} after moving the mouse away')
+        info = seen or info
+    return info
+
+
 def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label='', dark_ok=False,
                  stop_when=None):
     """
@@ -1915,8 +1947,8 @@ def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label
     dark_ok: also match darker shades (overlapping highlights).
     Returns False if the object wasn't found.
     """
-    ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
-    if not ok or 'click_x' not in info:
+    info = _find_highlight(target_bgr, region, dark_ok, label)
+    if info is None:
         return False
     x0, y0 = get_client_origin()
 
@@ -1926,8 +1958,8 @@ def click_object(target_bgr, region=SEARCH_REGION, spam=False, miss=False, label
         human_click()
         log_event('misclick', detail=f'{label} (floor beside it)')
         _notice_miss()
-        ok, info = click_color_bgr_in_region(target_bgr=target_bgr, region=region, click=False, dark_ok=dark_ok)
-        if not ok or 'click_x' not in info:
+        info = _find_highlight(target_bgr, region, dark_ok, label)
+        if info is None:
             return False
 
     human_move(x0 + info['click_x'], y0 + info['click_y'])
@@ -2068,6 +2100,7 @@ def safety_tile_ok(tile_bgr, retries=2):
             return True
         if i < retries:
             say('Safety tile not seen, rechecking...')
+            clear_view()                             # the hover text may cover it
             time.sleep(random.uniform(1.0, 2.0))
     log_event('safety_tile_missing')
     return False

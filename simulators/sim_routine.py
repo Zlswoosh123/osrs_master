@@ -1,6 +1,7 @@
 """routine.py, AIO_Crafting.py and AIO_Processing.py at one bank with tabs, using the real settings
 windows' code (it writes presets files into the copy of the repo that it tests).
-scenarios: normal logout option optionkick runout allout leftover emptystart locked short fish* herb* swap*. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
+scenarios: normal logout option optionkick runout allout leftover emptystart locked short fish* herb* swap*
+clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
 import sys, os, json
 import game; from game import *
@@ -67,7 +68,7 @@ class G(Game):
         if n=='allout': s.stock['raw']=28*5+9; s.stock['B']=14*12; s.stock['head']=60
         if n=='emptystart': s.stock['B']=0
         if n=='optionkick': s.kick=0.01
-        if n in('herblogout','herbhandlogout'): s.kick=0.01
+        if n in('herblogout','herbhandlogout','clerklogout'): s.kick=0.01
         if n=='logout': s.kick=0.01
         s.tabsel=int(dict(craft=2,process=3).get(MODE,1)); s.q='All' if MODE=='process' else 'X'; s.menu=None; s.job=0; s.last=1
         if 'one' in n: s.q='1'
@@ -81,7 +82,10 @@ class G(Game):
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
     def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1
-    def spots(s): return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
+    def spots(s):
+        if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
+        return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
+    def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
     def paint_key(s): return (bool(s.menu),tuple(s.stock.values()) if WATCH else 0,s.magic,s.arceuus,s.stock['rune']>0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
     def frame(s):
         fresh=(len(s.cache)); d=super().frame()
@@ -143,6 +147,7 @@ class G(Game):
                 s.q='X' if 264<=x<298 else 'All' if x>300 else '1' if x<187 else s.q; return
         super().click()
     def on_spot(s,n):
+        if n=='clerk': s.st['clerk clicked']+=1; return
         s.dialog=False; s.job+=1; s.menu=None; j=s.job; sel=s.selected; s.selected=None
         def arrive():
             if s.job!=j: return
@@ -227,6 +232,14 @@ def right():
 _real=g.f2.bank_selected_tab; _rp=runpy.run_path
 def run_path(*a,**k): g.f2.bank_selected_tab=_real; up=g.f2.pyautogui.mouseUp; g.f2.pyautogui.mouseUp=lambda button='left',**k: right() if button=='right' else up(button=button,**k); return _rp(*a,**k)
 runpy.run_path=run_path
+if 'clerk' in SCEN:
+    _run=run_path; g.pos[:]=[379,373]
+    def run_path(*a,**k):
+        login=g.f2.ensure_logged_in
+        def log_in():
+            if not g.logged: login(); g.pos[:]=[379,373]
+        g.f2.ensure_logged_in=log_in; return _run(*a,**k)
+    runpy.run_path=run_path
 if 'fix' in SCEN:
     _t=game.clock[0]
     def pause():

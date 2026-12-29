@@ -55,6 +55,7 @@ class Game:
     def on_logout(s): pass
     def paint(s,d): pass
     def paint_key(s): return ()
+    def hover_text(s): return 0        # width of the hover text where the pointer is now
     locked=()
     # ---
     def after(s,dt,fn): s.events.append((clock[0]+dt,fn))
@@ -99,6 +100,8 @@ class Game:
     green=()
     def shot(s,l,t,r,b):
         clock[0]+=0.02; s.tick(); d=s.frame()[t:b,l:r].copy()
+        tip=s.logged and not s.bank and s.hover_text()   # RuneLite's text box beside the pointer
+        if tip: a,b=int(s.pos[0])+2-l,int(s.pos[1])+5-t; d[max(b,0):max(b+17,0),max(a,0):max(a+tip,0)]=(50,60,75)
         x,y=int(s.pos[0])-l,int(s.pos[1])-t             # the pointer shows in a VM's screenshots
         for i in range(16):
             for j in range(max(1,i*10//16)):

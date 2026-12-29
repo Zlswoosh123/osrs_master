@@ -48,6 +48,8 @@ def go(there, place, highlight):
     while not f2.wait_for(there, timeout=ARRIVE_CHECK, poll=(0.4, 0.9)):
         if not f2.in_game():
             return None
+        if f2.clear_view() and there():              # the hover text covered it
+            break
         f2.say(f'Waiting for you to walk to {place} (see the popup)')
         choice, waited = ask_you(f'{hint}Walk to {place}, then:\n- Resume: carry on there\n- Stop: end the run',
                                  'Routine - time to walk', 'walk', done=there)
