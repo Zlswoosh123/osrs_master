@@ -40,6 +40,7 @@ tr .ban { font-size: 12px; padding: 0 7px; margin-left: 8px; color: var(--muted)
 .banned { display: inline-block; font-weight: 600; font-size: 12px; border: 1px solid var(--bad); border-radius: 4px; padding: 0 6px; margin-right: 6px; }
 .banned::before { content: '\2715'; color: var(--bad); margin-right: 4px; }
 td input[type=date] { font-size: 12px; padding: 0 5px; }
+.back { display: block; font-size: 12px; color: var(--muted); margin-left: 15px; }
 .extra { font-weight: 400; font-size: 12px; margin-left: 8px; } .extra button { padding: 0 7px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .name { font-weight: 600; white-space: nowrap; }
@@ -55,6 +56,8 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .playing { background: var(--playing); border-color: var(--playing); }
 .break { background: var(--break); border-color: var(--break); }
 .paused { background: var(--paused); border-color: var(--paused); }
+.dot.offline { border-color: var(--break); }                                  /* the script goes on: a break's colour, but hollow */
+.dot.ended { border-radius: 1px; background: var(--muted); }                  /* a stop sign: a square */
 .meter { display: flex; gap: 2px; width: 160px; height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
 .meter span { height: 100%; }
 .row { display: grid; grid-template-columns: 130px 1fr 56px; gap: 12px; align-items: center; min-width: 640px; }
@@ -63,7 +66,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .track > * { position: absolute; }
 .shade { top: 0; bottom: 0; background: var(--shade); }
 .tick { top: 0; bottom: 0; width: 1px; background: var(--line); }
-.span { top: 14px; height: 2px; background: var(--muted); }
+.span { top: 14px; height: 2px; background: var(--break); }
 .piece { top: 7px; height: 16px; min-width: 1px; }
 .hit { top: 0; bottom: 0; min-width: 10px; cursor: default; }
 .hit:hover { background: var(--shade); }
@@ -294,12 +297,14 @@ function drawAccounts() {
   $('status').value = view.status;
   const body = shown.map(a => {
     const r = a.run, live = r && r.live;
-    const status = live ? (a.state === 'offline' ? 'Logged out for now' : a.state === 'break' ? 'On break' : LABEL[a.state])
-                        : r ? `Stopped ${when(r.end)}` : 'No runs yet';
+    const rest = live && r.progress && r.progress.break, back = rest && rest.on && a.state !== 'playing' && a.state !== 'paused';
+    const status = live ? (a.state === 'offline' && back ? 'On break, logged out' : LABEL[a.state])
+                        : el('span', {className: 'muted'}, r ? `Stopped ${when(r.end)}` : 'No runs yet');
     return el('tr', {},
       el('td', {className: 'name'}, a.name, r && r.known && !a.listed && data.list.length ? unlisted(a.name) : null),
-      el('td', {}, ...banControl(a), ...(a.banned && !live ? [] : [el('span', {className: 'dot ' + (live ? a.state : '')}), status]),
-        a.banned || (r && !r.known) ? null : banButton(a)),
+      el('td', {}, ...banControl(a), ...(a.banned && !live ? [] : [el('span', {className: 'dot ' + (live ? a.state : r ? 'ended' : '')}), status]),
+        a.banned || (r && !r.known) ? null : banButton(a),
+        back ? el('small', {className: 'back'}, rest.seconds_left < 60 ? 'Back any moment' : `Back in ${about(rest.seconds_left)}`) : null),
       el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`),
         ...(r && !live ? [seeStop(r), ...progress(r)] : []).filter(Boolean)),     // while it runs: on the VM's card
       el('td', {'data-label': 'VM'}, r ? r.vm : ''),
@@ -340,7 +345,7 @@ function drawVms() {
   $('vm-count').textContent = data.vms.length ? `${free} free of ${data.vms.length}` : '';
   $('vms').replaceChildren(...(data.vms.length ? data.vms.map(v => {
     const r = v.run, d = v.doing, live = v.state === 'running', a = live && data.accounts.find(a => a.run && a.run.id === r.id);
-    const [title, note] = live ? [r.script, `${r.account}, since ${when(r.start)}`]
+    const [title, note] = live ? [r.script, `${r.account}, since ${when(r.start)}` + (a && a.state === 'offline' ? ', logged out for now' : '')]
       : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until 7 AM' : 'Between sessions']
       : v.state === 'free' ? ['Free', r ? `On, nothing running. Last: ${r.script}, until ${when(r.end)}` : 'On, nothing running']
       : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
@@ -559,7 +564,7 @@ async function load() {
   try { draw(); } catch (e) { problem(`The page hit an error (${e.message}). Reload it; if it stays, tell Claude what this says.`); }
 }
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
-  el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--muted)', verticalAlign: '4px'}}), LABEL.offline));
+  el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--break)', verticalAlign: '4px'}}), LABEL.offline));
 $('get-code').addEventListener('click', getCode);
 $('stop-close').addEventListener('click', () => $('stop').close());
 $('stop').addEventListener('click', e => { if (e.target === $('stop')) $('stop').close(); });      // beside it
