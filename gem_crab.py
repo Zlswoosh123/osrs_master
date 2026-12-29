@@ -8,7 +8,9 @@ Before you press Start:
   - special attack: the weapon in the inventory slot you set. "Boosts you right away" is for
     weapons like the dragon battleaxe: swap, click the orb, swap back. "Hits the crab" is for
     the rest: swap, attack with specials until the energy or your maximum is used, swap back
-  - if you want it to eat: food tagged GREEN (Inventory Tags)
+  - food tagged GREEN (Inventory Tags), any kind, and in the window the HP to eat below. It keeps
+    looking at your hitpoints, also between crabs and on breaks. Low with no food left, or the
+    number can't be read for a minute: it walks to the cave, away from the crab, and logs out
 
 The crab burrows about every 10 minutes. Breaks, and the end of the run, wait for that
 moment: the game doesn't let you log out during a fight.
@@ -26,10 +28,13 @@ b.place_window()
 s = m.settings
 SPEC_HIT_SECS = 8         # a special has to land (and use energy) within this long
 MAX_LOST = 6              # trips through the cave without finding the crab before giving up
+BLIND_SECS = 60           # can't read your hitpoints for this long: stop
+MAX_BITES = 6             # eating this often in a row without getting above the limit: stop
 ARRIVE_SECS = 20          # the crawl and the walk to the crab
 
 run = {'crabs': 0, 'specs': 0, 'hit_at': 0.0, 'spec_at': 0.0, 'between': True, 'lost': 0, 'fighting': False,
-       'eat_at': None, 'weapon': None}
+       'eat_at': None, 'weapon': None,
+       'eaten': 0, 'bites': 0, 'hp_seen': time.time(), 'problem': None}
 
 
 def crab_here():
@@ -59,12 +64,13 @@ def hit_with_specials():
     for n in range(s['spec_count'] if energy is not None else 1):
         f2.move_mouse(*f2.special_spots['spec_orb'], click=True)
         f2.hwait(0.5, 0.3, lo=0.3, hi=1.2)
-        if not attack():
+        if not attack() or low_health():             # your health comes first
             return
         if energy is None:
             f2.hwait(4.5, 0.15, lo=3.8, hi=6)
             return
-        if not f2.wait_for(lambda: (b.special_energy() or energy) < energy, timeout=SPEC_HIT_SECS):
+        if not f2.wait_for(lambda: (b.special_energy() or energy) < energy or low_health(),
+                           timeout=SPEC_HIT_SECS):
             f2.say(f'{n} special(s) used, {energy}% energy left')      # not enough for another
             return
         energy = b.special_energy() or 0
@@ -134,44 +140,79 @@ def special_attack():
     run['hit_at'] = 0.0                              # swapping stops the fight: attack again
 
 
-def check_health():
-    """Eat if low. None, or a reason to stop."""
+# ------------------------------------------------------------------ staying alive (as in AIO_Combat)
+def low_health():
+    """True if it's time to eat. Quick enough to ask all the time."""
     if not s['eat_below']:
-        return None
+        return False
     if run['eat_at'] is None:
         run['eat_at'] = random.randint(*s['eat_below'])
     hp = b.hitpoints()
-    if hp is None or hp >= run['eat_at']:
-        return None
-    f2.say(f'{hp} HP - eating')
-    run['eat_at'] = None
-    if b.eat():
+    if hp is None:
+        return time.time() - run['hp_seen'] > BLIND_SECS
+    run['hp_seen'] = time.time()
+    return hp < run['eat_at']
+
+
+def check_health():
+    """Eat until you're above the limit. None, or a reason to stop."""
+    while low_health():
+        hp = b.hitpoints()
+        if hp is None:
+            if not f2.in_game() or time.time() - run['hp_seen'] <= BLIND_SECS:
+                return None
+            return f"can't read your hitpoints - see {f2._save_unknown_screen('no_hitpoints')}"
+        if run['bites'] >= MAX_BITES:
+            return f'low on hitpoints ({hp}) and eating does not help'
+        f2.say(f'{hp} HP - eating')
+        if not b.eat():
+            if not f2.in_game():
+                return None
+            return f'low on hitpoints ({hp}) and no green-tagged food left'
+        run['bites'] += 1
+        run['eaten'] += 1
         run['hit_at'] = 0.0                          # eating interrupts the fight
-        return None
-    f2.say('No food left')
-    return f'low on hitpoints ({hp}) and no green-tagged food left'
+        f2.hwait(1.0, 0.2, lo=0.8, hi=1.6)           # the game allows a bite every 1.8 seconds
+    if run['bites']:
+        run['bites'], run['eat_at'] = 0, None
+    return None
 
 
+def watch(seconds):
+    """Wait, but keep eating. A reason to stop ends it early and is kept in run['problem']."""
+    end = time.time() + seconds
+    while time.time() < end and not run['problem']:
+        if f2.in_game():
+            run['problem'] = check_health()
+            f2.jitter_sleep(min(1.5, max(0.01, end - time.time())))
+        else:
+            time.sleep(max(0.01, end - time.time()))    # logged out for the break
+
+
+# ------------------------------------------------------------------ the crab
 def fight():
     """Stay on the crab until something needs doing. None, or a reason to stop."""
     if not run['fighting']:
         run['fighting'], run['lost'] = True, 0
         f2.LOG.start_trip()
-        b.react()
+        b.react(wait=watch)
         check_weapon()
+    problem = run['problem'] or check_health()
+    if problem:
+        return problem
     if s['use_spec'] and time.time() >= run['spec_at']:
         special_attack()
+        problem = check_health()
+        if problem:
+            return problem
     if time.time() >= run['hit_at'] and not attack():
         f2.say('The crab is up but not highlighted pink on screen')
         run['hit_at'] = time.time() + 15
-    problem = check_health()
-    if problem:
-        return problem
 
     misses = [0]
 
     def gone():
-        if f2.pause_requested():
+        if f2.pause_requested() or low_health():
             return True
         misses[0] = 0 if crab_here() else misses[0] + 1
         return misses[0] >= 3                        # three looks in a row, not one
@@ -185,20 +226,22 @@ def fight():
         run['crabs'] += 1
         run['fighting'], run['between'] = False, True
         f2.LOG.end_trip()
-        b.react()
+        b.react(wait=watch)
     return None
 
 
 def follow():
     """Crawl through the cave: it always leads to where the crab is now."""
-    f2.hwait(8, 0.5, lo=3, hi=25)                    # it takes about 18 seconds to surface
+    watch(f2.human_wait(8, 0.5, lo=3, hi=25))        # it takes about 18 seconds to surface
     if crab_here():
         run['between'] = False
         return None
     if not b.click(f2.BLUE_BGR, 'cave'):
         f2.say('No blue cave on screen')
         f2.reset_camera()
-    b.idle(ARRIVE_SECS, crab_here)
+    b.idle(ARRIVE_SECS, lambda: crab_here() or low_health())
+    if low_health():
+        return check_health()
     if not crab_here() and run['lost'] and b.see(f2.PINK_BGR):
         # Not on the first try: right after it burrows, the pink could be its empty shell
         f2.say('No health bar, but something pink is here - trying that')
@@ -215,6 +258,9 @@ def follow():
 
 
 def step():
+    problem = run['problem'] or check_health()
+    if problem:
+        return problem
     if crab_here():
         run['between'] = False
         return fight()
@@ -224,21 +270,63 @@ def step():
     return follow()
 
 
+def eat_for(seconds):
+    """Wait, eating what's left. For the end of a run, when there's nothing left to stop."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if low_health() and b.hitpoints() is not None:
+            b.eat()
+        f2.jitter_sleep(1.5)
+
+
 def leave():
-    """The run is over: your own weapon back, and out of the fight so logging out works."""
-    check_weapon()
-    if crab_here():
+    """The run is over: out of the fight, so logging out works, and your own weapon back."""
+    in_fight = crab_here()
+    for _ in range(6):                               # until you're away from the crab
+        if not crab_here():
+            break
         f2.say('Walking away to the cave')
         b.click(f2.BLUE_BGR, 'cave')
-        time.sleep(random.uniform(12, 15))
+        eat_for(random.uniform(4.5, 6))
+    if in_fight:
+        eat_for(random.uniform(11, 14))              # the game wants 10 seconds without a fight
+    check_weapon()
+
+
+def rest(long_breaks):
+    """Breaks. While logged in it keeps looking at your hitpoints, and eats."""
+    if long_breaks.due():
+        return long_breaks.maybe_break(wait=watch)
+    if random.randint(0, s['break_every']) == 1:
+        wait = f2.human_wait(median=48, sigma=0.6, lo=30, hi=220, mood=False)
+        f2.say(f'Short break: {wait:.0f}s')
+        f2.log_event('short_break', round(wait))
+        if wait > 45 and random.random() < 0.6:
+            f2._move_off_client()
+        watch(wait)
+    return 0
+
+
+def begin():
+    fresh()
+    if not s['eat_below']:
+        f2.say('*** NOT EATING: no HP to eat below is set. Stop now (Ctrl+C) if this account can die here ***')
+        return None
+    if not f2.wait_for(lambda: b.hitpoints() is not None, timeout=5):
+        return f"can't read your hitpoints - see {f2._save_unknown_screen('no_hitpoints')}"
+    f2.say(f"{b.hitpoints()} HP now, eating below {s['eat_below'][0]}-{s['eat_below'][1]}")
+    if not b.see(f2.GREEN_BGR, region=f2.inv_region):
+        f2.say('Careful: no green-tagged food in the inventory')
+    return None
 
 
 def fresh():
     run['hit_at'] = 0.0
     run['fighting'] = False
+    run['hp_seen'] = time.time()
 
 
 if __name__ == "__main__":
-    b.run('gem_crab', s, step, fresh=fresh, resting=lambda: run['between'], leave=leave,
-          totals=lambda: [(run['crabs'], 'crabs fought')],
+    b.run('gem_crab', s, step, begin=begin, fresh=fresh, rest=rest, resting=lambda: run['between'], leave=leave,
+          totals=lambda: [(run['crabs'], 'crabs fought'), (run['eaten'], 'food eaten')],
           about='Gemstone Crab' + (f", special attack from slot {s['spec_slot']}" if s['use_spec'] else ''))

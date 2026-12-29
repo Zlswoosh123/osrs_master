@@ -114,14 +114,17 @@ def eat():
 
 
 # ------------------------------------------------------------------ acting like a person
-def react():
-    """The pause before noticing something: quick when focused, slower when not."""
+def react(wait=time.sleep):
+    """The pause before noticing something: quick when focused, slower when not. wait(seconds)
+    replaces the plain sleep, for scripts that keep an eye on the game meanwhile."""
     if random.random() < 0.04:
-        f2.log_event('distracted', round(f2.hwait(8, 0.5, lo=3, hi=30), 1))
+        seconds = f2.human_wait(8, 0.5, lo=3, hi=30)
+        f2.log_event('distracted', round(seconds, 1))
     elif f2.attention() == 'focused':
-        f2.hwait(0.6, 0.45, lo=0.25, hi=2.0)
+        seconds = f2.human_wait(0.6, 0.45, lo=0.25, hi=2.0)
     else:
-        f2.hwait(2.5, 0.55, lo=0.8, hi=10)
+        seconds = f2.human_wait(2.5, 0.55, lo=0.8, hi=10)
+    wait(seconds)
 
 
 def idle(seconds, done):
