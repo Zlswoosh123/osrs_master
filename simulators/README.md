@@ -21,6 +21,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_degrime.py` | `herb_clean` | scenario, seed, hours |
 | `sim_trade.py` | `trade_all` | scenario, seed |
 | `sim_rotation.py` | `rotate.py` steered by a real dashboard server | |
+| `sim_rotation_hours.py` | `rotate.py` keeps the hours of today when stopped, killed or running past midnight | |
 | `sim_shared_presets.py` | shared presets and the real settings windows | |
 | `sim_dashboard.py` | reporting runs to the dashboard | |
 | `sim_names.py`, `sim_path_tiles.py` | reading names and path numbers | |

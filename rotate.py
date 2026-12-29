@@ -21,6 +21,7 @@ sits out play again, and hold an account: when its turn comes its client is brou
 front and the whole rotation waits (accounts on one VM share the mouse) while you move or
 resupply it. It goes on when you untick Hold, or press Enter in this window.
 Script and preset changes count from the account's next turn; edits to rotation.json too.
+Today's hours are saved every minute, so you can stop this at any time, for example to update.
 Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
 """
 import csv
@@ -53,6 +54,7 @@ LOG_DIR = os.path.join(HERE, 'logs')
 NAME_AREA = (312, 296, 520, 318)        # the account name under "Play Now" (screen coords)
 NAME_MATCH = 0.9                        # same name ~1.0, different names <= 0.3 (measured)
 DAILY_HOURS = 10
+SAVE_HOURS_EVERY = 60                   # seconds; stopping the rotation loses at most this much
 GAP_SECONDS = (20, 90)                  # short pause between sessions
 SCRIPTS = {                             # script -> its presets file
     'AIO_Crafting.py': 'presets.json',
@@ -263,11 +265,12 @@ def play_again(name):
 
 def load_state(names):
     today = datetime.date.today().isoformat()
+    state = {}
     try:
-        with open(STATE) as f:
+        with patiently(lambda: open(STATE)) as f:
             state = json.load(f)
-    except Exception:
-        state = {}
+    except (FileNotFoundError, ValueError):         # any other error must not count as "no hours yet"
+        pass
     if not isinstance(state, dict) or state.get('date') != today:   # new day: fresh hours, nobody benched
         state = {'date': today, 'hours': {}, 'benched': {},
                  'next': state.get('next', 0) if isinstance(state, dict) else 0}
@@ -284,8 +287,53 @@ def load_state(names):
 
 
 def save_state(state):
-    with open(STATE, 'w') as f:
-        json.dump(state, f, indent=2)
+    """Raises OSError. Being stopped in the middle can't leave a damaged file."""
+    patiently(lambda: shared_presets.write_file(STATE, state))
+
+
+def patiently(action):
+    """Windows can lock a file for a moment (virus scanner, another program reading it)."""
+    for _ in range(10):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.2)
+    return action()
+
+
+class HoursCounter:
+    """`with HoursCounter(name):` adds the time spent inside to the account's hours of today,
+    every minute, so they are still there when the rotation is stopped or killed halfway.
+    After midnight only the new day's part counts for the new day."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __enter__(self):
+        self.counted = time.time()                  # everything up to here is saved
+        self.over = threading.Event()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def __exit__(self, *error):
+        self.over.set()
+        self.thread.join()
+        self._add()
+
+    def _loop(self):
+        while not self.over.wait(SAVE_HOURS_EVERY):
+            self._add()
+
+    def _add(self):
+        now = time.time()
+        try:
+            with FILES:
+                state = load_state([self.name])
+                state['hours'][self.name] += max(0.0, now - self.counted) / 3600
+                save_state(state)
+            self.counted = now
+        except OSError as error:                    # still in the next one
+            say(f"Couldn't save {self.name}'s hours: {error}")
 
 
 def session_result(since):
@@ -379,8 +427,9 @@ def run_session(account, hwnd, hours_left):
     # paused: it is stopped here, and the caller logs the account out.
     minutes = blackout.minutes_to_start(account['name']) - BLACKOUT_KILL
     try:
-        code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env,
-                               timeout=None if minutes == float('inf') else max(1, minutes * 60))
+        with HoursCounter(account['name']):
+            code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env,
+                                   timeout=None if minutes == float('inf') else max(1, minutes * 60))
         ending = f'script exited with code {code}'
     except subprocess.TimeoutExpired:
         ending = 'blackout: the script was still running, so it was stopped'
@@ -596,8 +645,7 @@ def run():
         TOTALS.show()
         stopped = reason.startswith('stopped by you')
         with FILES:
-            state = load_state(names)
-            state['hours'][name] += hours
+            state = load_state(names)                # its hours are in there already
             if not stopped and not reason.startswith(GOOD_ENDINGS):
                 state['benched'][name] = reason
                 say(f'{name} sits out the rest of today ({reason})')
