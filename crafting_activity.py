@@ -1,4 +1,10 @@
-"""One crafting trip: withdraw, use items on each other step by step, deposit."""
+"""One crafting trip: withdraw, use items on each other step by step, deposit.
+
+When a material runs out, the last ones are still used (a short trip). After that the bank slot
+decides: a placeholder, or nothing, ends it. If the next item has moved into the slot (oak logs after
+logs), it goes on with that one, unless nothing gets made of it on the first try."""
+import math
+
 import functions2 as f2
 from activity import Activity, Stop, UsedUp
 
@@ -16,17 +22,19 @@ class Crafting(Activity):
         self.per_trip = self.steps[0]['actions']
         self.break_places = {place: weight for place, weight in f2.BREAK_PLACES.items()
                              if settings['banking'] or place.startswith('batch')}
-        self.worked = None          # what the inventory looked like before a trip that worked
-        self.before = None          # and before this one
+        self.worked = None          # (inventory pictures, runs) before the last trip that worked
+        self.before = None          # the inventory before this one,
+        self.runs = []              # and its slots, split per material (f2.item_runs)
+        self.full = None            # the runs of a normal trip: where the preset's slots are
+        self.new_item = False       # another item moved into the last bank slot
         self.chosen = {}            # combine step -> f2.MAKE_MEMORY when its option was last made
 
     def finish_slot(self, step):
         """Which inventory slot to watch for 'batch finished' (it's processed last)."""
-        if self.settings['finish_watch'] == 'last':
+        watch = self.settings['finish_watch']
+        if watch == 'last' and not (self.settings['banking'] and f2.SHORT):
             return len(f2.inventory_spots) - 1          # slot 28 (index 27)
-        if self.settings['finish_watch'] == 'slot_b':
-            return max(step['b'])
-        return None
+        return None if watch == 'off' else max(step['b'])
 
     def make(self, step, number):
         """Wait for the make menu and answer it: space makes what was made last. A step with an option number
@@ -84,28 +92,81 @@ class Crafting(Activity):
         count = self.per_trip * len(self.settings['bank_slots'])
         return count if count == len(used) else None
 
-    def out_of_order(self):
-        """True if the materials aren't where they were on the last trip that worked. A few slots
-        may differ: the number on a stack changes every trip."""
+    def look(self):
+        """Compare the materials with those of the last trip that worked. Returns 'same', 'new item'
+        (only the last bank slot gives another one: its item ran out and the next one moved up) or
+        'different' (another order, or everything moved up)."""
         f2.ensure_inventory()
         self.before = f2.inventory_pictures()
-        return self.worked is not None and len(f2.changed_slots(self.worked, self.before) - self.keep) > 4
+        self.runs = f2.item_runs(self.before, [x for x in f2.occupied_slots() if x not in self.keep])
+        per_bank_slot = len(self.runs) == len(self.settings['bank_slots'])
+        if per_bank_slot and not f2.SHORT:
+            self.full = self.runs
+        if self.worked is None:
+            return 'same'
+        pictures, runs = self.worked
+        if not per_bank_slot or len(runs) != len(self.runs):
+            # Can't tell which slot is which. A few may differ: the number on a stack changes every trip
+            return 'different' if len(f2.changed_slots(pictures, self.before) - self.keep) > 4 else 'same'
+        other = [slot for slot, old, new in zip(self.settings['bank_slots'], runs, self.runs)
+                 if not f2.same_items(pictures, old, self.before, new)]
+        if not other:
+            return 'same'
+        return 'new item' if other == [max(self.settings['bank_slots'])] else 'different'
 
     def withdraw(self):
         """Take the materials out, in the right order. False if the game logged out."""
         for attempt in range(ORDER_TRIES):
             if not self.withdraw_once():
                 return False
-            if not self.out_of_order():
-                return True
+            found = self.look()
             if not f2.in_game():
                 return False
-            f2.say('The items are in a different order than before - putting them back'
+            self.new_item = found == 'new item'
+            if self.new_item:
+                f2.say('The next item has moved into the bank slot - trying that one')
+                f2.log_event('next_item')
+                self.chosen.clear()                      # its make menu may start on another option
+            if found != 'different':
+                return True
+            f2.say('The items are different than before, or in another order - putting them back'
                    + (' and trying again' if attempt < ORDER_TRIES - 1 else ''))
             f2.log_event('wrong_order', attempt + 1)
-        path = f2._save_unknown_screen('wrong_order')
-        raise UsedUp(f"the bank gives other items than before, or in another order (did something run out "
-                     f"or move in the bank?) - see {path}")
+        self.give_up(False, 'the bank gives other items than before, or in another order (did something '
+                            'run out or move in the bank?)')
+        return False
+
+    def plan(self):
+        """(steps, how many get made) for what's in the inventory. On a short trip there are fewer
+        of some materials, so the later ones are in lower slots than the preset says."""
+        if not (self.settings['banking'] and f2.SHORT):
+            return self.steps, self.per_trip
+        full = self.full
+        if full is None and self.full_trip():            # the first trip already is a short one
+            free = [x for x in range(len(f2.inventory_spots)) if x not in self.keep]
+            full = [free[i:i + self.per_trip] for i in range(0, self.full_trip(), self.per_trip)]
+        n = 0
+        if full and len(full) == len(self.runs):
+            n = min(min(self.per_trip, len(now) * self.per_trip // len(then)) for now, then in zip(self.runs, full))
+        if n == 0:
+            return self.steps, 0
+
+        def now_at(slots):
+            """Where the items of these slots of a normal trip are now, without those that are missing."""
+            out, last = [], []
+            for x in slots:
+                for now, then in zip(self.runs, full):
+                    if x in then:
+                        used = now[:math.ceil(n * len(then) / self.per_trip)]
+                        out += used[then.index(x):][:1]
+                        last = last or used
+                        break
+                else:
+                    out.append(x)                        # a tool
+            return out or last
+
+        return [dict(step, a=now_at(step['a']), b=now_at(step['b']),
+                     actions=math.ceil(step['actions'] * n / self.per_trip)) for step in self.steps], n
 
     def withdraw_once(self):
         if not f2.open_bank(self.bank_bgr):              # normally already open
@@ -156,18 +217,26 @@ class Crafting(Activity):
         if not self.check_safety_tile():
             return None
 
-        trip_ok = True
-        for i, step in enumerate(self.steps, start=1):
-            if self.run_step(step, i, drift=banking and i == len(self.steps)) == 'not_started':
+        steps, makes = self.plan()
+        trip_ok = makes > 0
+        for i, step in enumerate(steps if makes else [], start=1):
+            if self.run_step(step, i, drift=banking and i == len(steps)) == 'not_started':
                 # later steps need this one's result, so don't try them: bank and start over
                 f2.say(f'Step {i} never started - skipping the rest of this trip')
                 trip_ok = False
                 break
         if not f2.in_game():
             return None          # logged out: not a failed step, and not a whole batch either
-        if trip_ok:
-            self.worked = self.before
-        self.count_trip(trip_ok, 'a step')
+        if banking:
+            if trip_ok and self.new_item and self.nothing_made(self.before, makes):
+                trip_ok = False
+            if trip_ok:
+                self.worked = self.before, self.runs
+            elif self.new_item or f2.SHORT:
+                slot = max(self.settings['bank_slots'])
+                return self.give_up(self.new_item, f"nothing can be made of the item that's now in bank slot {slot}"
+                                    if self.new_item else 'nothing can be made of the last items')
+        self.count_trip(trip_ok, 'a step', makes)
 
         self.break_at('batch end')
         if banking:

@@ -35,6 +35,11 @@ class WrongSpellbook(UsedUp):
     """Its spell isn't in the spellbook the account is on: trying again won't help."""
 
 
+class NextItemNoGood(UsedUp):
+    """The material ran out and the item that moved into its bank slot can't be used: trying again
+    won't help."""
+
+
 class Activity:
     name = ''
     unit = 'made'
@@ -96,12 +101,29 @@ class Activity:
             raise Stop('safety tile missing (moved away?)')
         return True
 
-    def count_trip(self, ok, what):
+    def count_trip(self, ok, what, made=None):
+        """made: how many this trip made, if not per_trip."""
         self.failed = 0 if ok else self.failed + 1
         if self.failed >= self.MAX_FAILED:
             raise UsedUp(f'{self.MAX_FAILED} trips in a row where {what} never started')
         if ok:
-            self.made += self.per_trip
+            self.made += self.per_trip if made is None else made
+
+    def give_up(self, new_item, why):
+        """Nothing got made of the last few materials, or of the item that took their place in the
+        bank: put it back and stop, instead of trying it over and over."""
+        path = f2._save_unknown_screen('cannot_use')
+        if f2.open_bank(self.bank_bgr):
+            f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr)
+        if not f2.in_game():
+            return                          # trip() just tries again after that
+        raise (NextItemNoGood if new_item else UsedUp)(f'out of supplies: {why} - see {path}')
+
+    @staticmethod
+    def nothing_made(before, n):
+        """After a batch of n: True if the inventory still looks as it did before (one or two slots
+        can be a selected item)."""
+        return n > 2 and len(f2.changed_slots(before)) <= 2
 
     def not_emptied(self):
         """Why the run stops when deposit-all leaves items behind."""

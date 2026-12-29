@@ -75,7 +75,6 @@ if __name__ == "__main__":
     f2.start_real_clock()                    # hard stop on real time (game logs out at 6h)
     work.breaks = f2.BreakScheduler.from_settings(s)       # the trips take them, at different places
     f2.PROGRESS.begin(s['object_count'], t_end)
-    trips = math.ceil(s['object_count'] / work.per_trip)
     reason = 'finished'
 
     try:
@@ -83,7 +82,7 @@ if __name__ == "__main__":
             paused = f2.pause_point()            # Ctrl+Shift+P: you take over for a while
             if paused:
                 t_end += paused
-            if trips <= 0:
+            if work.made >= s['object_count']:
                 reason = 'all trips done'
                 break
             if time.time() >= t_end:
@@ -101,11 +100,9 @@ if __name__ == "__main__":
             t_end += work.take_waited()            # run time counts active time only
             if trip_ok is None:
                 continue                           # logged out: the top of the loop logs back in
-            if trip_ok:
-                trips -= 1
             log.end_trip()
             f2.PROGRESS.update(work.made, t_end)
-            f2.say(f'{trips} trips remaining')
+            f2.say(f"{max(0, math.ceil((s['object_count'] - work.made) / work.per_trip))} trips remaining")
     except Stop as stop:
         reason = str(stop)
     except KeyboardInterrupt:

@@ -15,7 +15,8 @@ class Processing(Activity):
         self.per_trip = settings['actions_per_trip']
         self.bank_stuck = 0
         self.before = None          # the inventory before processing: this trip's,
-        self.worked = None          # and that of the last trip that got made
+        self.worked = None          # and that of the last trip that got made, with its slots
+        self.actions = self.per_trip            # how many this trip makes
 
     def materials(self):
         """Inventory slots that still hold a material (not a locked tool, not made yet)."""
@@ -24,7 +25,7 @@ class Processing(Activity):
 
     def left(self):
         """How many are still to be made, or None if it takes several materials for one."""
-        return len(self.materials()) if len(self.slots) == self.per_trip else None
+        return len(self.materials()) if len(self.slots) == self.actions else None
 
     def process(self):
         s = self.settings
@@ -36,7 +37,7 @@ class Processing(Activity):
 
         # batches end early via the last-slot watch (finish_early)
         last = self.slots[-1]
-        return f2.wait_processing(s['actions_per_trip'] * s['ticks_per_action'] * f2.TICK,
+        return f2.wait_processing(self.actions * s['ticks_per_action'] * f2.TICK,
                                   drift_bgr=self.bank_bgr, slack=2, resume=self.resume,
                                   finish_slot=last if s['finish_early'] else None,
                                   start_slots=[0, 1, 2, 3], restart=self.resume,
@@ -56,10 +57,15 @@ class Processing(Activity):
     def other_item(self):
         """True if this trip's items look different from those of the last trip that worked.
         When a stack runs out, the next item in the bank can move into its place."""
-        if self.worked is None:
-            return False
-        different = f2.changed_slots(self.worked, self.before)
-        return len([x for x in self.slots if x in different]) > len(self.slots) / 2
+        return self.worked is not None and not f2.same_items(*self.worked, self.before, self.slots)
+
+    def count_actions(self):
+        """How many can be made of what's in the inventory: fewer than usual with the last materials."""
+        room = len(f2.inventory_spots) - len(self.keep)
+        each = max(1, room // self.per_trip)                # materials for one
+        if len(self.slots) >= each * self.per_trip or not (f2.SHORT or len(self.slots) > 1):
+            return self.per_trip                            # (one slot: a stack, or no way to tell)
+        return max(1, len(self.slots) // each)
 
     def withdraw(self):
         """Returns None if banking went fine, otherwise what went wrong."""
@@ -97,22 +103,28 @@ class Processing(Activity):
         self.before = f2.inventory_pictures()
         self.slots = ([x for x in f2.occupied_slots() if x not in self.keep]
                       or [len(f2.inventory_spots) - 1])
+        self.actions = self.count_actions()
+        new_item = self.other_item()
+        if new_item:
+            f2.say('The next item has moved into the bank slot - trying that one')
+            f2.log_event('next_item')
         if s['use_inv_slot']:
-            slot = f2.select_inv_item(s['inv_slots'], 'inv')
+            slot = f2.select_inv_item([x for x in s['inv_slots'] if x in self.slots] or self.slots, 'inv')
             f2.say(f'Selected inventory slot {slot}' if slot is not None
                    else 'Could not select an inventory item - the start check will redo it')
             f2.hwait(0.35, 0.35, lo=0.15, hi=1.2)
         ok = self.process() != 'not_started'
         if not f2.in_game():
             return None          # logged out: not a failed trip, and not a whole batch either
+        if ok and new_item and self.nothing_made(self.before, len(self.slots)):
+            ok = False
         if not ok:
             f2.say('Processing never started this trip')
-            if self.other_item():
-                path = f2._save_unknown_screen('other_item')
-                raise UsedUp(f"out of supplies: bank slot {s['bank_slot']} now gives a different "
-                             f"item than before - see {path}")
+            if new_item or f2.SHORT:
+                return self.give_up(new_item, f"bank slot {s['bank_slot']} now gives an item that can't be processed"
+                                    if new_item else f'nothing can be made of the last {len(self.slots)} items')
         else:
-            self.worked = self.before
-        self.count_trip(ok, 'processing')
+            self.worked = self.before, self.slots
+        self.count_trip(ok, 'processing', self.actions)
         self.break_at('batch end')
         return ok

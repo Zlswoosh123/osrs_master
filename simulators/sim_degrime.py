@@ -1,5 +1,6 @@
 """Pixel-level model of bank + spellbook for herb_clean.py. args: scenario seed hours
-scenarios: normal runes herbs unlocked leftover nospell nolevel logout. The same with hand in front
+scenarios: normal runes herbs unlocked leftover nospell nolevel logout junk (the herbs run out and
+an item that isn't a herb moves into their bank slot), food (the same, a click eats it), nextherb (another herb does). The same with hand in front
 (handnormal, handherbs, handnolevel, handlogout...) clicks the herbs; handlevel: level-ups on top of that,
 handlocked: with a locked item in slot 0. HAND_TIP=0: without RuneLite's mouse tooltip, which covers the
 herbs around the pointer."""
@@ -8,6 +9,7 @@ import numpy as np, cv2
 from PIL import Image, ImageGrab
 scen, seed, hours = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
 HAND=scen.startswith('hand'); scen=scen[4:] if HAND else scen
+NEXT={'junk':'junk','food':'junk','nextherb':'grimy2'}.get(scen)
 TIP=os.environ.get('HAND_TIP','1')!='0'
 from setup_paths import REPO as R, ASSETS, work_folder
 W=work_folder(f'degrime_{"hand"*HAND}{scen}_{seed}_{os.getpid()}')
@@ -33,7 +35,7 @@ if HAND:
     g.update(selected=None,auto=None,todo=[])
     if scen!='locked': g['inv']={}
 if scen=='runes': g['runes']=20
-if scen=='herbs': g['herbs']=27*12+9
+if NEXT or scen=='herbs': g['herbs']=27*12+9
 if scen=='unlocked': g['inv'][5]='rune'
 if scen=='leftover': g['inv'].update({1:'grimy',2:'clean'})
 if scen=='nospell': g['runes']=0
@@ -46,7 +48,8 @@ def im(p):
 def paste(d,s,x,y):
     h,w=s.shape[:2]; a=s[...,3:]>127; d[y:y+h,x:x+w]=np.where(a,s[...,:3],d[y:y+h,x:x+w])
 I=lambda n:im('images/'+n)
-SPR={'grimy':im(ASSETS+'grimy.png'),'clean':im(ASSETS+'clean.png'),'rune':im(ASSETS+'rune.png')}
+SPR={'grimy':im(ASSETS+'grimy.png'),'clean':im(ASSETS+'clean.png'),'rune':im(ASSETS+'rune.png'),'junk':im(ASSETS+'raw_salmon.png')}
+SPR['grimy2']=SPR['grimy'].copy(); SPR['grimy2'][...,0]+=(SPR['grimy2'][...,:3].max(2)>40).astype(np.uint8)*45; g['more']=40
 spells=im(ASSETS+'spells.png'); icon=I('empty_all_icon.PNG'); xbtn=I('bank_close_x.png'); wiki=I('ingame_wiki.png')
 sys.modules['pyautogui']=Any('pyautogui')
 import functions2 as f2
@@ -77,12 +80,12 @@ def frame():
             x={'1':154,'All':302}[g['q']]; d[607:634,x:x+32]=(20,20,130)
     cache[key]=d; return d
 def one(i):
-    if g['inv'].get(i)=='grimy': g['inv'][i]='clean'; st['cleaned']+=1
+    if g['inv'].get(i) in('grimy','grimy2'): g['inv'][i]='clean'; st['cleaned']+=1
 def tick_hand(now):
     for t,i in [x for x in g['todo'] if x[0]<=now]: one(i)
     g['todo']=[x for x in g['todo'] if x[0]>now]
     while g['auto'] and g['auto']<=now:               # the game goes on by itself, a herb per 2 ticks
-        i=next((i for i in range(28) if g['inv'].get(i)=='grimy'),None)
+        i=next((i for i in range(28) if g['inv'].get(i) in('grimy','grimy2')),None)
         if i is None: g['auto']=None; break
         one(i); st['by itself']+=1; g['auto']+=1.2
 def click_hand():
@@ -90,7 +93,8 @@ def click_hand():
     if k is None: st['gap clicks']+=1; g['selected']=None; return
     if rng.random()<.03: st['lost click']+=1; return
     if g['selected'] is not None: st['used a herb on another']+=1; g['selected']=None; return
-    if k!='grimy': st['selected '+k]+=1; g['selected']=i; return
+    if scen=='food' and k=='junk': st['eaten']+=1; del g['inv'][i]; return
+    if k not in('grimy','grimy2'): st['selected '+k]+=1; g['selected']=i; return
     st['herb clicks']+=1
     if scen=='nolevel': return
     at=clock[0]+rng.uniform(.05,.65); g['todo'].append((at,i)); g['auto']=at+1.2 if rng.random()<.8 else None
@@ -99,7 +103,7 @@ def tick():
     now=clock[0]
     if HAND: tick_hand(now)
     if g['cast'] and now>=g['cast']:
-        g['cast']=None; g['inv']={k:('clean' if v=='grimy' else v) for k,v in g['inv'].items()}
+        g['cast']=None; g['inv']={k:('clean' if v in('grimy','grimy2') else v) for k,v in g['inv'].items()}
     if g['open_at'] and now>=g['open_at']:
         g['open_at']=None; g['bank']=True
         if HAND: g.update(auto=None,todo=[])
@@ -122,7 +126,7 @@ def click():
         if inside(f2.special_spots['BANK_CLOSE_X'],3): g['bank']=False; return
         if inside(f2.special_spots['empty'],3):
             if rng.random()<.05: st['lost click']+=1; return
-            n=sum(v=='grimy' for v in g['inv'].values())
+            n=sum(v in('grimy','grimy2') for v in g['inv'].values())
             if n: st['deposited grimy']+=n
             st['deposited clean']+=sum(v=='clean' for v in g['inv'].values())
             keep={0,5} if scen=='unlocked' else set() if HAND and scen!='locked' else {0}
@@ -133,6 +137,10 @@ def click():
                 if g['q']!='All': viol['withdrew only 1']+=1
                 if i: viol['wrong bank slot']+=1; return
                 if rng.random()<.05: st['lost click']+=1; return
+                if NEXT and g['herbs']<=0:
+                    for k in range(28):
+                        if k not in g['inv'] and g['more']>0: g['inv'][k]=NEXT; g['more']-=NEXT=='grimy2'
+                    st['took '+NEXT]+=1; return
                 for k in range(28):
                     if k not in g['inv'] and g['herbs']>0: g['inv'][k]='wrong' if False else 'grimy'; g['herbs']-=1
                 return

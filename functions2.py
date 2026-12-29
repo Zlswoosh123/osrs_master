@@ -2990,13 +2990,12 @@ def set_withdraw_x(slot, amount):
 
 
 EXPECTED_ITEMS = None   # learned on the first good trip: how many slots a withdraw fills
+SHORT = False           # the last withdraw gave less than that, because a material is running out
 
 
 def _bank_counts(slots):
-    """The numbers on these bank stacks, {slot: (count, rounded) or None}. Only for the
-    dashboard: looks at the open bank without touching anything, and never stops a run."""
-    if LOG is None or LOG.reporter is None:
-        return {}
+    """The numbers on these bank stacks, {slot: (count, rounded) or None}. Looks at the open bank
+    without touching anything, and never stops a run."""
     try:
         import bank_counts
         return bank_counts.read_slots(slots, bank_spots)
@@ -3015,6 +3014,23 @@ def _inventory_ok(keep=()):
     count = filled()
     ok = count > 0 and (EXPECTED_ITEMS is None or count >= EXPECTED_ITEMS)
     return ok, count
+
+
+def _placeholders(slots, counts):
+    """The bank slots that show a 0: only a placeholder is left of the item. Looks twice."""
+    def zeros(found):
+        return [slot for slot in slots if found.get(slot) and found[slot][0] == 0]
+    if not zeros(counts):
+        return []
+    hwait(0.8, 0.35, lo=0.6, hi=2.0)
+    return zeros(_bank_counts(slots))
+
+
+def _runs_out(bank_slot_list, keep):
+    """After a withdraw that gave less than normal: True if every bank slot did give something. Then
+    no click got lost, there just wasn't more."""
+    filled = [x for x in occupied_slots() if x not in keep]
+    return len(item_runs(inventory_pictures(), filled)) == len(bank_slot_list)
 
 
 def ran_out(problem):
@@ -3041,10 +3057,13 @@ def _quantity_problem(name, habit_rate):
 def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amount=None, keep=(),
                        before_close=None, uses=None):
     """Withdraw, check the inventory (while the bank is still open), close the bank.
+    - A bank slot shows a 0 (a placeholder): stop, that material is used up.
     - Nothing arrived: click the bank slots once more, like noticing nothing came out.
-    - Some but fewer than a normal trip: deposit everything and withdraw again, up to twice
+    - Fewer than a normal trip, but something from every bank slot: that was the last of a
+      material. Go on with it, SHORT is True then.
+    - Fewer, and nothing from one of the slots: deposit everything and withdraw again, up to twice
       (a withdraw click that didn't take).
-    - Still nothing, or still short: keep a screenshot of the open bank and stop (a
+    - Still nothing, or nothing from one of them: keep a screenshot of the open bank and stop (a
       material ran out, bank scrolled...).
     - A deliberate unnoticed miss: realise it after closing, reopen, take it, close.
     The first good trip teaches it how many inventory slots a withdraw normally fills.
@@ -3055,7 +3074,26 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
     uses (optional): {bank slot: how many a trip uses up}, for the dashboard, when that isn't
     what it withdraws because some go back.
     Returns None if all went well, otherwise the reason to stop the run."""
-    global EXPECTED_ITEMS
+    global EXPECTED_ITEMS, SHORT
+    SHORT = False
+
+    def out_of_supplies(count, what):
+        path = _save_unknown_screen('withdraw_problem')
+        log_event('out_of_materials', count, path)
+        PROGRESS.bank_counts(stacks, uses or x_amount or EXPECTED_ITEMS or 1, taken=False)
+        close_bank(habit_rate)
+        return f'out of supplies: {what} - see {path}'
+
+    def short(ok, count):
+        """Not a normal trip, but the last items of a material: good enough."""
+        if ok or not count or not bank_is_open() or not _runs_out(bank_slot_list, keep):
+            return False
+        say(f'Only {count} items came out, a normal trip has {EXPECTED_ITEMS} - using up the last ones')
+        log_event('short_trip', count)
+        if x_amount:
+            NEED_WITHDRAW_X[0] = True      # or X was on a lower amount: set it again next time
+        return True
+
     if not bank_is_open():                 # bank slots are the game floor when it's closed
         say('Bank is not open - opening it before withdrawing')
         log_event('withdraw_bank_closed')
@@ -3067,6 +3105,9 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         close_bank(habit_rate)
         return f'{problem} - see {path}'
     stacks = _bank_counts(bank_slot_list)
+    empty = _placeholders(bank_slot_list, stacks)
+    if empty:
+        return out_of_supplies(0, f'nothing left in bank slot {", ".join(map(str, empty))}')
     if x_amount:                          # quantity X, and X = the amount (first trip / after a pause)
         if not ensure_x_mode(x_amount):
             return _quantity_problem('X', habit_rate)
@@ -3088,12 +3129,13 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
             if bank_is_open():
                 withdraw(bank_slot_list, allow_misses=False)
             ok, count = _inventory_ok(keep)
-        elif not ok and bank_is_open():
+        SHORT = short(ok, count)
+        if not ok and not SHORT and bank_is_open():
             # Some came out but not all: probably one withdraw click didn't take. Clicking
             # again would add more of what's already there, so put it all back and redo
             # the whole withdraw, up to twice. Still short after that = a material really ran out.
             for _ in range(2):
-                if ok or count == 0 or not bank_is_open():
+                if ok or SHORT or count == 0 or not bank_is_open():
                     break
                 say(f'Withdraw gave {count} items, a normal trip has {EXPECTED_ITEMS} - '
                     f'depositing and withdrawing again')
@@ -3103,16 +3145,12 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
                     ensure_bank_tab()
                     withdraw(bank_slot_list, allow_misses=False)
                     ok, count = _inventory_ok(keep)
-        if not ok:
-            path = _save_unknown_screen('withdraw_problem')
-            log_event('out_of_materials', count, path)
-            PROGRESS.bank_counts(stacks, uses or x_amount or EXPECTED_ITEMS or 1, taken=False)
-            close_bank(habit_rate)
-            if count == 0:
-                return f'out of supplies: the bank gave nothing - see {path}'
-            return (f'out of supplies: the bank gave {count} items, a normal trip has '
-                    f'{EXPECTED_ITEMS} - see {path}')
-        if EXPECTED_ITEMS is None and in_game():   # the login screen looks like a few items
+                    SHORT = short(ok, count)
+        if not ok and not SHORT:
+            return out_of_supplies(count, 'the bank gave nothing' if count == 0 else
+                                   f'the bank gave {count} items, a normal trip has {EXPECTED_ITEMS}')
+        # The login screen looks like a few items. More than before: the first trip was a short one
+        if not SHORT and (EXPECTED_ITEMS is None or count > EXPECTED_ITEMS) and in_game():
             EXPECTED_ITEMS = count
             say(f'A normal trip fills {count} inventory slots - will check this every trip')
         PROGRESS.bank_counts(stacks, uses or x_amount or max(1, count // max(1, len(bank_slot_list))))
@@ -3134,12 +3172,9 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
             log_event('withdraw_retry', count)
             withdraw(missed, allow_misses=False)
             ok, count = _inventory_ok(keep)
-        if not ok:
-            path = _save_unknown_screen('withdraw_problem')
-            log_event('out_of_materials', count, path)
-            close_bank(habit_rate)
-            PROGRESS.bank_counts(stacks, uses or x_amount or EXPECTED_ITEMS or 1, taken=False)
-            return f'out of supplies: the bank gave {count} items - see {path}'
+        SHORT = short(ok, count)
+        if not ok and not SHORT:
+            return out_of_supplies(count, f'the bank gave {count} items')
         PROGRESS.bank_counts(stacks, uses or x_amount or max(1, count // max(1, len(bank_slot_list))))
         if before_close is not None:
             before_close()
@@ -3357,6 +3392,47 @@ def changed_slots(before, now=None, pixel=SLOT_CHANGE_PIXEL, share=SLOT_CHANGE_S
         diff[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False
     return {i for i, (x1, x2, y1, y2) in enumerate(inventory_spots)
             if diff[int(y1) - top:int(y2) - top, int(x1) - left:int(x2) - left].mean() > share}
+
+
+SAME_ITEM_PIXEL = 8          # like SLOT_CHANGE_PIXEL, for telling two items apart
+
+
+def same_item(before, slot_a, now, slot_b):
+    """True if slot_a of one inventory_pictures() holds the same item as slot_b of another (or the
+    same) one. The game draws an item the same way in every slot: on your screenshots no pixel
+    differs by more than 8 between slots with the same item. Logs and oak logs have the same shape
+    and differ by 8 to 19 nearly everywhere, so SLOT_CHANGE_PIXEL would miss that."""
+    crops = []
+    for (img, left, top, px, py), slot in ((before, slot_a), (now, slot_b)):
+        seen = np.ones(img.shape[:2], bool)
+        seen[max(py - 2, 0):max(py + 24, 0), max(px - 2, 0):max(px + 16, 0)] = False      # the pointer
+        x1, x2, y1, y2 = (int(v) for v in inventory_spots[slot])
+        box = slice(y1 - top, y2 - top), slice(x1 - left, x2 - left)
+        crops.append((img[box], seen[box]))
+    (a, seen_a), (b, seen_b) = crops
+    return bool((((np.abs(a - b).max(axis=2) > SAME_ITEM_PIXEL) & seen_a & seen_b).mean()) <= SLOT_CHANGE_SHARE)
+
+
+def same_items(before, slots_a, now, slots_b):
+    """The same for two groups of slots, one kind of item in each: what most of them say (RuneLite's
+    text at the pointer can cover a few). A single slot each can be a stack: its number changes, so
+    that can't be told and counts as the same."""
+    if len(slots_a) == len(slots_b) == 1:
+        return True
+    pairs = list(zip(slots_a, slots_b))
+    return 2 * sum(same_item(before, a, now, b) for a, b in pairs) >= len(pairs)
+
+
+def item_runs(pictures, slots):
+    """These inventory slots, split where the next item is a different one: [[1, 2, 3], [4, 5]].
+    After a withdraw that's one run per bank slot, in the order they were clicked."""
+    runs = []
+    for slot in slots:
+        if runs and same_item(pictures, runs[-1][-1], pictures, slot):
+            runs[-1].append(slot)
+        else:
+            runs.append([slot])
+    return runs
 
 
 def started_watch(slots):

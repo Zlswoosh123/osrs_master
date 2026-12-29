@@ -4,6 +4,11 @@ scenarios: normal logout option optionkick runout allout leftover emptystart loc
 pie piemiss piemoved piestop: four ingredients; many misclicks; the bank's order changes after 10 min
 stop gemstop gemstopoften fishstop: level-ups interrupt (gem*: one tool on 27 items)
 swapxprompt optionxprompt: the bank asks for an amount when X is clicked. swapxdead: X can't be chosen
+end-<preset>-<material that runs out>-<then>: the last materials. preset (craft): fletch (locked knife, real
+  pictures of logs), two, pie; (process): cook; material: its bank slot 0-3; then: keep = a placeholder stays,
+  next = the next usable item moves up, junk = one that can't be used does, none = nothing left behind it.
+  Add -now: the bank moves items up while it's open (else once it closes), -num: draw the numbers on the
+  stacks, -kick: random logouts. Says how many were made of how many. `routine end-cook-0-junk` works too.
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
 import sys, os, json
@@ -45,11 +50,17 @@ if PIE:                                                   # four ingredients, th
     pie=dict(craft,bank_slots='0-3',steps=[dict(a='0-6',b='7-13',actions='7',ticks='2'),dict(a='7-13',b='14-20',actions='7',ticks='2'),dict(a='14-20',b='21-27',actions='7',ticks='2')])
     json.dump({'presets':{'craft':pie}},open(R+'/presets.json','w'))
 if 'gem' in SCEN: json.dump({'presets':{'craft':gems}},open(R+'/presets.json','w'))      # one tool on 27 items
+END=SCEN.split('-') if SCEN.startswith('end-') else None
+if END:
+    fletch=dict(gems,steps=[dict(a='0',b='1-27',actions='27',ticks='2',option='1')])
+    if END[1]=='pie': pies=dict(craft,bank_slots='0-3',finish_watch='Highest Slot B slot',steps=[dict(a=f'{7*i}-{7*i+6}',b=f'{7*i+7}-{7*i+13}',actions='7',ticks='2') for i in range(3)])
+    json.dump({'presets':{'craft':dict(fletch=fletch,two=craft,pie=pies).get(END[1],craft),'arrows':arrows}},open(R+'/presets.json','w'))
+    if END[1]=='cook' and MODE=='routine': json.dump({'presets':{'r':dict(steps=steps[:2],run_hours=H)}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
 TABS={1:[],2:['A','B'],3:['raw'],4:['shaft','head'],5:['gem','chisel'],6:['ruby'],7:['log','x','knife'],8:['grimy'],9:['rune'],10:['shell','fr1','fr2','fr3']}
-MAKES={('A','B'):'AB',('shaft','head'):'arrow',('chisel','gem'):'cut',('chisel','ruby'):'cutruby',('knife','log'):'bow',('shell','fr1'):'pie1',('pie1','fr2'):'pie2',('pie2','fr3'):'pie3'}
+MAKES={('iknife','logs'):'shaft',('iknife','oak'):'shaft',('A','B2'):'AB',('A','B'):'AB',('shaft','head'):'arrow',('chisel','gem'):'cut',('chisel','ruby'):'cutruby',('knife','log'):'bow',('shell','fr1'):'pie1',('pie1','fr2'):'pie2',('pie2','fr3'):'pie3'}
 A=ASSETS+'menu_'
 MENU={True:cv2.imread(A+'unlock.png'),False:cv2.imread(A+'lock.png')}
 # fish*: real pictures of raw / cooked / burnt fish (FISH=salmon|monkfish|...), which look much alike.
@@ -65,6 +76,8 @@ class G(Game):
             for k,f in dict(raw='raw_'+FISH,cooked=FISH,burnt='burnt').items(): s.spr[k]=im(f'{SPR}{f}.png')
         else: s.spr['burnt']=s.spr['cooked']
         for k in ('grimy','clean','rune'): s.spr[k]=im(f'{SPR}{k}.png')
+        for k,f in dict(logs='Logs',oak='Oak_logs',willow='Willow_logs',iknife='Knife').items(): s.spr[k]=wiki(f)
+        s.spr.update(raw2=dot((90,60,250)),B2=dot((10,120,250)),junk=dot((250,250,10)))
         s.magic=False; s.arceuus='wrong' not in SCEN and 'hand' not in SCEN and 'fix' not in SCEN; s.casting=False
         s.book=im(ASSETS+'spells.png')[...,:3]; s.book2=s.book.copy(); q=s.book2[8:36,8:34]; q[:]=s.book2[8,34]; paste(s.book2,im(f'{SPR}lumbridge_home.png'),10,12); s.book2[128:158,134:166]=s.book2[8,34]
         s.stock=collections.Counter({k:10**6 for t in TABS.values() for k in t})
@@ -94,12 +107,31 @@ class G(Game):
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
+        s.gone=[]; s.target=None
+        if END:
+            what,at,then=END[1],int(END[2]),END[3]; tab,per={'fletch':(5,27),'two':(2,14),'pie':(10,7),'cook':(3,28)}[what]
+            if what=='fletch': s.inv={0:'iknife'}; s.locked=(0,); TABS[5]=['logs']
+            t=TABS[tab]; short=t[at]; s.tabsel=tab if MODE!='routine' else 1
+            s.stock[short]=per*3+max(2,per//3); s.target=s.stock[short]; s.endtab=tab
+            if then in('next','junk'):
+                k='junk' if then=='junk' else dict(fletch='oak',two='B2',cook='raw2').get(what,'junk'); t.append(k); s.stock[k]=10**4 if then=='junk' else per+5
+                if then=='next' and (what,at) in(('fletch',0),('two',1),('cook',0)): s.target+=per+5
+            if 'kick' in END: s.kick=0.01
+    def move_up(s):
+        """Without placeholders, an emptied bank slot is taken by the next item."""
+        for k in s.gone:
+            t=TABS[s.endtab]
+            if k in t and not s.stock[k]: t.remove(k)
+        s.gone=[]
+    def tick(s):
+        super().tick()
+        if s.gone and (not s.bank or 'now' in END): s.move_up()
     def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1
     def spots(s):
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
-    def paint_key(s): return (bool(s.menu),tuple(s.stock.values()) if WATCH else 0,s.magic,s.arceuus,s.stock['rune']>0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
+    def paint_key(s): return (bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,s.stock['rune']>0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
     def frame(s):
         fresh=(len(s.cache)); d=super().frame()
         if s.magic and s.tab: s.magic=False
@@ -117,7 +149,7 @@ class G(Game):
             for i in range(1,11):
                 if i!=s.tabsel and i in TABS: x=74+i*40; d[103,x:x+40]=130; d[104,x:x+40]=20
                 elif i!=s.tabsel: d[103,74+i*40:114+i*40]=130; d[104,74+i*40:114+i*40]=20
-            if WATCH:                                # the numbers on the stacks
+            if WATCH or END and 'num' in END:        # the numbers on the stacks
                 for i,k in enumerate(TABS.get(s.tabsel,[])):
                     n=s.stock[k]; x1,_,y1,_=game.f2.bank_spots[i]; q=(str(n),(0,255,255)) if n<10**5 else (f'{n//1000}K',(255,255,255)) if n<10**7 else (f'{n//10**6}M',(128,255,0))
                     if n!=1: s.stack(d,q[0],x1-4,y1-5,q[1] if n else (26,160,165))
@@ -170,6 +202,7 @@ class G(Game):
             if n=='bank': s.bank=True
             elif 'inv' in SCEN and s.inv.get(sel)!='raw': s.bad['nothing raw used on the fire']+=sel is not None
             elif 'raw' in s.inv.values(): s.menu=('raw',)
+            elif 'raw2' in s.inv.values(): s.menu=('raw2',)
         s.after(2.4 if n=='fire' else 2,arrive)
     def on_slot(s,i):
         k=s.inv.get(i)
@@ -211,22 +244,24 @@ class G(Game):
                 if s.job!=j or not s.logged or s.bank: return
                 at=[next((i for i in range(28) if s.inv.get(i)==p),None) for p in m]
                 if None in at: return
-                out=('burnt' if 'fish' in SCEN and s.rng.random()<.1 else 'cooked') if m==('raw',) else MAKES[m]
-                if m[0] in('chisel','knife'): s.inv[at[1]]=out
+                out=('burnt' if 'fish' in SCEN and s.rng.random()<.1 else 'cooked') if m in(('raw',),('raw2',)) else MAKES[m]
+                if m[0] in('chisel','knife','iknife'): s.inv[at[1]]=out
                 else:
                     for i in at: del s.inv[i]
                     s.inv[at[-1]]=out
-                s.st['made '+out]+=1; s.after(2.4 if m==('raw',) else 1.2,one)
+                s.st['made '+out]+=1; s.after(2.4 if m[0] in('raw','raw2') else 1.2,one)
                 if 'stop' in SCEN and s.rng.random()<(.1 if 'often' in SCEN else .03): s.job+=1; s.dialog=True; s.pages=s.rng.choice((1,1,2)); s.st['level-ups']+=1
             s.after(1.2,one)
     def on_deposit(s):
         for i,k in list(s.inv.items()):
             if i in s.locked: continue
             s.stock[k]+=1; del s.inv[i]
+            if END and k not in TABS[s.endtab] and s.tabsel==s.endtab: TABS[s.endtab].append(k)
     def on_bank_slot(s,i):
         if 'moved' in SCEN and clock[0]-s.t0>600 and TABS[10][0]=='shell': TABS[10]=['fr1','shell','fr2','fr3']     # the bank's order changes
         t=TABS[s.tabsel]
         if 'shift' in SCEN and t==['raw'] and s.stock['raw']<28: s.stock['raw']=0; t=['cooked']
+        if END and i>=len(t): return
         if i>=len(t): s.bad['empty bank slot %d in tab %d'%(i,s.tabsel)]+=1; return
         if t[i]=='rune':
             if s.q!='All': s.bad['took one rune']+=1
@@ -234,6 +269,7 @@ class G(Game):
             return
         n={'X':s.xamt,'All':28,'1':1}[s.q]
         while n and len(s.inv)<28 and s.stock[t[i]]>0: s.fill(t[i],1); s.stock[t[i]]-=1; n-=1
+        if END and not s.stock[t[i]] and END[3]!='keep' and s.tabsel==s.endtab: s.gone.append(t[i])
 g=G(SEED,MODE+'_'+SCEN,HOURS)
 if WATCH:
     import run_report, base64
@@ -274,6 +310,7 @@ if 'fix' in SCEN:
         return 0
     g.f2.pause_point=pause
 g.go(); print('   ends with',g.inv.get(0),'locked',g.locked,'tools banked',g.stock['chisel'],g.stock['knife'])
+if g.target is not None: print('   END made',sum(n for k,n in g.st.items() if k in('made shaft','made AB','made pie3','made cooked')),'of',g.target,'| still in the inventory:',len(g.inv)-len(g.locked),'| dashboard:',g.f2.PROGRESS.left_out)
 if HERB: print('   dashboard:',g.f2.PROGRESS.left_out)
 
 if WATCH:

@@ -27,7 +27,7 @@ import time
 import functions2 as f2
 import routine_box
 import travel
-from activity import Stop, ToolGone, UsedUp, WrongSpellbook
+from activity import NextItemNoGood, Stop, ToolGone, UsedUp, WrongSpellbook
 from crafting_activity import Crafting
 from gathering_activity import Gathering, visible
 from herb_activity import HerbCleaning
@@ -287,7 +287,7 @@ def run(steps, tools, settings, log):
             if isinstance(why, ToolGone):
                 tools.held = None
             step.not_ready = isinstance(why, WrongSpellbook)
-            step.cannot_go_on(str(why), for_good=step.not_ready)
+            step.cannot_go_on(str(why), for_good=isinstance(why, (WrongSpellbook, NextItemNoGood)))
             continue
         add_time(step.work.take_waited())
         if made is None:                     # not done yet, or logged out: the top logs back in

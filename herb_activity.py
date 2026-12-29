@@ -28,6 +28,9 @@ class HerbCleaning(Activity):
         super().__init__(settings, 'PINK', settings['keep_slots'] if keep is None else keep)
         self.before = None          # the inventory with the grimy herbs
         self.slots = []             # where they are
+        self.withdrawn = None       # (inventory_pictures(), slots) just after this trip's withdraw,
+        self.worked = None          # and that of the last trip that got cleaned
+        self.new_item = False       # the herbs ran out, and the next item moved into the bank slot
         self.by_hand = settings['by_hand']      # click the herbs instead of casting Degrime
 
     def not_ready(self):
@@ -43,6 +46,20 @@ class HerbCleaning(Activity):
         """Bank still open, herbs withdrawn: keep a picture to compare with after the cast."""
         self.slots = [x for x in f2.occupied_slots() if x not in self.keep]
         self.before = f2._inventory_shot()[0]
+        self.withdrawn = f2.inventory_pictures(), self.slots
+        self.new_item = bool(self.worked and self.slots
+                             and not f2.same_items(*self.worked, *self.withdrawn))
+        if self.new_item:
+            f2.say('The next item has moved into the bank slot - trying that one')
+            f2.log_event('next_item')
+
+    def still_grimy(self, why):
+        """Give up: nothing changed. An item that isn't a herb goes back into the bank."""
+        if self.new_item:
+            self.give_up(True, f"bank slot {self.settings['bank_slot']} now gives an item that can't be cleaned")
+            raise Stop('logged out')                     # trip() just tries again after that
+        path = f2._save_unknown_screen('still_grimy')
+        raise UsedUp(f'{why} (Herblore level, wrong item?) - see {path}')
 
     def herbs_cleaned(self):
         """True if the herbs look different from when they were withdrawn. The spell cleans
@@ -81,6 +98,20 @@ class HerbCleaning(Activity):
         changed = len(self.slots) - len(self.grimy())        # a few may just be under RuneLite's text
         return changed < clicked / 2 or not f2.in_game()
 
+    def try_two(self):
+        """Another item than before: click only two, as it may be food, say. Returns the slots still to
+        clean if it's a herb, else gives up."""
+        f2.click_slots(self.slots[:2])
+        f2.drift_toward_color(self.bank_bgr)
+        f2.wait_for(lambda: len(self.grimy()) < len(self.slots), timeout=2.5, poll=(0.2, 0.4))
+        if not f2.in_game():
+            raise Stop('logged out')                     # trip() just tries again after that
+        f2.clear_selection()
+        left = self.grimy()
+        if len(left) == len(self.slots) or set(self.slots) - set(f2.occupied_slots()):     # nothing, or eaten
+            self.still_grimy('not a herb')
+        return left
+
     def clean_by_hand(self):
         """Click the herbs until they are clean, ending with the bank open. Returns how many are.
         It clicks all of them and only then looks which ones it missed: during the clicking, the
@@ -91,6 +122,8 @@ class HerbCleaning(Activity):
             raise Stop('the inventory did not open')
         self.before = self.steady_picture()
         left = self.slots
+        if self.new_item:
+            left = self.try_two()
         if self.break_due('batch start'):
             left = self.break_partway()
         for attempt in range(MAX_PASSES):
@@ -109,9 +142,8 @@ class HerbCleaning(Activity):
                 f2.hwait(0.6, 0.35, lo=0.3, hi=1.5)
         cleaned = len(self.slots) - len(left)
         if cleaned <= len(self.slots) / 2:
-            path = f2._save_unknown_screen('still_grimy')
-            raise UsedUp(f'{len(left)} of {len(self.slots)} herbs still grimy after clicking them '
-                         f'{MAX_PASSES} times (Herblore level, wrong item?) - see {path}')
+            self.still_grimy(f'{len(left)} of {len(self.slots)} herbs still grimy after clicking them '
+                             f'{MAX_PASSES} times')
         if not f2.lapse(typical=6, hi=20):
             f2.hwait(0.45, 0.4, lo=0.2, hi=1.5)
         self.break_at('batch end')
@@ -154,8 +186,7 @@ class HerbCleaning(Activity):
             if attempt < MAX_CASTS - 1:
                 f2.close_bank()
                 f2.hwait(0.6, 0.35, lo=0.3, hi=1.5)
-        path = f2._save_unknown_screen('still_grimy')
-        raise UsedUp(f'herbs still grimy after {MAX_CASTS} casts (Herblore level, wrong item?) - see {path}')
+        self.still_grimy(f'herbs still grimy after {MAX_CASTS} casts')
 
     def empty_inventory(self):
         """Bank open: deposit everything but the locked slots."""
@@ -186,6 +217,7 @@ class HerbCleaning(Activity):
         if not self.check_safety_tile():
             return None
         self.made += self.clean_by_hand() if self.by_hand else self.clean_by_spell()
+        self.worked = self.withdrawn
         self.empty_inventory()
         self.break_at('bank')
         return True
