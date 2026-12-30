@@ -131,7 +131,8 @@ def parse_values(values):
     if not steps:
         raise ValueError("Fill in at least one combine step.")
 
-    banking = values["banking"]
+    bank_once = values["bank_once"]
+    banking = values["banking"] or bank_once        # the stacks come out of the bank too
     bank_slots = []
     if banking:
         try:
@@ -147,18 +148,12 @@ def parse_values(values):
     if len(keep_slots) > 27:
         raise ValueError("Leave at least one inventory slot free for materials.")
 
-    bank_once = values["bank_once"]
     if bank_once:
-        if not banking:
-            raise ValueError('"Take whole stacks out once" gets them from the bank, so tick "Banking?" too.')
-        if len(steps) != 1 or len(bank_slots) != 2:
-            raise ValueError('"Take whole stacks out once" needs exactly one combine step and two bank slots, '
-                             'like 0,1 (the tips and the bolts).')
-        lands = [x for x in range(28) if x not in keep_slots][:2]
-        if sorted(steps[0]["a"] + steps[0]["b"]) != lands:
-            raise ValueError(f"The two stacks will land in inventory slots {lands[0]} and {lands[1]}, so use those "
-                             f"as Slot A and Slot B"
-                             + (" (or clear Locked slots, if nothing is locked)." if keep_slots else "."))
+        if len(steps) != 1 or len(steps[0]["a"]) != 1 or len(steps[0]["b"]) != 1 or len(bank_slots) != 2:
+            raise ValueError('"Take whole stacks out once" needs exactly one combine step, with one slot each for '
+                             'Slot A and Slot B, and two bank slots to withdraw, like 0,1 (the tips and the bolts).')
+        # The stacks go there, so no tool does. What's really locked is read off the game.
+        keep_slots = [x for x in keep_slots if x not in steps[0]["a"] + steps[0]["b"]]
 
     try:
         run_hours = parse_hours(values["run_hours"])
@@ -344,7 +339,7 @@ def get_user_inputs():
     ).grid(row=4, column=1, sticky="e", pady=3)
     checks = ttk.Frame(bank_frame)
     checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=2)
-    ttk.Checkbutton(checks, text="Banking?", variable=form["banking"]).pack(side="left", padx=(0, 16))
+    ttk.Checkbutton(checks, text="Bank after every batch", variable=form["banking"]).pack(side="left", padx=(0, 16))
     ttk.Checkbutton(checks, text="Take whole stacks out once (bolts, arrows; 1 object = 1 set)",
                     variable=form["bank_once"]).pack(side="left")
 

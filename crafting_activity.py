@@ -52,6 +52,17 @@ class Crafting(Activity):
         if self.out and f2.in_game() and f2.open_bank(self.bank_bgr):
             self.out = not f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr)
 
+    def find_room(self):
+        """bank_once, with the bank open: which slots are really locked, and so where the stacks will
+        land: in the first two others. Another step of a routine may have left its tool."""
+        locked, items = set(f2.locked_slots()), set(f2.occupied_slots())
+        f2.EMPTY_LOCKS.update(locked - items)            # something can land there, then it gets unlocked
+        self.keep = (locked & items) - f2.EMPTY_LOCKS
+        self.stacks = [x for x in range(len(f2.inventory_spots)) if x not in self.keep][:2]
+        step = self.settings['steps'][0]
+        a, b = self.stacks if step['a'] < step['b'] else self.stacks[::-1]
+        self.steps = [dict(step, a=[a], b=[b])]
+
     def used(self):
         """How many of each stack this batch used up so far, by their numbers, or None if they
         can't be read. Also finds out how many go in one action."""
@@ -259,6 +270,8 @@ class Crafting(Activity):
             if not f2.in_game():
                 return False
             raise Stop('bank did not open')
+        if self.once:
+            self.find_room()
         # Leftovers (e.g. starting from the login screen after an earlier run, or a
         # trip that ended early): put them back first, like every trip's end does
         leftovers = [x for x in f2.occupied_slots() if x not in self.keep]

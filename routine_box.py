@@ -63,7 +63,8 @@ def parse_step(number, raw, step_presets):
         raise ValueError(f'{where} ({raw["preset"]}): {error}')
     if kind == "Crafting":
         if not settings["banking"]:
-            raise ValueError(f'{where} ({raw["preset"]}): banking is off in this preset.')
+            raise ValueError(f'{where} ({raw["preset"]}): it never uses the bank. In AIO_Crafting, '
+                             'tick "Bank after every batch" or "Take whole stacks out once" in this preset.')
         if max(settings["bank_slots"]) > 3:
             raise ValueError(f'{where} ({raw["preset"]}): only bank slots 0-3 can be used.')
     if kind == "Gathering":
@@ -127,6 +128,8 @@ def slots_used(step):
     s = step["settings"]
     if step["kind"] in ("Gathering", "Herb cleaning"):
         return set()                    # fills whatever is free
+    if s.get("bank_once"):
+        return set()                    # so do two whole stacks
     if step["kind"] == "Crafting":
         return {slot for combine in s["steps"] for slot in combine["a"] + combine["b"]}
     return set(s["inv_slots"]) if s["use_inv_slot"] else set()

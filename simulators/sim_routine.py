@@ -11,6 +11,7 @@ end-<preset>-<material that runs out>-<then>: the last materials. preset (craft)
   stacks, -kick: random logouts. Says how many were made of how many. `routine end-cook-0-junk` works too.
 stack*: tips on bolts, both stacks taken out once (bank_once). stackheld: starts with them in the inventory.
   stackout: the tips run out, a placeholder stays; stacknext / stackjunk: other tips / something useless move up.
+  routine: stacktool: a step before it swaps its own tool in and out. stackkeep: a step's locked tool stays in slot 0.
   Add kick (logouts), stop (level-ups), slow (3 ticks instead of 2), blind (the numbers can't be read).
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
@@ -54,9 +55,10 @@ if PIE:                                                   # four ingredients, th
     json.dump({'presets':{'craft':pie}},open(R+'/presets.json','w'))
 STACK=SCEN.startswith('stack')
 if STACK:
-    tip=dict(craft,steps=[dict(a='0',b='1',actions='10',ticks='2')],bank_once=True)
-    json.dump({'presets':{'craft':tip,'arrows':arrows}},open(R+'/presets.json','w'))
-    if MODE=='routine': json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 9',minutes='5-8',count=''),steps[0]],run_hours=H)}},open(R+'/routine_presets.json','w'))
+    tip=dict(craft,steps=[dict(a='0',b='1',actions='10',ticks='2')],bank_once=True,banking=False,keep_slots='0')      # as Zac filled it in
+    json.dump({'presets':{'craft':tip,'arrows':arrows,'gems':gems,'gems2':gems2}},open(R+'/presets.json','w'))
+    if MODE=='routine': json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 9',minutes='5-8',count=''),
+        *([dict(preset='Crafting: gems2',tab='Tab 4',minutes='5',count='',tool_slots='1')] if 'tool' in SCEN else [dict(preset='Crafting: gems',tab='Tab 4',minutes='5',count='')] if 'keep' in SCEN else []),steps[0]],run_hours=H)}},open(R+'/routine_presets.json','w'))
 if 'gem' in SCEN: json.dump({'presets':{'craft':gems}},open(R+'/presets.json','w'))      # one tool on 27 items
 END=SCEN.split('-') if SCEN.startswith('end-') else None
 if END:
@@ -120,6 +122,7 @@ class G(Game):
             few=any(x in n for x in ('out','next','junk')); s.stock['tips'],s.stock['bolts'],s.stock['tipped'],s.stock['tips2']=2345 if few else 18168,41924,100,1007
             s.tabsel=10 if MODE=='craft' else 1; s.kick=0.01 if 'kick' in n else 0; s.q='X'
             if 'held' in n: s.inv={0:'tips',1:'bolts',2:'tipped'}; s.qty={i:s.stock[k] for i,k in s.inv.items()}; s.stock['tips']=s.stock['bolts']=s.stock['tipped']=0
+        if STACK and 'keep' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,)
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
