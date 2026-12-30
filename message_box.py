@@ -31,6 +31,7 @@ DEFAULTS = {
     "keep_slots": "",         # locked slots, e.g. a knife; blank = deposit everything
     "bank_color": "PINK",
     "banking": True,
+    "bank_once": False,       # stacks: take everything out once, no bank between batches
     "finish_watch": "Last inventory slot (28)",
     "object_count": "",
     "run_hours": "1-5.5",
@@ -146,6 +147,19 @@ def parse_values(values):
     if len(keep_slots) > 27:
         raise ValueError("Leave at least one inventory slot free for materials.")
 
+    bank_once = values["bank_once"]
+    if bank_once:
+        if not banking:
+            raise ValueError('"Take whole stacks out once" gets them from the bank, so tick "Banking?" too.')
+        if len(steps) != 1 or len(bank_slots) != 2:
+            raise ValueError('"Take whole stacks out once" needs exactly one combine step and two bank slots, '
+                             'like 0,1 (the tips and the bolts).')
+        lands = [x for x in range(28) if x not in keep_slots][:2]
+        if sorted(steps[0]["a"] + steps[0]["b"]) != lands:
+            raise ValueError(f"The two stacks will land in inventory slots {lands[0]} and {lands[1]}, so use those "
+                             f"as Slot A and Slot B"
+                             + (" (or clear Locked slots, if nothing is locked)." if keep_slots else "."))
+
     try:
         run_hours = parse_hours(values["run_hours"])
     except ValueError:
@@ -169,6 +183,7 @@ def parse_values(values):
         "keep_slots": keep_slots,
         "bank_color": values["bank_color"],
         "banking": banking,
+        "bank_once": bank_once,
         "finish_watch": FINISH_WATCH_OPTIONS[values["finish_watch"]],
         "object_count": parse_count(values["object_count"], "How many objects"),
         "run_hours": run_hours,
@@ -193,6 +208,7 @@ def get_user_inputs():
         "keep_slots": tk.StringVar(),
         "bank_color": tk.StringVar(),
         "banking": tk.BooleanVar(),
+        "bank_once": tk.BooleanVar(),
         "finish_watch": tk.StringVar(),
         "object_count": tk.StringVar(),
         "run_hours": tk.StringVar(),
@@ -326,9 +342,11 @@ def get_user_inputs():
         bank_frame, textvariable=form["safety_color"], values=["(none)"] + COLOR_OPTIONS,
         state="readonly", width=8,
     ).grid(row=4, column=1, sticky="e", pady=3)
-    ttk.Checkbutton(bank_frame, text="Banking?", variable=form["banking"]).grid(
-        row=3, column=0, sticky="w", pady=2
-    )
+    checks = ttk.Frame(bank_frame)
+    checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=2)
+    ttk.Checkbutton(checks, text="Banking?", variable=form["banking"]).pack(side="left", padx=(0, 16))
+    ttk.Checkbutton(checks, text="Take whole stacks out once (bolts, arrows; 1 object = 1 set)",
+                    variable=form["bank_once"]).pack(side="left")
 
     # Grand Exchange checks during breaks
     ge_frame = make_section("Grand Exchange (during breaks)")

@@ -2,8 +2,13 @@
 
 When a material runs out, the last ones are still used (a short trip). After that the bank slot
 decides: a placeholder, or nothing, ends it. If the next item has moved into the slot (oak logs after
-logs), it goes on with that one, unless nothing gets made of it on the first try."""
+logs), it goes on with that one, unless nothing gets made of it on the first try.
+
+bank_once, for things that stack (tips on bolts): both stacks come out whole, and it makes batch
+after batch without the bank until one of them is used up. The numbers on the stacks tell how
+far it is."""
 import math
+import time
 
 import functions2 as f2
 from activity import Activity, Stop, UsedUp
@@ -28,9 +33,79 @@ class Crafting(Activity):
         self.full = None            # the runs of a normal trip: where the preset's slots are
         self.new_item = False       # another item moved into the last bank slot
         self.chosen = {}            # combine step -> f2.MAKE_MEMORY when its option was last made
+        self.once = settings['bank_once']
+        if self.once:
+            self.break_places = {place: weight for place, weight in f2.BREAK_PLACES.items()
+                                 if place.startswith('batch')}
+        self.stacks = [settings['steps'][0]['a'][0], settings['steps'][0]['b'][0]]      # their inventory slots
+        self.out = False            # the stacks are in the inventory
+        self.refilled = False       # they ran out and the bank gave something again
+        self.per_set = None         # how many of a stack one action uses (10 for bolts), once seen
+        self.at_start = {}          # the numbers on the stacks before this batch,
+        self.last_seen = {}         # and when last looked at
+
+    def begin(self):
+        self.out = self.refilled = False                 # routine.py banked everything in between
+
+    def finish(self):
+        """The run is over: put what's left of the stacks back in the bank."""
+        if self.out and f2.in_game() and f2.open_bank(self.bank_bgr):
+            self.out = not f2.deposit_all(keep=self.keep, bank_bgr=self.bank_bgr)
+
+    def used(self):
+        """How many of each stack this batch used up so far, by their numbers, or None if they
+        can't be read. Also finds out how many go in one action."""
+        now = f2.inventory_counts(self.stacks)
+        there = self.stacks_there()
+        if not there:                                    # one is gone: that was the last of it
+            gone = [x for x in self.stacks if x in self.at_start and x not in f2.occupied_slots()]
+            if gone:
+                return min(self.at_start[x] for x in gone)
+        result = None
+        for slot, count in now.items():
+            step = self.last_seen.get(slot, count) - count
+            if there and 0 < step <= 40:                 # the smallest one seen is a single action
+                self.per_set = min(self.per_set or step, step)
+            self.last_seen[slot] = count
+            used = self.at_start.get(slot, -1) - count
+            if result is None and 0 <= used <= 40 * self.per_trip:     # else something hid a digit
+                result = used
+        return result
+
+    def stacks_there(self):
+        """Are both stacks still in the inventory? Looks twice before saying no."""
+        if set(self.stacks) <= set(f2.occupied_slots()):
+            return True
+        time.sleep(0.3)
+        return set(self.stacks) <= set(f2.occupied_slots())
+
+    def sets_made(self):
+        """How many actions this batch did so far, or None if that can't be read."""
+        used = self.used()
+        if used == 0:
+            return 0
+        return math.ceil(used / self.per_set) if used and self.per_set else None
+
+    def batch_done(self):
+        """Everything of this batch made, or a stack used up?"""
+        made = self.sets_made()
+        return made is not None and made >= self.per_trip or not self.stacks_there()
+
+    def stack_watch(self, slots):
+        """Like f2.started_watch, but goes by the numbers on the stacks when they can be read."""
+        looks_different = f2.started_watch(set(slots) | set(f2.occupied_slots()))
+
+        def started():
+            different = looks_different()
+            used = self.used()
+            return different if used is None else used > 0
+
+        return started
 
     def finish_slot(self, step):
         """Which inventory slot to watch for 'batch finished' (it's processed last)."""
+        if self.once:
+            return None                                  # batch_done() tells
         watch = self.settings['finish_watch']
         if watch == 'last' and not (self.settings['banking'] and f2.SHORT):
             return len(f2.inventory_spots) - 1          # slot 28 (index 27)
@@ -57,7 +132,12 @@ class Crafting(Activity):
             return [x for x in f2.occupied_slots() if x in slots and x not in made]
 
         def left():
-            """How many are still to be made. None for stacks, where every slot changes each time."""
+            """How many are still to be made. None if the slots can't tell (stacks change every time)."""
+            if self.once:
+                made = self.sets_made()
+                if not self.stacks_there():
+                    return 0
+                return None if made is None else max(0, step['actions'] - made)
             if len(step['b']) != step['actions'] and len(step['a']) != step['actions']:
                 return None
             return len(unused(step['b'] if len(step['b']) == step['actions'] else step['a']))
@@ -76,7 +156,11 @@ class Crafting(Activity):
         # them changes within about two actions, nothing is being made.
         first_slots = [min(step['a']), min(step['a']) + 1,
                        min(step['b']), min(step['b']) + 1, min(step['b']) + 2]
-        result = f2.wait_processing(step['actions'] * step['ticks'] * f2.TICK,
+        expected = step['actions'] * step['ticks'] * f2.TICK
+        # Stacks: their numbers say when it's done, the time only counts if they can't be read
+        stacks = dict(done_check=self.batch_done, start_watch=self.stack_watch, confirm_quiet=False,
+                      slack=expected / 2 if self.at_start else 1.5) if self.once else {}
+        result = f2.wait_processing(expected, **stacks,
                                     drift_bgr=self.bank_bgr if drift else None, resume=go_on,
                                     finish_slot=self.finish_slot(step),
                                     start_slots=first_slots, restart=go_on,
@@ -88,6 +172,8 @@ class Crafting(Activity):
 
     def full_trip(self):
         """How many slots a withdraw should fill, or None if the preset doesn't tell (stacks)."""
+        if self.once:
+            return len(self.settings['bank_slots'])
         used = {x for step in self.steps for x in step['a'] + step['b']} - self.keep
         count = self.per_trip * len(self.settings['bank_slots'])
         return count if count == len(used) else None
@@ -186,8 +272,10 @@ class Crafting(Activity):
         if f2.EXPECTED_ITEMS is None:
             f2.EXPECTED_ITEMS = self.full_trip()         # so the first trip is checked too
         problem = f2.withdraw_and_close(self.settings['bank_slots'], self.bank_bgr,
-                                        x_amount=self.per_trip,      # X = items per slot
-                                        keep=self.keep)
+                                        x_amount=None if self.once else self.per_trip,      # X = items per slot
+                                        keep=self.keep,
+                                        uses=dict.fromkeys(self.settings['bank_slots'], self.batch_uses())
+                                        if self.once else None)
         if problem:
             if not f2.in_game():
                 return False
@@ -206,7 +294,53 @@ class Crafting(Activity):
             raise Stop(self.not_emptied())
         return True
 
+    def batch_uses(self):
+        """How many of each stack one batch takes."""
+        return self.per_trip * (self.per_set or 10)
+
+    def batch(self, log):
+        """bank_once: one batch from the stacks in the inventory. Goes to the bank only when one is gone."""
+        log.start_trip()
+        f2.ensure_inventory()
+        if not f2.in_game():
+            return None
+        if not (self.out and self.stacks_there()):
+            if not f2.in_game():                         # the login screen has no stacks either
+                return None
+            if self.out:
+                f2.say('A stack is used up - looking in the bank for more')
+            again, self.out = self.out, True
+            if not self.withdraw_once():
+                self.out = again
+                return None
+            self.refilled = again and self.made > 0
+        if not self.check_safety_tile():
+            return None
+
+        self.at_start = f2.inventory_counts(self.stacks)
+        self.last_seen = dict(self.at_start)
+        if self.at_start:
+            f2.PROGRESS.bank_counts({bank: (self.at_start[slot], False) if slot in self.at_start else None
+                                     for bank, slot in zip(self.settings['bank_slots'], sorted(self.stacks))},
+                                    self.batch_uses())
+        trip_ok = self.run_step(self.steps[0], 1, drift=False) != 'not_started'
+        if not f2.in_game():
+            return None
+        if not trip_ok:
+            if self.refilled:                            # something else moved into the bank slot
+                self.out = False
+                return self.give_up(True, "nothing can be made of what's in the bank slots now")
+            self.out = False                             # put it all back and start over
+        else:
+            self.refilled = False
+        made = self.sets_made()
+        self.count_trip(trip_ok, 'a step', self.per_trip if made is None else made)
+        self.break_at('batch end')
+        return trip_ok
+
     def trip(self, log):
+        if self.once:
+            return self.batch(log)
         banking = self.settings['banking']
         log.start_trip()
         if banking:

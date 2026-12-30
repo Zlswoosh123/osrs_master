@@ -9,6 +9,9 @@ end-<preset>-<material that runs out>-<then>: the last materials. preset (craft)
   next = the next usable item moves up, junk = one that can't be used does, none = nothing left behind it.
   Add -now: the bank moves items up while it's open (else once it closes), -num: draw the numbers on the
   stacks, -kick: random logouts. Says how many were made of how many. `routine end-cook-0-junk` works too.
+stack*: tips on bolts, both stacks taken out once (bank_once). stackheld: starts with them in the inventory.
+  stackout: the tips run out, a placeholder stays; stacknext / stackjunk: other tips / something useless move up.
+  Add kick (logouts), stop (level-ups), slow (3 ticks instead of 2), blind (the numbers can't be read).
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
 import sys, os, json
@@ -49,6 +52,11 @@ PIE='pie' in SCEN
 if PIE:                                                   # four ingredients, three steps
     pie=dict(craft,bank_slots='0-3',steps=[dict(a='0-6',b='7-13',actions='7',ticks='2'),dict(a='7-13',b='14-20',actions='7',ticks='2'),dict(a='14-20',b='21-27',actions='7',ticks='2')])
     json.dump({'presets':{'craft':pie}},open(R+'/presets.json','w'))
+STACK=SCEN.startswith('stack')
+if STACK:
+    tip=dict(craft,steps=[dict(a='0',b='1',actions='10',ticks='2')],bank_once=True)
+    json.dump({'presets':{'craft':tip,'arrows':arrows}},open(R+'/presets.json','w'))
+    if MODE=='routine': json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 9',minutes='5-8',count=''),steps[0]],run_hours=H)}},open(R+'/routine_presets.json','w'))
 if 'gem' in SCEN: json.dump({'presets':{'craft':gems}},open(R+'/presets.json','w'))      # one tool on 27 items
 END=SCEN.split('-') if SCEN.startswith('end-') else None
 if END:
@@ -60,13 +68,14 @@ os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
 TABS={1:[],2:['A','B'],3:['raw'],4:['shaft','head'],5:['gem','chisel'],6:['ruby'],7:['log','x','knife'],8:['grimy'],9:['rune'],10:['shell','fr1','fr2','fr3']}
-MAKES={('iknife','logs'):'shaft',('iknife','oak'):'shaft',('A','B2'):'AB',('A','B'):'AB',('shaft','head'):'arrow',('chisel','gem'):'cut',('chisel','ruby'):'cutruby',('knife','log'):'bow',('shell','fr1'):'pie1',('pie1','fr2'):'pie2',('pie2','fr3'):'pie3'}
+MAKES={('iknife','logs'):'shaft',('iknife','oak'):'shaft',('A','B2'):'AB',('A','B'):'AB',('shaft','head'):'arrow',('chisel','gem'):'cut',('chisel','ruby'):'cutruby',('knife','log'):'bow',('tips','bolts'):'tipped',('tips2','bolts'):'tipped2',('shell','fr1'):'pie1',('pie1','fr2'):'pie2',('pie2','fr3'):'pie3'}
 A=ASSETS+'menu_'
 MENU={True:cv2.imread(A+'unlock.png'),False:cv2.imread(A+'lock.png')}
 # fish*: real pictures of raw / cooked / burnt fish (FISH=salmon|monkfish|...), which look much alike.
 # fishstop: level-ups interrupt. fishshift: the stack runs out and the next bank item moves into its place.
 FISH=os.environ.get('FISH','salmon'); SPR=ASSETS
 TITLE=cv2.imread(ASSETS+'make_menu_title.png'); NOMENU=bool(os.environ.get('SIM_NOMENU'))
+STACKS=set()
 def f2_spots(): return game.f2.inventory_spots
 class G(Game):
     script={'routine':'routine','craft':'AIO_Crafting','process':'AIO_Processing'}[MODE]; lost=0.03
@@ -78,6 +87,9 @@ class G(Game):
         for k in ('grimy','clean','rune'): s.spr[k]=im(f'{SPR}{k}.png')
         for k,f in dict(logs='Logs',oak='Oak_logs',willow='Willow_logs',iknife='Knife').items(): s.spr[k]=wiki(f)
         s.spr.update(raw2=dot((90,60,250)),B2=dot((10,120,250)),junk=dot((250,250,10)))
+        s.spr.update(tips=dot((60,160,60)),bolts=dot((90,60,60)),tipped=dot((120,200,60)),tips2=dot((60,60,200)),tipped2=dot((140,60,200)))
+        s.qty={}; STACKS.update(('tips','bolts','tipped','tips2','tipped2'))
+        if STACK: TABS[10]=['tips','bolts']+(['junk'] if 'junk' in SCEN else ['tips2'] if 'next' in SCEN else [])+['tipped']
         s.magic=False; s.arceuus='wrong' not in SCEN and 'hand' not in SCEN and 'fix' not in SCEN; s.casting=False
         s.book=im(ASSETS+'spells.png')[...,:3]; s.book2=s.book.copy(); q=s.book2[8:36,8:34]; q[:]=s.book2[8,34]; paste(s.book2,im(f'{SPR}lumbridge_home.png'),10,12); s.book2[128:158,134:166]=s.book2[8,34]
         s.stock=collections.Counter({k:10**6 for t in TABS.values() for k in t})
@@ -104,6 +116,10 @@ class G(Game):
             if 'notool' in n: s.stock['knife']=0
         if PIE:
             s.tabsel=10; f2=sys.modules['functions2']; f2.MISCLICK_RATE=.25 if 'miss' in n else f2.MISCLICK_RATE; TABS[10]=['shell','fr1','fr2','fr3']
+        if STACK:
+            few=any(x in n for x in ('out','next','junk')); s.stock['tips'],s.stock['bolts'],s.stock['tipped'],s.stock['tips2']=2345 if few else 18168,41924,100,1007
+            s.tabsel=10 if MODE=='craft' else 1; s.kick=0.01 if 'kick' in n else 0; s.q='X'
+            if 'held' in n: s.inv={0:'tips',1:'bolts',2:'tipped'}; s.qty={i:s.stock[k] for i,k in s.inv.items()}; s.stock['tips']=s.stock['bolts']=s.stock['tipped']=0
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
@@ -125,16 +141,19 @@ class G(Game):
         s.gone=[]
     def tick(s):
         super().tick()
-        if s.gone and (not s.bank or 'now' in END): s.move_up()
+        if s.gone and not STACK and (not s.bank or 'now' in END): s.move_up()
     def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1
     def spots(s):
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
-    def paint_key(s): return (bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,s.stock['rune']>0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
+    def paint_key(s): return (tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,s.stock['rune']>0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
     def frame(s):
         fresh=(len(s.cache)); d=super().frame()
         if s.magic and s.tab: s.magic=False
+        if s.logged and (s.tab or s.bank):
+            for i,n in s.qty.items():
+                if n>1: x1,_,y1,_=game.f2.inventory_spots[i]; s.stack(d,str(n) if n<10**5 else f'{n//1000}K',x1-4,y1-5,(0,255,255) if n<10**5 else (255,255,255))
         if s.magic and s.logged and not s.bank:
             q=(s.book if s.arceuus else s.book2)
             d[470:470+q.shape[0],620:620+q.shape[1]]=q
@@ -149,7 +168,7 @@ class G(Game):
             for i in range(1,11):
                 if i!=s.tabsel and i in TABS: x=74+i*40; d[103,x:x+40]=130; d[104,x:x+40]=20
                 elif i!=s.tabsel: d[103,74+i*40:114+i*40]=130; d[104,74+i*40:114+i*40]=20
-            if WATCH or END and 'num' in END:        # the numbers on the stacks
+            if WATCH or STACK or END and 'num' in END:        # the numbers on the stacks
                 for i,k in enumerate(TABS.get(s.tabsel,[])):
                     n=s.stock[k]; x1,_,y1,_=game.f2.bank_spots[i]; q=(str(n),(0,255,255)) if n<10**5 else (f'{n//1000}K',(255,255,255)) if n<10**7 else (f'{n//10**6}M',(128,255,0))
                     if n!=1: s.stack(d,q[0],x1-4,y1-5,q[1] if n else (26,160,165))
@@ -239,23 +258,36 @@ class G(Game):
                 if k!='space': s.last=int(k); s.st['number keys']+=1
                 if m!=('A','B'): s.last=1
                 elif s.last!=3: s.bad['made the wrong item']+=1
-            s.job+=1; j=s.job
+            s.job+=1; j=s.job; done=[0]; s.st['batches']+=1
             def one():
                 if s.job!=j or not s.logged or s.bank: return
                 at=[next((i for i in range(28) if s.inv.get(i)==p),None) for p in m]
                 if None in at: return
                 out=('burnt' if 'fish' in SCEN and s.rng.random()<.1 else 'cooked') if m in(('raw',),('raw2',)) else MAKES[m]
-                if m[0] in('chisel','knife','iknife'): s.inv[at[1]]=out
+                if m[0] in STACKS: pass
+                elif m[0] in('chisel','knife','iknife'): s.inv[at[1]]=out
                 else:
                     for i in at: del s.inv[i]
                     s.inv[at[-1]]=out
+                if m[0] in STACKS:
+                    n=min(10,*(s.qty[i] for i in at));
+                    for i,k in zip(at,m):
+                        s.qty[i]-=n
+                        if not s.qty[i]: del s.inv[i],s.qty[i]
+                    to=next((i for i in s.inv if s.inv[i]==out),None)
+                    if to is None: to=next(i for i in range(28) if i not in s.inv); s.inv[to]=out; s.qty[to]=0
+                    s.qty[to]+=n; s.st['made '+out]+=n; done[0]+=1
+                    if done[0]<10: s.after(1.8 if 'slow' in SCEN else 1.2,one)
+                    if 'stop' in SCEN and s.rng.random()<.03: s.job+=1; s.dialog=True; s.pages=s.rng.choice((1,1,2)); s.st['level-ups']+=1
+                    return
                 s.st['made '+out]+=1; s.after(2.4 if m[0] in('raw','raw2') else 1.2,one)
                 if 'stop' in SCEN and s.rng.random()<(.1 if 'often' in SCEN else .03): s.job+=1; s.dialog=True; s.pages=s.rng.choice((1,1,2)); s.st['level-ups']+=1
             s.after(1.2,one)
     def on_deposit(s):
         for i,k in list(s.inv.items()):
             if i in s.locked: continue
-            s.stock[k]+=1; del s.inv[i]
+            s.stock[k]+=s.qty.pop(i,1); del s.inv[i]
+            if STACK and not s.stock['tips'] and 'tips' in TABS[10] and any(x in SCEN for x in('next','junk')) and 'tips' not in s.inv.values(): TABS[10].remove('tips')
             if END and k not in TABS[s.endtab] and s.tabsel==s.endtab: TABS[s.endtab].append(k)
     def on_bank_slot(s,i):
         if 'moved' in SCEN and clock[0]-s.t0>600 and TABS[10][0]=='shell': TABS[10]=['fr1','shell','fr2','fr3']     # the bank's order changes
@@ -268,6 +300,12 @@ class G(Game):
             elif s.stock['rune']: s.stock['rune']=0; s.fill('rune',1)
             return
         n={'X':s.xamt,'All':28,'1':1}[s.q]
+        if t[i] in STACKS:
+            k=t[i]; n=s.stock[k] if s.q=='All' else min(n,s.stock[k])
+            if not n: return
+            at=next((x for x in s.inv if s.inv[x]==k),None)
+            if at is None: at=next(x for x in range(28) if x not in s.inv); s.inv[at]=k; s.qty[at]=0
+            s.qty[at]+=n; s.stock[k]-=n; s.st['took '+k]+=1; return
         while n and len(s.inv)<28 and s.stock[t[i]]>0: s.fill(t[i],1); s.stock[t[i]]-=1; n-=1
         if END and not s.stock[t[i]] and END[3]!='keep' and s.tabsel==s.endtab: s.gone.append(t[i])
 g=G(SEED,MODE+'_'+SCEN,HOURS)
@@ -295,6 +333,7 @@ if 'xprompt' in SCEN:
     _run0=run_path
     def run_path(*a,**k): g.f2.enter_amount_prompt=lambda:g.prompt is not None; g.f2._game_has_keyboard=lambda:True; return _run0(*a,**k)
     runpy.run_path=run_path
+if 'blind' in SCEN: import bank_counts; bank_counts.read_count=lambda crop: None
 if 'clerk' in SCEN:
     _run=run_path; g.pos[:]=[379,373]
     def run_path(*a,**k):

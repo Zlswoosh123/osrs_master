@@ -30,7 +30,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 
 | Script | What it does |
 |---|---|
-| `AIO_Crafting.py` | Use items on each other: gems, bows, potions, pies... in up to several steps per trip |
+| `AIO_Crafting.py` | Use items on each other: gems, bows, potions, pies... in up to several steps per trip. Tips on bolts or arrows: takes whole stacks out once and makes them without banking in between |
 | `AIO_Processing.py` | Use a range, furnace, anvil... near a bank |
 | `AIO_Gathering.py` | Woodcutting, mining, fishing. Full inventory: drop, bank or process |
 | `AIO_Combat.py` | Fight tagged monsters, eat, follow their health in RuneLite's box |

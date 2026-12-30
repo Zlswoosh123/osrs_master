@@ -7,7 +7,7 @@ import yaml
 global hwnd
 import functions2 as f2
 import message_box
-from activity import Stop
+from activity import Stop, UsedUp
 from crafting_activity import Crafting
 
 s = message_box.ask()            # the settings window
@@ -103,8 +103,11 @@ if __name__ == "__main__":
             log.end_trip()
             f2.PROGRESS.update(work.made, t_end)
             f2.say(f"{max(0, math.ceil((s['object_count'] - work.made) / work.per_trip))} trips remaining")
+        work.finish()
     except Stop as stop:
         reason = str(stop)
+        if isinstance(stop, UsedUp):
+            work.finish()
     except KeyboardInterrupt:
         reason = f2.end_run.reason()
     except Exception as error:

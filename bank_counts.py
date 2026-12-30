@@ -43,12 +43,16 @@ def _digits(ink):
 
 
 def read_count(crop):
-    """(count, rounded) from the text area of one bank slot (RGB array), or None. An emptied
+    """(count, rounded) from the text area of one bank or inventory slot (RGB array), or None. An emptied
     slot shows a dimmed 0."""
     r, g, b = (crop[..., i].astype(int) for i in range(3))
     yellow = (r > 240) & (g > 240) & (b < 20)
     white = (r > 240) & (g > 240) & (b > 240)
     green = (r < 20) & (g > 240) & (abs(b - 128) < 20)
+    # In the inventory, the top line of the number was once a little paler (255, 255, 60)
+    pale = (r > 240) & (g > 240) & (b < 90)
+    if _digits(yellow) is None:
+        yellow = pale
     for ink, unit, worth in ((yellow, '', 1), (white, 'K', 1000), (green, 'M', 1_000_000)):
         text = _digits(ink)
         if text:

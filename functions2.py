@@ -3384,6 +3384,23 @@ def inventory_pictures():
     return img.astype(np.int16), left, top, int(mx) - left, int(my) - top
 
 
+def inventory_counts(slots):
+    """The numbers on the stacks in these inventory slots, {slot: number}. Slots without a readable,
+    exact one are left out: a lone item, 100K or more, or the mouse pointer in front of it."""
+    import bank_counts
+    now, left, top, px, py = inventory_pictures()
+    found = {}
+    for slot in slots:
+        x1, y1, x2, y2 = bank_counts.text_box(inventory_spots[slot])
+        x1, y1, x2, y2 = x1 - left, y1 - top, x2 - left, y2 - top
+        if px - 2 < x2 and px + 16 > x1 and py - 2 < y2 and py + 24 > y1:
+            continue                                 # it could hide the last digits
+        count = bank_counts.read_count(now[y1:y2, x1:x2])
+        if count and count[0] and not count[1]:
+            found[slot] = count[0]
+    return found
+
+
 def changed_slots(before, now=None, pixel=SLOT_CHANGE_PIXEL, share=SLOT_CHANGE_SHARE):
     """Slots that look different from `before` (an inventory_pictures()). The mouse pointer
     shows in VM screenshots, so the spots under it (then and now) don't count."""
