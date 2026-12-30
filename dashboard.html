@@ -87,6 +87,7 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .vm { margin-bottom: 14px; } .vm:last-child { margin-bottom: 0; }
 .vm .head { margin: 4px 0; } .vm .head b { margin-right: 8px; }
 .call { border: 1px solid var(--break); border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-weight: 600; }
+.vm .end { font-size: 12px; padding: 1px 8px; margin: 2px 0 2px 8px; font-weight: 400; }
 .vm select { max-width: 330px; }
 .vm label { white-space: nowrap; cursor: pointer; } .vm input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px; }
 .vm small { display: block; font-size: 12px; color: var(--muted); }
@@ -108,7 +109,7 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
   section { padding: 12px; }
   header { gap: 2px 12px; }
   button, select, input, textarea { font-size: 16px; min-height: 40px; }  /* under 16px, iPhones zoom in on a tap */
-  tr .ban, td input[type=date], .extra button, button.see { font-size: 14px; min-height: 34px; padding: 2px 10px; }
+  tr .ban, .vm .end, td input[type=date], .extra button, button.see { font-size: 14px; min-height: 34px; padding: 2px 10px; }
   .vm select { width: 100%; max-width: none; }
   .vm input[type=checkbox] { width: 22px; height: 22px; min-height: 0; vertical-align: -5px; }
   .vm label { display: inline-block; padding: 6px 0; }
@@ -138,7 +139,7 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
     <div class="scroll" id="accounts"></div></section>
   <section><div class="bar"><h2>VMs</h2><span class="muted" id="vm-count"></span></div><div id="vms"></div></section>
   <section><h2>Rotation</h2>
-    <p class="muted">Changes count from the account's next turn. A running session is never interrupted. Hold: when the account's turn comes, its client is brought to the front and that VM's rotation waits until you untick it.</p>
+    <p class="muted">Changes count from the account's next turn. A run that is going on finishes first, unless you press End run, which stops it and logs the account out. Hold: when the account's turn comes, its client is brought to the front and that VM's rotation waits until you untick it.</p>
     <div class="scroll" id="rotations"></div></section>
   <section><div class="bar"><h2 id="line-title">Timeline</h2>
       <span class="right"></span>
@@ -171,7 +172,7 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
 const $ = id => document.getElementById(id);
 const STATES = ['playing', 'break', 'paused'];
 const LABEL = {playing: 'Playing', break: 'On break, logged in', paused: 'Paused (you took over)', offline: 'Logged out, script running'};
-const view = {day: '', days: 14, who: '', howMany: 10, status: ''};
+const view = {end: '', day: '', days: 14, who: '', howMany: 10, status: ''};
 let data = null, request = 0, soon = 0;
 
 // names come from the VMs: always set as text, never as HTML
@@ -363,16 +364,27 @@ function drawRotation(v) {
   const d = v.doing, held = v.running && d.what === 'hold';
   const now = !v.running ? `rotate.py is not running (last seen ${when(v.seen)}). Changes are applied when it starts.`
     : d.what === 'playing' ? `${d.account} is playing since ${when(d.since)}`
+    : d.what === 'ending' ? `Ending ${d.account}'s run and logging it out`
     : held ? '' : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until 7 AM' : 'Between sessions';
   const order = async (a, action, value) => {
     if (await send('/api/order', {vm: v.vm, account: a.name, action, value})) { document.activeElement.blur(); load(); }
     else drawRotations();
   };
   return el('div', {className: 'vm'},
-    el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now)),
+    el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now), ...endRun(v, order)),
     held ? el('div', {className: 'call'}, `Waiting for you since ${when(d.since)}: it's ${d.account}'s turn. Untick Hold when you're done.`) : null,
     el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Today'].map(t => el('th', {}, t)))),
       el('tbody', {}, ...v.accounts.map(a => rotationRow(v, a, order)))));
+}
+function endRun(v, order) {
+  const d = v.doing, a = v.accounts.find(x => x.name === d.account);
+  if (!v.running || d.what !== 'playing' || !d.run || !a) return [];
+  if (a.waiting.end) return [el('small', {}, `End run sent, waiting for ${v.vm}`)];
+  const button = (text, action) => { const b = el('button', {className: 'end'}, text); b.addEventListener('click', action); return b; };
+  if (view.end !== d.run) return [button('End run', () => { view.end = d.run; drawRotations(); })];
+  const end = rest => { view.end = ''; order(a, 'end', {run: d.run, rest}); };
+  return [el('div', {className: 'call'}, `End ${a.name}'s run now? `, button('End, play again at its next turn', () => end(false)),
+    button('End, done for today', () => end(true)), button('Cancel', () => { view.end = ''; drawRotations(); }))];
 }
 function rotationRow(v, a, order) {
   const w = a.waiting, job = w.job || a, d = v.doing, id = (s, p) => JSON.stringify([s, p]);
@@ -560,7 +572,7 @@ async function load() {
   data = fresh; problem(fresh.outdated ? RESTART : ''); $('tip').hidden = true;
   clearTimeout(soon);                 // a change is on its way to a VM: look again quickly
   if (codeFor && Date.now() > codeEnds) { codeFor = null; $('code-note').textContent = 'That code has run out.'; }
-  if (codeFor || data.rotations.some(v => v.running && v.accounts.some(a => Object.keys(a.waiting).length))) soon = setTimeout(load, 3000);
+  if (codeFor || data.rotations.some(v => v.running && v.accounts.some(a => Object.keys(a.waiting).length) || v.running && v.doing.what === 'ending')) soon = setTimeout(load, 3000);
   try { draw(); } catch (e) { problem(`The page hit an error (${e.message}). Reload it; if it stays, tell Claude what this says.`); }
 }
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),

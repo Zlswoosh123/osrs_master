@@ -7,10 +7,10 @@ T=TEMP+'/rotation'; PY=sys.executable
 shutil.rmtree(T,ignore_errors=True)
 for d in ('pc','vm','vm/stubs','vm/logs'): os.makedirs(f'{T}/{d}')
 for f in ('dashboard.py','dashboard.html','run_report.py'): shutil.copy(f'{R}/{f}',T+'/pc')
-for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py','blackout.py'): shutil.copy(f'{R}/{f}',T+'/vm')
+for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py','blackout.py','end_run.py'): shutil.copy(f'{R}/{f}',T+'/vm')
 def w(p,t): open(f'{T}/{p}','w').write(t)
 w('vm/blackout.json','{"exempt":["fox","owl","elk"]}');            # works at any time of day
-w('vm/stubs/cv2.py',''); w('vm/stubs/numpy.py',''); w('vm/stubs/win32con.py','SW_MINIMIZE=SW_RESTORE=0'); w('vm/stubs/pyautogui.py','def press(k):0')
+w('vm/stubs/cv2.py',''); w('vm/stubs/numpy.py',''); w('vm/stubs/win32con.py','SW_MINIMIZE=SW_RESTORE=0'); w('vm/stubs/pyautogui.py','def press(k):0\ndef keyUp(k):0\ndef mouseUp():0')
 w('vm/stubs/win32gui.py','''
 import os
 def IsWindow(h): return not os.path.exists('missing_'+('fox','owl','elk')[h-1])
@@ -103,6 +103,47 @@ V.kill(); V.wait()
 os.remove(T+'/vm/rotation_state.json'); json.dump({'accounts':[{'name':n,'script':'salvaging.py','preset':'reef'} for n in ('fox','owl','elk')],'daily_hours':8},open(T+'/vm/rotation.json','w'))
 S.kill(); S.wait(); shutil.rmtree(T+'/pc'); os.makedirs(T+'/pc'); [shutil.copy(f'{R}/{f}',T+'/pc') for f in ('dashboard.py','dashboard.html','run_report.py')]; S=server()
 json.dump({**json.load(open(T+'/vm/run_report.json')),'key':json.load(open(T+'/pc/dashboard.json'))['key']},open(T+'/vm/run_report.json','w'))
+# ---- End run: a script that would go on for a minute
+long='''
+import os,sys,time; sys.path.insert(0,'.')
+import end_run; end_run.watch()
+f=open(f"logs/{os.path.basename(__file__)[:-3]}_{time.time()}.csv","w"); why='run time reached'
+def rest(s):
+    for _ in range(int(s*10)): time.sleep(.1)
+try:
+    if os.path.exists('deaf'):
+        while True:
+            try: rest(60)
+            except KeyboardInterrupt: print('deaf',flush=True)
+    if os.path.exists('swallow'):
+        try: rest(60)
+        except KeyboardInterrupt: print('swallowed',flush=True)
+    rest(60)
+except KeyboardInterrupt: why=end_run.reason()
+finally:
+    end_run.stopping(); rest(.7); print('script logged out',flush=True)
+    f.write("time,elapsed_min,script,trip,event,value,detail\\na,0,x,1,stop,,"+why+"\\n"); f.close()
+'''
+for n in ('AIO_Crafting','salvaging','alch'): w(f'vm/{n}.py',long)
+w('vm/go2.py',open(T+'/vm/go.py').read().replace('r.MISSING_WAIT=2','r.END_PATIENCE=8'))
+def end(n,rest,run=None): return order(n,'end',{'run':run or rot()['doing']['run'],'rest':rest})
+def plays(n): return lambda:rot()['doing']['what']=='playing' and rot()['doing']['account']==n
+os.remove(T+'/vm/rotation_state.json') if os.path.exists(T+'/vm/rotation_state.json') else None
+w('vm/end_run_request',''); open(T+'/vm/out.txt','w'); GO,V=V,subprocess.Popen([PY,'-u','go2.py'],cwd=T+'/vm',stdout=open(T+'/vm/out.txt','a'),stderr=subprocess.STDOUT)
+ok('end run: fox plays, an old request does not count',plays('fox')); time.sleep(2); ok('...still',lambda:plays('fox')() and 'End run pressed' not in out(),.1)
+first=rot()['doing']['run']; ok('page sends it',lambda:end('fox',False)=={},.1)
+ok('fox is ended, logs out itself, owl follows',lambda:plays('owl')() and 'script logged out' in out() and 'fox done after' in out() and 'ended from the dashboard' in out())
+ok('fox may play again, nobody stopped the rotation',lambda:not acc('fox')['benched'] and V.poll() is None,.1)
+end('owl',False,first); ok('a late order does not hit the next run',lambda:'ended already' in (acc('owl')['note'] or '') and plays('owl')())
+end('fox',False); ok('nor one for somebody else',lambda:'ended already' in (acc('fox')['note'] or '') and plays('owl')())
+w('vm/swallow',''); end('owl',True); ok('done for today',lambda:acc('owl')['benched']=='ended from the dashboard' and rot()['doing']['account']=='elk' and plays('elk')())
+end('elk',False); ok('an interrupt that gets lost is repeated',lambda:'swallowed' in out() and plays('fox')(),20); os.remove(T+'/vm/swallow')
+w('vm/deaf',''); end('fox',False); ok('elk is next',plays('elk'),25); end('elk',False)
+ok('a script that will not listen is killed, page says it is ending',lambda:rot()['doing']['what']=='ending'); ok('...and the next one plays',plays('fox'),25); os.remove(T+'/vm/deaf')
+ok('request file is gone',lambda:not os.path.exists(T+'/vm/end_run_request'),.1)
+V.kill(); V.wait(); subprocess.run(['pkill','-f','^'+PY+' (AIO_Crafting|salvaging|alch).py$'])
+for n in ('AIO_Crafting','salvaging','alch'): w(f'vm/{n}.py',fake)
+os.remove(T+'/vm/rotation_state.json')
 w('vm/missing_owl',''); open(T+'/vm/out.txt','w'); V=vm()
 ok('missing client: the others play on',lambda:'No client found for owl - trying again' in out() and 'Session: elk' in out())
 os.remove(T+'/vm/missing_owl'); ok('...and it plays once it is back',lambda:'Session: owl' in out(),25)

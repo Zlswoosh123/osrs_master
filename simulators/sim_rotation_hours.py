@@ -4,13 +4,13 @@ import datetime, json, os, shutil, signal, subprocess, sys, time, types
 from setup_paths import REPO as R, TEMP
 T=TEMP+'/rotation_hours'; PY=sys.executable
 shutil.rmtree(T,ignore_errors=True); os.makedirs(T+'/logs')
-for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py','blackout.py'): shutil.copy(f'{R}/{f}',T)
+for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py','blackout.py','end_run.py'): shutil.copy(f'{R}/{f}',T)
 def w(p,t): open(f'{T}/{p}','w').write(t)
 w('blackout.json','{"exempt":["fox","owl"]}')
 STUBS='''
 import sys, types
 for m in 'cv2 numpy win32con win32gui pyautogui'.split(): sys.modules[m]=types.ModuleType(m)
-sys.modules['win32gui'].IsWindow=lambda h:True; sys.modules['pyautogui'].keyUp=lambda k:None
+sys.modules['win32gui'].IsWindow=lambda h:True; sys.modules['pyautogui'].keyUp=lambda k:None; sys.modules['pyautogui'].mouseUp=lambda:None
 import rotate as r
 r.runelite_windows=lambda:[1,2]; r.identify=lambda n:{'fox':1,'owl':2}; r.to_login_screen=lambda h:'login'
 r.which_account=lambda n:n[0]; r.bring_to_front=lambda h,o=():None; r.logged_out=lambda h:True
@@ -27,10 +27,10 @@ def ok(what,cond,note=''):
     global k; k+=1; print('ok  ' if cond else 'FAIL',what,note,flush=True)
     if not cond: print(open(T+'/out.txt').read()[-2000:]); sys.exit(1)
 def go(wait,how=None,script=60):
-    w('secs',str(script)); p=subprocess.Popen([PY,'-u','go.py'],cwd=T,stdout=open(T+'/out.txt','w'),stderr=subprocess.STDOUT)
+    w('secs',str(script)); p=subprocess.Popen([PY,'-u','go.py'],cwd=T,stdout=open(T+'/out.txt','w'),stderr=subprocess.STDOUT,start_new_session=True)
     while 'Session:' not in open(T+'/out.txt').read(): time.sleep(.02)
     time.sleep(wait)
-    if how: p.send_signal(how); p.wait()
+    if how: (os.killpg(p.pid,how) if how==signal.SIGINT else p.send_signal(how)); p.wait()      # Ctrl+C reaches the script too
     return p
 def end_bot():
     try: os.kill(int(open(T+'/pid').read()),signal.SIGKILL)

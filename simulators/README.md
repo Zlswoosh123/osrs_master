@@ -35,6 +35,8 @@ The last lines say how the run ended, what really happened, what went wrong (`WR
 much the script itself counted. The script's own output is in `out.txt` in the run's folder, under
 `/tmp/osrs_sim/runs/`; `-v` prints it instead.
 
+`SIM_END_RUN=600` in front of a command presses End run on the dashboard after 600 game seconds.
+
 By default a throwaway copy of the repo is tested. `SIM_REPO=/some/copy` tests another one, but some
 simulators write presets files into it.
 

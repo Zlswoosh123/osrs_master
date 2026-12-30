@@ -222,7 +222,7 @@ def run(script, s, step, totals, begin=None, fresh=None, resting=lambda: True, f
                 if time.time() - before > 5:
                     fresh()
     except KeyboardInterrupt:
-        reason = 'stopped by you (Ctrl+C)'
+        reason = f2.end_run.reason()
     except Exception as error:
         reason = f'error: {error!r}'
         raise

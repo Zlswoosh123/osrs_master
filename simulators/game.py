@@ -28,7 +28,12 @@ class Game:
         W=work_folder(f'{s.script}_{scen}_{seed}_{os.getpid()}')
         os.chdir(W); sys.path.insert(0,R)
         time.time=lambda:clock[0]; time.perf_counter=lambda:clock[0]
-        def sl(t): clock[0]+=max(t,0.0005)
+        end=[clock[0]+float(os.environ.get('SIM_END_RUN') or 1e9)]          # End run on the dashboard, after this many seconds
+        def sl(t):
+            clock[0]+=max(t,0.0005)
+            if clock[0]>end[0]:
+                import end_run; end_run._asked=True
+                if not end_run._stopping.is_set(): end[0]=1e99; raise KeyboardInterrupt
         time.sleep=sl
         lt,sf=time.localtime,time.strftime
         time.localtime=lambda t=None:lt(clock[0] if t is None else t)

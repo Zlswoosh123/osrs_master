@@ -407,7 +407,7 @@ if __name__ == "__main__":
             if time.time() - before > 5:
                 fresh_look()
     except KeyboardInterrupt:
-        reason = 'stopped by you (Ctrl+C)'
+        reason = f2.end_run.reason()
     except Exception as error:
         reason = f'error: {error!r}'
         raise

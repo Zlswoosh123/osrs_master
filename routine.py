@@ -330,7 +330,7 @@ def main():
     except Stop as stop:
         reason = str(stop)
     except KeyboardInterrupt:
-        reason = 'stopped by you (Ctrl+C)'
+        reason = f2.end_run.reason()
     except Exception as error:
         reason = f'error: {error!r}'
         raise

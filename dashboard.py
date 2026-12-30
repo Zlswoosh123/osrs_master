@@ -327,7 +327,7 @@ def rotation_exchange(vm, info, done, sent_at):
     since = float(info['doing'].get('since') or sent_at) + (off if abs(off) > CLOCK_SLACK else 0)
     clean = {                               # exactly what the page expects, whatever was sent
         'doing': {'since': since, **{k: str(info['doing'].get(k) or '')
-                                     for k in ('what', 'account', 'script', 'preset')}},
+                                     for k in ('what', 'account', 'script', 'preset', 'run')}},
         'daily_hours': float(info['daily_hours']),
         'notes': {str(k): str(v)[:300] for k, v in info['notes'].items()},
         'accounts': [{'name': str(a['name']), 'script': str(a['script']), 'preset': str(a['preset']),
@@ -350,6 +350,8 @@ def order_rotation(vm, account, action, value):
         value = {'script': str(value['script']), 'preset': str(value['preset'])}
     elif action in ('hold', 'again'):
         value = bool(value)
+    elif action == 'end':                   # run: which one, so a late order can't end the next
+        value = {'run': str(value['run']), 'rest': bool(value['rest'])}
     else:
         raise ValueError('unknown action')
     with database() as db:

@@ -1257,7 +1257,7 @@ if __name__ == "__main__":
                 R['side'] = where_am_i(look(game_check=False)[0])
                 R['inv'] = 'unknown' if free_items() else 'empty'
     except KeyboardInterrupt:
-        reason = 'stopped by you (Ctrl+C)'
+        reason = f2.end_run.reason()
     except Exception as error:
         reason = f'error: {error!r}'
         raise

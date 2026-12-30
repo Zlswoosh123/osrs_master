@@ -51,6 +51,7 @@ ASLEEP_AFTER = 300              # no update for this long = the VM was suspended
 # Reasons for a run to end that are fine: no picture on the dashboard, and the rotation goes on
 # with the account. Anything else is a problem.
 EXPECTED_STOPS = ('finished', 'run time reached', 'real-time limit', 'blackout', 'all ', 'stopped by you',
+                  'ended from the dashboard',
                   'stopped at the manual-banking popup', 'stopped at the walking popup')
 
 

@@ -7,6 +7,7 @@ logs/
 # Per-VM account rotation (rotate.py)
 rotation.json
 rotation_state.json
+end_run_request
 # Accounts the blackout doesn't apply to on this VM (blackout.py)
 blackout.json
 accounts/

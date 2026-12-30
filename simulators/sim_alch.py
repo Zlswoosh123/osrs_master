@@ -9,7 +9,12 @@ from setup_paths import REPO as R, ASSETS, work_folder
 W=work_folder(f'alch_{scen}_{os.getpid()}')
 os.chdir(W); sys.path.insert(0,R)
 clock=[1.8e9]; _pc=time.perf_counter; time.perf_counter=lambda:clock[0]; time.time=lambda:clock[0]
-def _sl(t): clock[0]+=max(t,0.0005)
+_end=[clock[0]+float(os.environ.get('SIM_END_RUN') or 1e9)]      # like in game.py
+def _sl(t):
+    clock[0]+=max(t,0.0005)
+    if clock[0]>_end[0]:
+        import end_run; end_run._asked=True
+        if not end_run._stopping.is_set(): _end[0]=1e99; raise KeyboardInterrupt
 time.sleep=_sl
 _lt=time.localtime; _sf=time.strftime
 time.localtime=lambda t=None:_lt(clock[0] if t is None else t)

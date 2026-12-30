@@ -16,10 +16,12 @@ import base64
 import re
 import traceback
 import blackout
+import end_run
 import run_report
 import run_progress
 
 DEBUG = True  # flip False to quiet logs
+end_run.watch()
 
 BLUE_BGR = (255, 0, 0)
 PINK_BGR = (255, 0, 255)
@@ -4151,6 +4153,7 @@ def picture_of_stop(reason):
     """Call when a run ends, before logging out: an unexpected stop goes to the dashboard with a
     picture of the game and the last status lines. Once per run, and only if this VM is linked.
     The picture isn't kept here; the dashboard throws it away after a while."""
+    end_run.stopping()
     if LOG is None or LOG.reporter is None or LOG.stop or reason.startswith(EXPECTED_STOPS):
         return
     try:

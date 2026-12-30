@@ -20,6 +20,7 @@ From the dashboard on the main PC you can switch an account's script and preset,
 sits out play again, and hold an account: when its turn comes its client is brought to the
 front and the whole rotation waits (accounts on one VM share the mouse) while you move or
 resupply it. It goes on when you untick Hold, or press Enter in this window.
+End run stops the account that is playing now and logs it out; the next account follows.
 Script and preset changes count from the account's next turn; edits to rotation.json too.
 Today's hours are saved every minute, so you can stop this at any time, for example to update.
 Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
@@ -42,6 +43,7 @@ import win32con
 import win32gui
 
 import blackout
+import end_run
 import rotation_link
 import run_report
 import shared_presets
@@ -75,6 +77,7 @@ BLACKOUT_KILL = 5                       # minutes before it: a script still runn
 GOOD_ENDINGS = run_report.EXPECTED_STOPS
 MISSING_TRIES = 3                       # no window for an account this many times: done for today
 MISSING_WAIT = 20 * 60                  # seconds before looking for its window again
+END_PATIENCE = 120                      # seconds a script gets to log out and end after End run
 LOGOUT_WAITS = (0, 30, 60, 120)         # seconds before each try to log out after a session
 
 
@@ -415,10 +418,51 @@ class Totals:
             print(line, flush=True)
 
 
-def run_session(account, hwnd, hours_left):
+ENDING = {}                                 # End run on the dashboard: {'run': which, 'rest': bool}
+
+
+def wait_for_script(child, account, run, seconds):
+    """Wait until the script ends. Returns why it was stopped, or None if it ended by itself."""
+    limit = time.monotonic() + seconds
+    asked = False
+    try:
+        while True:
+            try:
+                child.wait(0.5)
+                return end_run.TEXT if asked else None
+            except subprocess.TimeoutExpired:
+                pass
+            if not asked and ENDING.get('run') == run:
+                asked = True
+                doing('ending', account=account['name'])
+                try:
+                    end_run.request()
+                    limit = min(limit, time.monotonic() + END_PATIENCE)
+                except OSError as error:
+                    say(f"Couldn't ask the script to end ({error}) - stopping it")
+                    limit = 0
+            if time.monotonic() >= limit:
+                child.kill()
+                child.wait()
+                pyautogui.keyUp('shift')             # it may have been dropping items
+                pyautogui.mouseUp()
+                return end_run.TEXT if asked else 'blackout: the script was still running, so it was stopped'
+    except KeyboardInterrupt:                        # Ctrl+C reaches the script too: let it finish its log
+        try:
+            child.wait(20)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            pass
+        raise
+    finally:
+        if child.poll() is None:
+            child.kill()
+        end_run.clear()
+
+
+def run_session(account, hwnd, hours_left, run):
     env = dict(os.environ, OSRS_PRESET=account['preset'], OSRS_CLIENT_HWND=str(hwnd),
                OSRS_ACCOUNT=account['name'],
-               OSRS_MAX_HOURS=f'{hours_left:.2f}')
+               OSRS_MAX_HOURS=f'{hours_left:.2f}', OSRS_ROTATION='1')
     env.pop('OSRS_IGNORE_BLACKOUT', None)            # the rotation always keeps to it
     started = time.time()
     say(f"Session: {account['name']} - {account['script']} \"{account['preset']}\" "
@@ -427,17 +471,15 @@ def run_session(account, hwnd, hours_left):
     # Scripts stop by themselves well before the blackout. This is for one that hangs or is
     # paused: it is stopped here, and the caller logs the account out.
     minutes = blackout.minutes_to_start(account['name']) - BLACKOUT_KILL
-    try:
-        with HoursCounter(account['name']):
-            code = subprocess.call([sys.executable, account['script']], cwd=HERE, env=env,
-                                   timeout=None if minutes == float('inf') else max(1, minutes * 60))
-        ending = f'script exited with code {code}'
-    except subprocess.TimeoutExpired:
-        ending = 'blackout: the script was still running, so it was stopped'
-        pyautogui.keyUp('shift')                     # it may have been dropping items
+    end_run.clear()                                  # left behind when the rotation was killed
+    with HoursCounter(account['name']):
+        child = subprocess.Popen([sys.executable, account['script']], cwd=HERE, env=env)
+        ending = wait_for_script(child, account, run, max(1, minutes * 60))
     hours = (time.time() - started) / 3600
     reason, stats = session_result(started)
-    reason = reason or ending
+    if ending == end_run.TEXT:
+        reason = ending                              # whatever the script made of it
+    reason = reason or ending or f'script exited with code {child.returncode}'
     rotation_log('session_end', account['name'], f'{hours:.2f}h; {reason}')
     say(f"{account['name']} done after {hours:.2f}h: {reason}")
     return hours, reason, stats
@@ -476,6 +518,11 @@ def apply_change(name, action, value):
         if done:
             play_again(name)
         what = 'can play again today'
+    elif action == 'end':
+        if DOING['what'] != 'playing' or DOING['account'] != name or DOING['run'] != value['run']:
+            return 'that run had ended already'
+        ENDING.update(run=value['run'], rest=bool(value['rest']))
+        done, what = True, 'end this run' + (', done for today' if value['rest'] else '')
     elif action == 'job':
         script, preset = value['script'], value['preset']
         if script not in SCRIPTS:
@@ -640,26 +687,30 @@ def run():
             windows = identify(names)
             continue
 
-        doing('playing', account=name, script=account['script'], preset=account['preset'])
-        hours, reason, stats = run_session(account, hwnd, cap - state['hours'][name])
+        run = f'{time.time():.3f}'                   # so End run can't hit a later one by mistake
+        doing('playing', account=name, script=account['script'], preset=account['preset'], run=run)
+        hours, reason, stats = run_session(account, hwnd, cap - state['hours'][name], run)
         TOTALS.add(name, hours, reason, stats, reason.startswith(GOOD_ENDINGS))
         TOTALS.show()
         stopped = reason.startswith('stopped by you')
         with FILES:
             state = load_state(names)                # its hours are in there already
-            if not stopped and not reason.startswith(GOOD_ENDINGS):
-                state['benched'][name] = reason
-                say(f'{name} sits out the rest of today ({reason})')
+            sit_out = ENDING.get('run') == run and ENDING['rest']      # even if it ended by itself just then
+            if sit_out or not stopped and not reason.startswith(GOOD_ENDINGS):
+                state['benched'][name] = end_run.TEXT if sit_out else reason
+                say(f"{name} sits out the rest of today ({state['benched'][name]})")
             save_state(state)
         if stopped:
             say('Stopped by you - ending the rotation')
             return
-        doing('between')
+        if reason != end_run.TEXT:                   # that one says so until it is really logged out
+            doing('between')
 
         if not logged_out(hwnd):
             say(f"{name} can't be logged out - ending the rotation, so that no two accounts are online")
             rotation_log('logout_failed', name)
             return
+        doing('between')
         gap = random.uniform(*GAP_SECONDS)
         say(f'Next session in {gap:.0f}s')
         time.sleep(gap)
