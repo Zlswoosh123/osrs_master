@@ -6,7 +6,7 @@ from setup_paths import REPO as R, TEMP
 T=TEMP+'/rotation'; PY=sys.executable
 shutil.rmtree(T,ignore_errors=True)
 for d in ('pc','vm','vm/stubs','vm/logs'): os.makedirs(f'{T}/{d}')
-for f in ('dashboard.py','dashboard.html','run_report.py'): shutil.copy(f'{R}/{f}',T+'/pc')
+for f in ('dashboard.py','dashboard.html','run_report.py','blackout.py'): shutil.copy(f'{R}/{f}',T+'/pc')
 for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py','blackout.py','end_run.py'): shutil.copy(f'{R}/{f}',T+'/vm')
 def w(p,t): open(f'{T}/{p}','w').write(t)
 w('vm/blackout.json','{"exempt":["fox","owl","elk"]}');            # works at any time of day
@@ -101,7 +101,7 @@ ok('bad orders refused',lambda:order('nobody','hold',True)==400 and order('fox',
 V.kill(); V.wait()
 # a client that is gone for a moment, one that stays gone, a popup nobody answers or that you stop at, a logout that fails
 os.remove(T+'/vm/rotation_state.json'); json.dump({'accounts':[{'name':n,'script':'salvaging.py','preset':'reef'} for n in ('fox','owl','elk')],'daily_hours':8},open(T+'/vm/rotation.json','w'))
-S.kill(); S.wait(); shutil.rmtree(T+'/pc'); os.makedirs(T+'/pc'); [shutil.copy(f'{R}/{f}',T+'/pc') for f in ('dashboard.py','dashboard.html','run_report.py')]; S=server()
+S.kill(); S.wait(); shutil.rmtree(T+'/pc'); os.makedirs(T+'/pc'); [shutil.copy(f'{R}/{f}',T+'/pc') for f in ('dashboard.py','dashboard.html','run_report.py','blackout.py')]; S=server()
 json.dump({**json.load(open(T+'/vm/run_report.json')),'key':json.load(open(T+'/pc/dashboard.json'))['key']},open(T+'/vm/run_report.json','w'))
 # ---- End run: a script that would go on for a minute
 long='''

@@ -1,5 +1,5 @@
 """
-Blackout: nobody is online from 2 AM to 7 AM Pacific, whatever this PC's clock is set to.
+Blackout: nobody is online from 2:30 AM to 10:30 AM Pacific, whatever this PC's clock is set to.
 
     python blackout.py                 # what the time is, and who the blackout doesn't apply to
     python blackout.py exempt NAME     # leave an account out on this VM (a main, say)
@@ -18,10 +18,16 @@ import random
 import sys
 import time
 
-START, END = 2 * 60, 7 * 60         # minutes after midnight, Pacific
+START, END = 2 * 60 + 30, 10 * 60 + 30     # minutes after midnight, Pacific (the dashboard uses these too)
 STOP_BEFORE = (15, 35)              # minutes; differs per account and day
 BACK_AFTER = (0, 20)                # rotate.py: minutes after the end before an account is back
-TEXT = 'blackout (nobody online from 2 AM to 7 AM Pacific)'      # START and END in words
+
+
+def in_words(minutes):
+    return f"{minutes // 60 % 12 or 12}:{minutes % 60:02d} {'PM' if minutes // 60 % 24 >= 12 else 'AM'}"
+
+
+TEXT = f'blackout (nobody online from {in_words(START)} to {in_words(END)} Pacific)'
 FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blackout.json')   # not in git
 
 

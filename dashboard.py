@@ -18,7 +18,7 @@ the history and leaves the old file beside it as dashboard.db.before-<date>.
 When a script stops unexpectedly its VM also sends a picture of the game (about 100 KB). Those
 are deleted after STOP_DAYS days, and only the newest STOP_LIMIT are kept.
 Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline,
-Pacific, null for none). All times and days on the page are Pacific.
+Pacific; "auto" for the ones in blackout.py, null for none). All times and days on the page are Pacific.
 """
 import base64
 import contextlib
@@ -41,6 +41,7 @@ import time
 import urllib.parse
 import webbrowser
 
+import blackout
 import run_report
 from run_report import name_key
 
@@ -48,7 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'dashboard.json')
 DATABASE = os.path.join(HERE, 'dashboard.db')
 PAGE = os.path.join(HERE, 'dashboard.html')
-DEFAULTS = {'port': 8765, 'key': '', 'blackout': [2, 7]}
+DEFAULTS = {'port': 8765, 'key': '', 'blackout': 'auto'}
 ROTATION_QUIET = 45             # seconds without a word before rotate.py counts as not running
 ROTATION_FORGET = 14 * 86400    # a VM that hasn't rotated for this long leaves the page
 HERE_QUIET = 100                # seconds without a word before a VM counts as off
@@ -71,7 +72,7 @@ LOCK = threading.Lock()
 def read_code():
     """The files this program runs from, to notice when an update has replaced them."""
     out = []
-    for path in (os.path.abspath(__file__), os.path.abspath(run_report.__file__), PAGE):
+    for path in (os.path.abspath(__file__), os.path.abspath(run_report.__file__), os.path.abspath(blackout.__file__), PAGE):
         with open(path, 'rb') as f:
             out.append(f.read())
     return out
@@ -94,6 +95,8 @@ def load_config():
     if os.path.exists(CONFIG):
         with open(CONFIG, encoding='utf-8') as f:
             config.update(json.load(f))
+    if config['blackout'] == [2, 7]:             # the hours it used to write down by itself
+        config['blackout'] = 'auto'
     if not config['key']:
         config['key'] = secrets.token_hex(16)
         with open(CONFIG, 'w', encoding='utf-8') as f:
@@ -642,7 +645,9 @@ def page_data(day=None, days=14):
         run['hours'] = played.get(run['id'], {})
     config = load_config()
     return {
-        'now': now, 'outdated': outdated(), 'list': sorted(listed.values(), key=str.lower), 'blackout': config['blackout'],
+        'now': now, 'outdated': outdated(), 'list': sorted(listed.values(), key=str.lower),
+        'blackout': [blackout.START / 60, blackout.END / 60] if config['blackout'] == 'auto' else config['blackout'],
+        'blackout_end': blackout.in_words(blackout.END),
         'accounts': [{'name': n, 'state': states.get(n), 'listed': name_key(n) in listed,
                       'run': describe(latest[n], now, listed) if n in latest else None,
                       'banned': banned[name_key(n)]['day'] if name_key(n) in banned else None,

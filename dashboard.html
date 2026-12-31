@@ -347,7 +347,7 @@ function drawVms() {
   $('vms').replaceChildren(...(data.vms.length ? data.vms.map(v => {
     const r = v.run, d = v.doing, live = v.state === 'running', a = live && data.accounts.find(a => a.run && a.run.id === r.id);
     const [title, note] = live ? [r.script, `${r.account}, since ${when(r.start)}` + (a && a.state === 'offline' ? ', logged out for now' : '')]
-      : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until 7 AM' : 'Between sessions']
+      : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions']
       : v.state === 'free' ? ['Free', r ? `On, nothing running. Last: ${r.script}, until ${when(r.end)}` : 'On, nothing running']
       : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
       : ['No script running', "Can't tell if it's on. Run once on it: python run_report.py autostart"];
@@ -365,7 +365,7 @@ function drawRotation(v) {
   const now = !v.running ? `rotate.py is not running (last seen ${when(v.seen)}). Changes are applied when it starts.`
     : d.what === 'playing' ? `${d.account} is playing since ${when(d.since)}`
     : d.what === 'ending' ? `Ending ${d.account}'s run and logging it out`
-    : held ? '' : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until 7 AM' : 'Between sessions';
+    : held ? '' : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions';
   const order = async (a, action, value) => {
     if (await send('/api/order', {vm: v.vm, account: a.name, action, value})) { document.activeElement.blur(); load(); }
     else drawRotations();

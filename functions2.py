@@ -489,7 +489,7 @@ def time_up_reason():
 
 
 # ---------------------------------------------------------------- blackout
-# Nobody is online from 2 AM to 7 AM Pacific, except accounts exempt on this VM: blackout.py
+# Nobody is online during it, except accounts exempt on this VM. The hours are in blackout.py
 def playable_minutes():
     """Minutes until this account has to be offline for the blackout (0 = now)."""
     if os.environ.get('OSRS_IGNORE_BLACKOUT') == '1':

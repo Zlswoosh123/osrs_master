@@ -6,7 +6,7 @@ T=TEMP+'/presets'; PY=sys.executable
 shutil.rmtree(T,ignore_errors=True)
 for d in ('pc','vm1','vm2','vm3'):
     os.makedirs(f'{T}/{d}')
-    for f in glob.glob(R+'/*_box.py')+[R+'/'+n for n in ('ui_common.py','shared_presets.py','run_report.py','dashboard.py','dashboard.html')]: shutil.copy(f,f'{T}/{d}')
+    for f in glob.glob(R+'/*_box.py')+[R+'/'+n for n in ('ui_common.py','shared_presets.py','run_report.py','dashboard.py','dashboard.html','blackout.py')]: shutil.copy(f,f'{T}/{d}')
 def server(where='pc'):
     p=subprocess.Popen([PY,f'{T}/{where}/dashboard.py','--no-browser'],stdout=subprocess.DEVNULL); time.sleep(1.2); return p
 F='processing_presets.json'

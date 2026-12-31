@@ -3,7 +3,7 @@
 import sys,os,time,json,subprocess,sqlite3,shutil
 from setup_paths import REPO, TEMP
 T=TEMP+'/dashboard'; shutil.rmtree(T,ignore_errors=True); shutil.copytree(REPO,T+'/vm'); os.makedirs(T+'/pc'); os.makedirs(T+'/vm/logs',exist_ok=True)
-for f in ('dashboard.py','dashboard.html','run_report.py'): shutil.copy(f'{REPO}/{f}',T+'/pc')
+for f in ('dashboard.py','dashboard.html','run_report.py','blackout.py'): shutil.copy(f'{REPO}/{f}',T+'/pc')
 from unittest.mock import MagicMock
 os.chdir(T+'/vm'); sys.path.insert(0,T+'/vm')
 for m in 'win32gui core numpy cv2 yaml pyautogui PIL functions pynput win32api win32con'.split(): sys.modules.setdefault(m,MagicMock())
