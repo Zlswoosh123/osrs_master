@@ -357,8 +357,10 @@ def session_result(since):
                 reason = row.get('detail')
             elif event == 'trip_end':
                 stats['trips'] += 1
-            elif event in ('short_break', 'long_break'):
+            elif event in ('short_break', 'long_break', 'afk', 'distracted'):
                 stats['break_s'] += number
+            elif event == 'batch_ran':              # part of a break: a batch was still being made
+                stats['break_s'] -= number
             elif event == 'resume':
                 stats['paused_s'] += number
             elif event == 'hop':

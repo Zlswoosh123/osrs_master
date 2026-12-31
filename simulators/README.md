@@ -25,6 +25,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_rotation_hours.py` | `rotate.py` keeps the hours of today when stopped, killed or running past midnight | |
 | `sim_shared_presets.py` | shared presets and the real settings windows | |
 | `sim_dashboard.py` | reporting runs to the dashboard | |
+| `sim_work_time.py` | what counts as working and as idle, also when old logs are sent again | |
 | `sim_names.py`, `sim_path_tiles.py` | reading names and path numbers | |
 | `sim_ardy_knight.py`, `sim_blisterwood_trees.py`, `sim_Blast_Furnace.py`, `sim_Giants_Foundry.py`, `sim_MM_Main_Game.py` | the new versions on the branch `claude-modern-scripts`, not the older ones here: set `SIM_REPO` to a copy of that branch | scenario, seed, hours |
 

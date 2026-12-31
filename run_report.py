@@ -56,16 +56,33 @@ EXPECTED_STOPS = ('finished', 'run time reached', 'real-time limit', 'blackout',
 
 
 # ------------------------------------------------------------------ what the account was doing
+RESTS = ('short_break', 'afk', 'distracted')        # logged as they start, with their length
+
+
+def repaint(stretches, start, end, old, new):
+    """The same stretches, with what is `old` between start and end turned into `new`."""
+    out = []
+    for state, a, b in stretches:
+        lo, hi = max(a, start), min(b, end)
+        if state != old or hi <= lo:
+            out.append([state, a, b])
+        else:
+            out += [x for x in ([old, a, lo], [new, lo, hi], [old, hi, b]) if x[2] > x[1]]
+    return out
+
+
 class Timeline:
-    """Turns session log events into stretches of time: 'playing', 'break' (in the game),
-    'paused' (you took over) and 'offline' (logged out). Works for a live run and for
-    reading back an old log."""
+    """Turns session log events into stretches of time: 'playing' (working), 'break' (in the
+    game doing nothing: breaks, AFK moments, distracted pauses), 'paused' (you took over) and
+    'offline' (logged out). A break while a batch was still being made counts as playing for as
+    long as the batch went on. Works for a live run and for reading back an old log."""
 
     def __init__(self, start, state='playing'):
         self.done = []                      # finished stretches: [state, start, end]
         self.state = state
         self.since = start
         self.back_at = None                 # a short break ends by itself at this time
+        self.rested_at = None               # when the last break started
         self.break_marked = False           # a long_break_start was seen
 
     def change(self, state, at):
@@ -76,6 +93,8 @@ class Timeline:
         if at > self.since:
             self.done.append([self.state, self.since, at])
         self.state, self.since = state, at
+        if state == 'break':
+            self.rested_at = at
 
     def _short_break_over(self, now):
         if self.back_at is not None and now >= self.back_at:
@@ -91,32 +110,27 @@ class Timeline:
             self.change('playing', at)
         elif event == 'pause':
             self.change('paused', at)
-        elif event == 'short_break' and self.state == 'playing':
+        elif event in RESTS and self.state == 'playing':
             self.change('break', at)
             self.back_at = at + number(value)
+        elif event == 'batch_ran' and self.rested_at is not None:   # this long into the last break
+            self._repaint(self.rested_at, min(at, self.rested_at + number(value)), 'break', 'playing')
         elif event == 'long_break_start':
             self.break_marked = True
             if self.state != 'offline':
                 self.change('break', at)
         elif event == 'long_break':
             if not self.break_marked:       # older logs only say it once the break is over
-                self._was_break(at - number(value), at)
+                self._repaint(at - number(value), at, 'playing', 'break')
             elif self.state == 'break':
                 self.change('playing', at)
             self.break_marked = False
 
-    def _was_break(self, start, end):
-        """Turn the playing time between start and end into break time."""
-        state = self.state
-        self.change('', end)                # close the current stretch
-        out = []
-        for s, a, b in self.done:
-            lo, hi = max(a, start), min(b, end)
-            if s != 'playing' or hi <= lo:
-                out.append([s, a, b])
-                continue
-            out += [x for x in (['playing', a, lo], ['break', lo, hi], ['playing', hi, b]) if x[2] > x[1]]
-        self.done, self.state, self.since = out, state, end
+    def _repaint(self, start, end, old, new):
+        if end > self.since:                # close the current stretch
+            self.done.append([self.state, self.since, end])
+            self.since = end
+        self.done = repaint(self.done, start, end, old, new)
 
     def asleep(self, start, end):
         """The VM was suspended from start to end."""
@@ -388,7 +402,8 @@ def old_run(path, vm, sessions):
     reason = next((r.get('detail') for r in rows if r['event'] == 'stop'), None)
     if reason is None and time.time() - os.path.getmtime(path) < 1800:
         return None
-    first = next((r['event'] for r in rows if r['event'] in ('login', 'logged_out_detected', 'trip_start')), '')
+    first = next((r['event'] for r in rows if r['event'] in (
+        'login', 'logged_out_detected', 'trip_start', 'logout', 'long_break_start', *RESTS)), '')
     timeline = Timeline(start, 'offline' if first in ('login', 'logged_out_detected') else 'playing')
     at = start
     for r in rows:

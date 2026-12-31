@@ -3960,11 +3960,16 @@ def wait_processing(expected, done_check=None, drift_bgr=None, slack=1.5,
             if not in_game():
                 return 'done'                        # callers check for a logout themselves
             running_for = time.time() - start
+            batch_secs = remaining
             if resume is not None:
                 stopped = _stopped_meanwhile(running_for >= remaining, MAKE_MEMORY[0] != logins,
                                              action_secs, left)
             if MAKE_MEMORY[0] == logins:             # logging out stops the batch right away
                 remaining = max(0.0, remaining - running_for)
+                to_do = left() if stopped and left is not None and action_secs else None
+                if to_do is not None:                # a level-up stopped it early
+                    batch_secs -= to_do * action_secs
+                log_event('batch_ran', round(max(0.0, min(batch_secs, running_for)), 1))   # so not all idle
     resumes = 0
     while True:
         start = time.time()

@@ -235,7 +235,16 @@ def save_run(run, sent_at):
         if old and ended is None and (old['ended'] or old['as_of'] > as_of):
             return                          # an older update arriving late
         if old and old['ended'] and run.get('from_log'):
-            return                          # reported live, which knows more than the old log
+            # Reported live, which knows more than the old log, except for the short pauses:
+            # those used to be reported as playing
+            known = [tuple(r) for r in db.execute('SELECT state, start, end FROM stretches WHERE run_id = ? '
+                                                  'ORDER BY start', (run_id,))]
+            for _, state, a, b in stretches:
+                if state == 'break':
+                    known = run_report.repaint(known, a, b, 'playing', 'break')
+            db.execute('DELETE FROM stretches WHERE run_id = ?', (run_id,))
+            db.executemany('INSERT INTO stretches VALUES (?, ?, ?, ?)', [(run_id, *x) for x in known])
+            return
         db.execute('''
             INSERT INTO runs (id, vm, script, preset, account, started, ended, reason, trips, as_of, progress)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -588,10 +597,23 @@ def stretches_between(db, start, end):
 
 def hours_by_account(db, start, end):
     out = {}
-    for name, state, a, b in stretches_between(db, start, end):
-        if state != 'offline':
-            hours = out.setdefault(name, {'playing': 0.0, 'break': 0.0, 'paused': 0.0})
-            hours[state] += (b - a) / 3600
+    listed = load_list(db)
+    for row in db.execute('''SELECT s.state, SUM(MIN(s.end, ?) - MAX(s.start, ?)) AS secs, r.account, r.picked_account, r.vm
+                             FROM stretches s JOIN runs r ON r.id = s.run_id
+                             WHERE s.end > ? AND s.start < ? GROUP BY s.run_id, s.state''', (end, start, start, end)):
+        hours = out.setdefault(account_of(row, listed), dict.fromkeys(STATES, 0.0))
+        hours[row['state']] += row['secs'] / 3600
+    return out
+
+
+def simpler(stretches):
+    """For drawing: without the pauses that are too short to see on a day."""
+    out = []
+    for state, a, b in stretches:
+        if out and a - out[-1][2] < 1 and (state == out[-1][0] or b - a < 45):
+            out[-1][2] = b
+        else:
+            out.append([state, a, b])
     return out
 
 
@@ -629,6 +651,7 @@ def page_data(day=None, days=14):
         line = {name: [] for name in names}
         for name, state, a, b in stretches_between(db, line_start, line_end):
             line[name].append([state, a, b])
+        line_hours = hours_by_account(db, line_start, line_end)
         line_runs = [describe(r, now, listed) for r in db.execute(
             'SELECT * FROM runs WHERE started < ? AND as_of > ? ORDER BY started', (line_end, line_start))]
         runs = [describe(r, now, listed) for r in db.execute(
@@ -652,7 +675,8 @@ def page_data(day=None, days=14):
                       'run': describe(latest[n], now, listed) if n in latest else None,
                       'banned': banned[name_key(n)]['day'] if name_key(n) in banned else None,
                       'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
-        'timeline': {'start': line_start, 'end': line_end, 'stretches': line, 'runs': line_runs},
+        'timeline': {'start': line_start, 'end': line_end, 'runs': line_runs, 'hours': line_hours,
+                     'stretches': {name: simpler(x) for name, x in line.items()}},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
         'rotations': rotations, 'vms': vms,
         'stops': stops, 'runs': runs, 'runs_cut': len(runs) == RUN_LIMIT,
