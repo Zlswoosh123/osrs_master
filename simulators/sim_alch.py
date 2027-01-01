@@ -43,7 +43,7 @@ lit=cv2.imread(ASSETS+'high_alch.png')
 low=book[528:548,632:652].copy()
 full=book.copy(); full[577:597,789:807]=lit
 dim=book.copy(); q=dim[528:548,632:652]; bg=np.array([41,53,62]); m=np.abs(q.astype(int)-bg).max(2)>14; q[m]=(q[m]*.22).astype(np.uint8)
-TP={'Varrock':(684,528),'Lumbridge':(736,528),'Falador':(632,552),'Camelot':(788,552),'Ardougne':(762,576)}[TELE]
+TP={'Varrock':(684,528),'Lumbridge':(736,528),'Falador':(632,552),'Camelot':(788,552),'House':(684,552),'Ardougne':(762,576)}[TELE]
 ticon=cv2.imread(R+f'/images/tele_{TELE.lower()}.png')
 def withtele(b):
     b=b.copy(); a=b[TP[1]:TP[1]+20,TP[0]:TP[0]+20]

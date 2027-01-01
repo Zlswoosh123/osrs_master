@@ -68,8 +68,9 @@ SLOTS = s['item_slots'] or [SPELL['slot']]
 # After a teleport the next alch has to wait too: this many ticks to start with. If the
 # game ignores that alch, the script waits a tick longer from then on.
 TELEPORT_WAIT_TICKS = 3
-TELEPORT_WAIT_MAX = 6
-LETTER_PIXELS = 3        # teleport icons differ only in their letter, by 6 pixels or more
+TELEPORT_WAIT_MAX = 10 if TELEPORT == 'House' else 6      # the house has to load
+# Teleport icons differ only in the white letter (by 6 pixels or more) or the house (by 41 or more)
+LETTER_PIXELS = 15 if TELEPORT == 'House' else 3
 
 MAX_FAILS = 4            # casts in a row that didn't work before giving up
 MAX_UNCHANGED = 5        # casts in a row that changed nothing in the inventory

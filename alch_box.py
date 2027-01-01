@@ -14,7 +14,7 @@ MIN_WINDOW_WIDTH = 420
 
 # Names must match the *_BGR constants in functions2.py
 MODE_OPTIONS = ["Alch", "Teleport", "Alch + teleport (max XP)"]
-TELEPORT_OPTIONS = ["Varrock", "Lumbridge", "Falador", "Camelot", "Ardougne"]   # images/tele_<name>.png
+TELEPORT_OPTIONS = ["Varrock", "Lumbridge", "Falador", "Camelot", "House", "Ardougne"]   # images/tele_<name>.png
 SPELL_OPTIONS = ["High alch", "Low alch"]          # names must match SPELLS in alch.py
 COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
 
