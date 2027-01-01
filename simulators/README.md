@@ -25,6 +25,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_trade.py` | `trade_all` | scenario, seed |
 | `sim_rotation.py` | `rotate.py` steered by a real dashboard server | |
 | `sim_saved_rotations.py` | making, editing and switching saved rotations, on the VM and from the dashboard (port 8766) | |
+| `sim_log.py` | what a script prints reaches the dashboard, also after a restart of it or a crash of the script (port 8767) | |
 | `sim_rotation_hours.py` | `rotate.py` keeps the hours of today when stopped, killed or running past midnight | |
 | `sim_shared_presets.py` | shared presets and the real settings windows | |
 | `sim_dashboard.py` | reporting runs to the dashboard | |

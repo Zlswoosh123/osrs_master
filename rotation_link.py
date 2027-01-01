@@ -96,6 +96,11 @@ class Link:
         return bool(orders)
 
 
+def log_name(config):
+    """Under which name the dashboard keeps what rotate.py on this VM prints."""
+    return f"{config['vm']}/rotation"
+
+
 def presets_here(scripts, folder_path):
     """{script: {'file': its presets file, 'here': preset names on this VM,
     'linked': names on the main PC of the shared ones}}"""

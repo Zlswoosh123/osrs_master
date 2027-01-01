@@ -63,6 +63,8 @@ While one runs:
   an account out on a VM: `python blackout.py exempt NAME`. For one run: `set OSRS_IGNORE_BLACKOUT=1`.
 - `python dashboard.py setup`, then `python dashboard.py`, on the main PC: a page with all accounts,
   hours, progress, supplies, skill levels and why a run stopped. It prints a line to paste on each VM.
+- "Show log" on a VM's card on that page shows what its script prints, live. "Rotation log" does the same for `rotate.py`.
+  On the VM itself the scripts a rotation runs print in the window `rotate.py` runs in.
 - After pulling an update of `dashboard.py` or `dashboard.html`, run `python dashboard.py` again.
 - "Share with all VMs" in a settings window keeps that preset the same everywhere.
 - `python bank_pin.py set ACCOUNT` stores a bank PIN in Windows Credential Manager.

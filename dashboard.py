@@ -22,6 +22,7 @@ Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline,
 Pacific; "auto" for the ones in blackout.py, null for none). All times and days on the page are Pacific.
 """
 import base64
+import collections
 import contextlib
 import datetime as dt
 import hashlib
@@ -298,6 +299,50 @@ def save_run(run, sent_at):
         if run.get('skills'):
             save_skills(db, run_id, run['skills'], shift)
         drop_old_stops(db)
+
+
+class Consoles:
+    """What the scripts and rotate.py on the VMs print. Only in memory: after a restart the VMs
+    send what they still have. See run_report.Console."""
+    LINES, RUNS = 500, 60                   # kept per run, and of how many runs
+    WATCHED = 10                            # seconds since the page last asked
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.runs = {}                      # run id -> log, the one heard from last at the end
+
+    def receive(self, data):
+        run_id, started = str(data['run'])[:300], float(data['started'])
+        first, oldest = int(data['first']), int(data['oldest'])
+        lines = [str(line)[:500] for line in data['lines']]
+        if not run_id or not 0 <= oldest <= first:
+            raise ValueError('bad log')
+        with self.lock:
+            log = self.runs.pop(run_id, None)
+            if not log or log['started'] != started:        # new, or the program was started again
+                log = {'started': started, 'next': 0, 'asked': log['asked'] if log else 0,
+                       'lines': collections.deque(maxlen=self.LINES)}
+            self.runs[run_id] = log
+            while len(self.runs) > self.RUNS:
+                del self.runs[next(iter(self.runs))]
+            if first <= log['next'] or first == oldest:     # else some are missing: ask for them
+                log['lines'] += lines[max(0, log['next'] - first):]
+                log['next'] = max(log['next'], first + len(lines))
+            return {'next': log['next'], 'watched': time.time() - log['asked'] < self.WATCHED}
+
+    def show(self, run_id):
+        with self.lock:
+            log = self.runs.get(run_id)
+            if log:
+                log['asked'] = time.time()
+            return log and {'lines': list(log['lines'])}
+
+    def names(self):
+        with self.lock:
+            return list(self.runs)
+
+
+CONSOLES = Consoles()
 
 
 def heard_from(vm, here):
@@ -795,7 +840,7 @@ def page_data(day=None, days=14):
         'timeline': {'start': line_start, 'end': line_end, 'runs': line_runs, 'hours': line_hours,
                      'stretches': {name: simpler(x) for name, x in line.items()}},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
-        'rotations': rotations, 'vms': vms,
+        'rotations': rotations, 'vms': vms, 'logs': CONSOLES.names(),
         'stops': stops, 'runs': runs, 'runs_cut': len(runs) == RUN_LIMIT,
     }
 
@@ -878,6 +923,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if url.path == '/api/stop':
             stop = load_stop(dict(urllib.parse.parse_qsl(url.query)).get('run'))
             return self.answer(200 if stop else 404, stop or {'error': 'not kept any more'})
+        if url.path == '/api/log':
+            log = CONSOLES.show(dict(urllib.parse.parse_qsl(url.query)).get('run'))
+            return self.answer(200 if log else 404, log or {'error': 'not kept any more'})
         return self.answer(404, {'error': 'not found'})
 
     def do_POST(self):
@@ -925,6 +973,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(403, {'error': 'wrong key - run the setup line from dashboard.py again'})
             data = json.loads(body)
             heard_from(data['run'].get('vm') if self.path == '/api/run' else data.get('vm'), self.path == '/api/here')
+            if self.path == '/api/console':
+                return self.answer(200, CONSOLES.receive(data))
             if self.path == '/api/presets/list':
                 return self.answer(200, {'presets': shared_presets(data['script'])})
             if self.path == '/api/presets/save':

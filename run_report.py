@@ -19,6 +19,7 @@ Files (not in git, they're per VM): run_report.json, run_reports_unsent/
 """
 import argparse
 import atexit
+import collections
 import csv
 import datetime as dt
 import glob
@@ -267,6 +268,95 @@ def send_kept(config):
     return sent
 
 
+# ------------------------------------------------------------------ what it prints
+class Console:
+    """Sends everything this program prints, errors too, to the dashboard ("Show log" there).
+    It still shows up here as well, line by line. Nothing in here may print."""
+    LINES = 500                             # kept here, in case the dashboard has to catch up
+    EVERY, WATCHED_EVERY = 10, 2            # seconds; the second while somebody has the log open
+    OLD_DASHBOARD = 300                     # seconds to wait when it doesn't know about logs
+
+    def __init__(self, config, run_id):
+        self.config = dict(config, addresses=list(config['addresses']))     # ask() reorders them
+        self.run_id, self.started = run_id, time.time()
+        self.lock = threading.Lock()
+        self.lines = collections.deque(maxlen=self.LINES)
+        self.count = 0                      # lines printed so far
+        self.sent = 0                       # of those, how many the dashboard has
+        self.part = {}                      # the line each stream is in the middle of
+        self.reachable = True
+        self.over = threading.Event()
+        self.sending = threading.Lock()
+        sys.stdout, sys.stderr = _Copied(sys.stdout, self), _Copied(sys.stderr, self)
+        threading.Thread(target=self._loop, daemon=True).start()
+        atexit.register(self._close)
+
+    def add(self, stream, text):
+        with self.lock:
+            *whole, self.part[stream] = (self.part.get(stream, '') + text).split('\n')
+            self.lines += [line.rstrip()[:500] for line in whole]
+            self.count += len(whole)
+
+    def _send(self):
+        """Returns whether somebody is watching."""
+        with self.sending:
+            for _ in range(2):              # twice if the dashboard was restarted and lost the log
+                with self.lock:
+                    oldest = self.count - len(self.lines)
+                    first = max(self.sent, oldest)
+                    lines = list(self.lines)[first - oldest:]
+                _, text = ask(self.config, '/api/console', {
+                    'vm': self.config['vm'], 'run': self.run_id, 'started': self.started,
+                    'oldest': oldest, 'first': first, 'lines': lines})
+                answer = json.loads(text)
+                self.sent = int(answer['next'])
+                if self.sent >= first:
+                    break
+            return bool(answer['watched'])
+
+    def _loop(self):
+        wait = self.WATCHED_EVERY
+        while not self.over.wait(wait):
+            try:
+                wait = self.WATCHED_EVERY if self._send() else self.EVERY
+                self.reachable = True
+            except Exception as error:      # the script goes on whatever happens here
+                self.reachable = False
+                old = isinstance(error, Refused) and str(error).startswith('404')
+                wait = self.OLD_DASHBOARD if old else self.EVERY
+
+    def _close(self):
+        """The last lines, maybe about a crash."""
+        self.over.set()
+        if self.reachable:
+            try:
+                self._send()
+            except Exception:
+                pass
+
+
+class _Copied:
+    """sys.stdout or sys.stderr, with a copy of everything for the Console."""
+
+    def __init__(self, stream, console):
+        self._stream, self._console = stream, console
+
+    def write(self, text):
+        self._console.add(id(self), text)
+        if self._stream is not None:        # None when started without a window
+            self._stream.write(text)
+            if '\n' in text:
+                self._stream.flush()
+        return len(text)
+
+    def flush(self):
+        if self._stream is not None:
+            self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 # ------------------------------------------------------------------ a live run
 class Reporter:
     """Follows one run. The session log passes its events on; a background thread sends."""
@@ -369,7 +459,9 @@ def start(run_id, script, account, online, progress, skills):
             in_game = online()
         except Exception:
             in_game = True
-        return Reporter(config, run_id, script, account, in_game, progress, skills)
+        reporter = Reporter(config, run_id, script, account, in_game, progress, skills)
+        Console(config, reporter.run['id'])
+        return reporter
     except Exception as error:
         print(f'Not reporting to the dashboard: {error!r}')
         return None

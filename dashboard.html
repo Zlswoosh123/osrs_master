@@ -114,6 +114,8 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
 #skills td, #skills th { padding-right: 7px; } #skills th abbr { text-decoration: none; }
 #skills small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
 #skills td.one { color: var(--muted); } #skills img { display: block; margin: 6px 0; }
+#log[open] { display: flex; flex-direction: column; height: calc(100dvh - 20px); overflow: hidden; }
+#log pre { flex: 1; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }
 #code { font-size: 26px; font-weight: 600; letter-spacing: 4px; }
 @media (max-width: 700px) {
   main { padding: 12px 10px 40px; }
@@ -190,6 +192,7 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
     <div class="bar"><button id="fresh">Clear history</button><button id="fresh-yes" hidden>Yes, clear it</button><button id="fresh-no" hidden>Cancel</button><span class="muted" id="fresh-note"></span></div></section>
 </main>
 <dialog id="stop" aria-labelledby="stop-title"><div class="bar"><h2 id="stop-title"></h2><button class="right" id="stop-close">Close</button></div><div id="stop-body"></div></dialog>
+<dialog id="log" aria-labelledby="log-title"><div class="bar"><h2 id="log-title"></h2><span class="muted" id="log-note" role="status"></span><button class="right" id="log-close">Close</button></div><pre id="log-lines" tabindex="0"></pre></dialog>
 <dialog id="edit" aria-labelledby="edit-title"><div class="bar"><h2 id="edit-title"></h2><button class="right" id="edit-close">Cancel</button></div><div id="edit-body"></div></dialog>
 <div id="tip" hidden></div>
 <script>
@@ -320,6 +323,36 @@ function seeStop(r) {
   return b;
 }
 
+// What a script or rotate.py prints on its VM, as it goes on. run: the id of its log
+let logOpen = '', logTimer = 0;
+function seeLog(run, title, text = 'Show log') {
+  if (!data.logs.includes(run)) return null;
+  return small(text, () => {
+    logOpen = run; $('log-title').textContent = title; $('log-note').textContent = ''; $('log-lines').textContent = '';
+    if (!$('log').open) $('log').showModal();
+    readLog();
+  }, {className: 'see', 'aria-label': `${text}: ${title}`});
+}
+async function readLog() {
+  clearTimeout(logTimer);
+  const run = logOpen, pre = $('log-lines');
+  let note = '';
+  try {
+    const r = await fetch('/api/log?run=' + encodeURIComponent(run));
+    if (!r.ok) throw new Error(r.status === 404 ? 'the log is no longer kept' : 'error ' + r.status);
+    const text = (await r.json()).lines.join('\n');
+    if (run !== logOpen) return;
+    if (text !== pre.textContent) {
+      const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;       // you may be reading further up
+      pre.textContent = text;
+      if (atEnd) pre.scrollTop = pre.scrollHeight;
+    }
+  } catch (e) { note = `Not up to date: ${e.message}`; }
+  if (run !== logOpen) return;
+  $('log-note').textContent = note;
+  logTimer = setTimeout(readLog, 2000);
+}
+
 function drawAccounts() {
   // online: a script is running, also while it has logged out for a break
   const shown = data.accounts.filter(a => !view.status || (view.status === 'online') === Boolean(a.run && a.run.live));
@@ -402,7 +435,7 @@ function drawVms() {
       : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
       : ['No script running', "Can't tell if it's on. Run once on it: python run_report.py autostart"];
     return el('div', {className: 'box ' + v.state},
-      el('div', {}, el('span', {className: 'dot ' + (live ? a && a.state || 'playing' : '')}), el('b', {}, v.vm), ' ', title), el('small', {}, note), ...(live ? progress(r) : []).filter(Boolean));
+      el('div', {}, el('span', {className: 'dot ' + (live ? a && a.state || 'playing' : '')}), el('b', {}, v.vm), ' ', title, v.state === 'rotation' ? seeLog(v.vm + '/rotation', `Rotation on ${v.vm}`) : r ? seeLog(r.id, `${r.script} on ${v.vm}`) : null), el('small', {}, note), ...(live ? progress(r) : []).filter(Boolean));
   }) : [el('p', {className: 'muted'}, 'No VMs yet. Set one up with the line dashboard.py prints.')]));
 }
 
@@ -525,6 +558,7 @@ function drawRotation(v) {
   };
   return el('div', {className: 'vm'},
     el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now), ...endRun(v, order), ' ',
+      seeLog(v.vm + '/rotation', `Rotation on ${v.vm}`, 'Rotation log'), ' ',
       v.saved ? small('New rotation', () => editRotation(v, null), {'aria-label': `New rotation on ${v.vm}`}) : null),
     ...savedRotations(v),
     held ? el('div', {className: 'call'}, `Waiting for you since ${when(d.since)}: it's ${d.account}'s turn. Untick Hold when you're done.`) : null,
@@ -734,6 +768,9 @@ async function load() {
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
   el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--break)', verticalAlign: '4px'}}), LABEL.offline));
 $('get-code').addEventListener('click', getCode);
+$('log-close').addEventListener('click', () => $('log').close());
+$('log').addEventListener('click', e => { if (e.target === $('log')) $('log').close(); });      // beside it
+$('log').addEventListener('close', () => { logOpen = ''; clearTimeout(logTimer); $('log-lines').textContent = ''; });
 $('edit-close').addEventListener('click', () => $('edit').close());
 $('edit').addEventListener('close', () => $('edit-body').replaceChildren());
 $('stop-close').addEventListener('click', () => $('stop').close());

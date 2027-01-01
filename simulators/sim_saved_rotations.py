@@ -13,7 +13,7 @@ for f in ('dashboard.py','dashboard.html','run_report.py','blackout.py'): shutil
 json.dump({'port':PORT,'key':'k'*32},open(T+'/pc/dashboard.json','w'))
 fake='''
 import os,time
-f=open(f"logs/{os.path.basename(__file__)[:-3]}_{time.time()}.csv","w"); mine="long_"+os.environ["OSRS_ACCOUNT"]; end=time.time()+float(open(mine if os.path.exists(mine) else "long").read())
+f=open(f"logs/{os.path.basename(__file__)[:-3]}_{time.time()}.csv","w"); mine="long_"+os.environ["OSRS_ACCOUNT"]; print("busy as",os.environ["OSRS_ACCOUNT"]); end=time.time()+float(open(mine if os.path.exists(mine) else "long").read())
 while time.time()<end and not os.path.exists("end_run_request"): time.sleep(.05)
 why=open("why").read() if os.path.exists("why") else "run time reached"
 f.write("time,elapsed_min,script,trip,event,value,detail\\na,0,x,1,stop,,"+why+"\\n"); f.close()
@@ -102,6 +102,8 @@ order('save',{'was':'','name':'Gem crab','accounts':crab}); ok('made on the page
 order('save',{'was':'My rotation','name':'Bank','accounts':[account('fox','routine.py','pies and bows'),account('owl','routine.py','pies and bows')]})
 ok('the one that is on: renamed and changed',lambda:cfg('VM1')['rotation']=='Bank' and cfg('VM1')['accounts'][0]['script']=='routine.py' and cfg('VM1')['daily_hours']==8 and 'Session: owl - routine.py' in out('VM1'))
 w('VM1/long','4'); ok('owl plays',plays('owl')); ok('fox plays',plays('fox')); order('use',{'name':'Gem crab','hold':False})
+ok('what a script prints shows up at once where rotate.py runs',lambda:'busy as fox' in out('VM1').split('Session: ')[-1],1)
+ok('the rotation has a log on the page',lambda:'VM1/rotation' in http('/api/data')['logs'] and any('Session: fox' in l for l in http('/api/log?run=VM1/rotation')['lines']))
 ok('switch reaches the VM, fox plays on',lambda:cfg('VM1')['rotation']=='Gem crab' and rot()['doing']['account']=='fox' and rot()['doing']['script']=='routine.py')
 n=out('VM1').count('Session:'); ok('elk, new in it, is next with gem crab',lambda:out('VM1').split('Session: ')[n+1].startswith('elk - gem_crab.py "crab melee"')); ok('then fox',lambda:out('VM1').split('Session: ')[n+2].startswith('fox - gem_crab.py "crab range"'))
 w('VM1/long_elk','60'); ok('elk again',plays('elk')); order('use',{'name':'Bank','hold':True}); ok('switch that waits for me',lambda:[a.get('hold') for a in cfg('VM1')['accounts']]==[True,True])

@@ -33,6 +33,7 @@ End run stops the account that is playing now and logs it out; the next account 
 Script and preset changes count from the account's next turn and stay in the rotation that is
 on; edits to rotation.json count too. In that file "accounts" is the rotation that is on, and
 "others" has the rest.
+What the scripts print shows up in this window, and on the dashboard under Show log.
 Today's hours are saved every minute, so you can stop this at any time, for example to update.
 Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
 """
@@ -66,6 +67,7 @@ STATE = os.path.join(HERE, 'rotation_state.json')
 ACCOUNTS_DIR = os.path.join(HERE, 'accounts')
 LOG_DIR = os.path.join(HERE, 'logs')
 NAME_AREA = (312, 296, 520, 318)        # the account name under "Play Now" (screen coords)
+GAME_SIZE = (865, 830)                  # of the client, at the top left of the screen
 NAME_MATCH = 0.9                        # same name ~1.0, different names <= 0.3 (measured)
 DAILY_HOURS = 7                         # unless rotation.json has its own number
 OLD_DAILY_HOURS = 10                    # setup used to save this one as a number: still the default
@@ -128,13 +130,34 @@ def bring_to_front(hwnd, others=()):
         if h != hwnd and win32gui.IsWindow(h):
             win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
     win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-    win32gui.MoveWindow(hwnd, 0, 0, 865, 830, True)
+    win32gui.MoveWindow(hwnd, 0, 0, *GAME_SIZE, True)
     try:
         pyautogui.press('alt')                  # lets Windows hand focus to another window
         win32gui.SetForegroundWindow(hwnd)
     except Exception:
         pass
     time.sleep(1.5)                             # let it redraw
+
+
+def console_beside_game():
+    """Every session brings the game to the front at the top left of the screen. Put the window
+    this runs in next to it, or the game covers what the scripts print. Only when it is a window
+    of its own (not PyCharm) and there is room."""
+    if os.name != 'nt':
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        h = ctypes.windll.kernel32.GetConsoleWindow()
+        h = user32.GetAncestor(h, 3) or h           # 3: its owner, the real window of Windows Terminal
+        if not h or not win32gui.IsWindowVisible(h) or win32gui.IsIconic(h):
+            return
+        left, top, right, bottom = win32gui.GetWindowRect(h)
+        room = user32.GetSystemMetrics(0) - GAME_SIZE[0]
+        if room >= 300 and left < GAME_SIZE[0] and top < GAME_SIZE[1]:
+            win32gui.MoveWindow(h, GAME_SIZE[0], max(0, top), min(right - left, room), bottom - top, True)
+    except Exception as error:
+        say(f"Couldn't move this window next to the game: {error!r}")
 
 
 def read_name_area():
@@ -749,7 +772,8 @@ def wait_for_script(child, account, run, seconds):
 def run_session(account, hwnd, hours_left, run):
     env = dict(os.environ, OSRS_PRESET=account['preset'], OSRS_CLIENT_HWND=str(hwnd),
                OSRS_ACCOUNT=account['name'],
-               OSRS_MAX_HOURS=f'{hours_left:.2f}', OSRS_ROTATION='1')
+               OSRS_MAX_HOURS=f'{hours_left:.2f}', OSRS_ROTATION='1',
+               PYTHONUNBUFFERED='1')                 # or its lines can show up here much later
     env.pop('OSRS_IGNORE_BLACKOUT', None)            # the rotation always keeps to it
     started = time.time()
     say(f"Session: {account['name']} - {account['script']} \"{account['preset']}\" "
@@ -898,6 +922,9 @@ def run():
     if not config:
         print('No usable rotation.json - run "python rotate.py setup" first.')
         return
+    console_beside_game()
+    if LINK.config:                                 # "Rotation log" on the dashboard
+        run_report.Console(LINK.config, rotation_link.log_name(LINK.config))
     for file in SCRIPTS.values():                   # so the page can offer the shared presets
         if shared_presets.sync(os.path.join(HERE, file)):
             break                                   # main PC not there: the copies here will do
