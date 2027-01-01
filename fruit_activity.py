@@ -63,9 +63,12 @@ class FruitBaskets(Activity):
     unit = 'baskets filled'
     break_places = f2.BREAK_PLACES
 
-    def __init__(self, settings):
-        super().__init__(settings, 'PINK', settings['keep_slots'])
+    def __init__(self, settings, keep=None):
+        super().__init__(settings, 'PINK', settings['keep_slots'] if keep is None else keep)
         self.afk = AfkMoments(settings['afk_every'], settings['afk_length'])
+
+    def begin(self):
+        self.afk.plan()                                 # not one that came due during another step
 
     def away(self, place):
         """Call at each of AFK_PLACES: takes the break or the AFK moment that is due there. True if it did."""

@@ -3,7 +3,7 @@ scenarios: full runes many logout noalch warn total norunes_tele
 With a curse before each alch (the mode is set by itself): curse, curse_hits (no splash gear: a guard can be
 cursed once a minute), curse_nobody, curse_noxp (no XP counter), curse_runes (they run out), curse_logout,
 curse_hurt (low on health), curse_drops (XP drops float over the counter), curse_Stun (that spell),
-curse_calm (guards lose interest when you teleport), curse_flat (bare ground: can't see the teleport land). A cursed guard comes after you and hits, and while it does the
+SIM_ROUTINE=1 in front: as a step of routine.py. curse_calm (guards lose interest when you teleport), curse_flat (bare ground: can't see the teleport land). A cursed guard comes after you and hits, and while it does the
 game refuses curses on the others. The teleport lands a few tiles off and the camera glides there"""
 import sys, os, types, random, runpy, collections, time
 import numpy as np, cv2
@@ -222,9 +222,14 @@ import bot_run; bot_run.hitpoints=lambda:int(hp[0])
 T0=clock[0]
 mod('alch_box',CURSE_MODE='Curse + alch + teleport',ask=lambda:dict(mode=MODE,from_bank=False,curse=CSPELL,target_color='PINK',stop_hp=10,teleport=TELE,teleport_ticks=4,spell=spell,item_slots=slots if scen=='many' else [],item_warning=scen=='warn',ge_color=None,
  total_casts=(300 if MODE=='Teleport' and scen!='total' else None) if scen!='total' else 30 if scen=='total' else None,run_hours=float(os.environ.get('HOURS') or 3),short_break_every=(4,12),short_break_length=(20,150),long_break_every=(2,4) if scen=='curse_logout' else (45,100),long_break_length=(5,13)))
+if os.environ.get('SIM_ROUTINE'):       # the same as the only step of routine.py, with everything in the inventory already
+    step=dict(sys.modules['alch_box'].ask(),keep_slots=[],staff=None,tools={},bank_slots=[0]); import teleport_activity as ta
+    def load(self): self.caster.slots=list(slots); self.caster.items={}; self.fresh_look(); self.loaded=self.away=True
+    ta.Teleporting.load=load; ta.Teleporting.not_ready=lambda self:None
+    mod('routine_box',ask=lambda:dict(step,steps=[dict(preset='Magic: x',kind='Magic',settings=step,tab=None,minutes=(10,20),count='',tools={})],swap_tools=False))
 import io,contextlib; out=io.StringIO()
 try:
-    with contextlib.redirect_stdout(out): runpy.run_path(R+'/AIO_Magic.py',run_name='__main__')
+    with contextlib.redirect_stdout(out): runpy.run_path(R+('/routine.py' if os.environ.get('SIM_ROUTINE') else '/AIO_Magic.py'),run_name='__main__')
 except BaseException as e: print('CRASH',repr(e))
 open(W+'/out.txt','w').write(out.getvalue())
 gg=sorted(gaps) or [0]

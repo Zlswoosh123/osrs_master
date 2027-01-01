@@ -23,6 +23,10 @@ alch*: an alch step between two others. Ten items on two rows of the bank, runes
   round), places (the alch preset says where the runes are, not the Tool slot). Says whether any item got lost.
   magic alch*: AIO_Magic.py on its own, with the same words. Add: tele (a teleport after every alch: it leaves
   the bank), teleonly, total (200 casts).
+tele*: routine only. Alch + teleport between two other steps, with the words of alch*. Add: near (the banker is in
+  sight where most teleports land), noanswer (nobody answers the popup that asks to walk back), last (it's the
+  last step and has no limit), teleonly.
+fruit*: a fruit basket step between two others. fruitout: the fruit runs out. fruitkick: logouts.
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process|magic> <scenario> <seed> <hours>"""
 import sys, os, json
@@ -76,18 +80,26 @@ if END:
     if END[1]=='pie': pies=dict(craft,bank_slots='0-3',finish_watch='Highest Slot B slot',steps=[dict(a=f'{7*i}-{7*i+6}',b=f'{7*i+7}-{7*i+13}',actions='7',ticks='2') for i in range(3)])
     json.dump({'presets':{'craft':dict(fletch=fletch,two=craft,pie=pies).get(END[1],craft),'arrows':arrows}},open(R+'/presets.json','w'))
     if END[1]=='cook' and MODE=='routine': json.dump({'presets':{'r':dict(steps=steps[:2],run_hours=H)}},open(R+'/routine_presets.json','w'))
-ALCH=SCEN.startswith('alch')
+ALCH=SCEN.startswith(('alch','tele'))
+FRUIT=SCEN.startswith('fruit')
 if ALCH:
     json.dump({'presets':{'al':dict(spell='Low alch' if 'low' in SCEN else 'High alch',bank_slots='0' if 'move' in SCEN else '0-9',keep_places='move' not in SCEN,staff='staff' in SCEN)}},open(R+'/alch_presets.json','w'))
-    if MODE=='magic' or 'places' in SCEN:
+    if MODE=='magic' or 'places' in SCEN or 'tele' in SCEN:
         rs,st=('2','0') if 'swapped' in SCEN else ('0','2') if 'staff' in SCEN else ('0, 1','')
         new=dict(from_bank=True,rune_slots=rs+(', 3' if 'tele' in SCEN else ''),staff_slot=st,rune_tab='Tab 8',item_tab='Tab 9',staff=False,run_hours=H,total_casts='200' if 'total' in SCEN else '',
             mode='Teleport' if 'teleonly' in SCEN else 'Alch + teleport (max XP)' if 'tele' in SCEN else 'Alch')
         d=json.load(open(R+'/alch_presets.json')); d['presets']['al'].update(new); json.dump(d,open(R+'/alch_presets.json','w'))
     al=dict(preset='Alch: al',tab='Tab 9',minutes='' if 'few' in SCEN else '8-12',count='',tool_slots='' if 'places' in SCEN else '2, 0' if 'swapped' in SCEN else '0, 2' if 'staff' in SCEN else '0, 1',tool_tab='' if 'places' in SCEN else 'Tab 8')
     json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='4',count=''),al,dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
+    if MODE=='routine' and 'tele' in SCEN:
+        al.update(tool_slots='',tool_tab='',preset='Magic: al',minutes='' if 'last' in SCEN or 'few' in SCEN else '8-12')
+        other=dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1'); first=dict(preset='Crafting: craft',tab='Tab 1',minutes='4',count='')
+        json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN and 'teleonly' not in SCEN else [first,other,al] if 'last' in SCEN else [first,al,other],run_hours=H)}},open(R+'/routine_presets.json','w'))
     ITEMS_=[f'a{i}' for i in range(10)]; KIND={}
     if 'bad' in SCEN: KIND={'a1':'junk','a2':'warn','a4':'odd'}
+if FRUIT:
+    json.dump({'presets':{'oranges':dict(run_hours=H)}},open(R+'/fruit_basket_presets.json','w'))
+    json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='5',count=''),dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9',count=''),dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook','magic':'al'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
@@ -148,7 +160,7 @@ class G(Game):
         s.note,s.keep=('switch' in n,'switch' not in n)     # the bank's two switches: withdraw as note, placeholders
         if ALCH:
             TABS[9]=['nature','fire','staff','law']; TABS[10]=list(ITEMS_); s.tabsel=1; s.q='X'
-            s.spr.update({k:dot(c) for k,c in dict(axe=(170,170,120),coins=(40,200,240)).items()}); s.away=False; s.tlock=0
+            s.spr.update({k:dot(c) for k,c in dict(axe=(170,170,120),coins=(40,200,240)).items()}); s.away=s.near=False; s.tlock=0
             s.spr.update(nature=wiki('Nature_rune'),fire=wiki('Fire_rune'),staff=wiki('Staff_of_fire'),law=wiki('Law_rune'))
             for i,k in enumerate(ITEMS_):
                 s.spr[k]=dot((25*i,255-20*i,120+12*i)); q=s.spr['n:'+k]=s.spr[k].copy(); q[3:7,6:14,:3]=(190,220,230)
@@ -161,6 +173,8 @@ class G(Game):
             for a in ((577,597,785,809),(526,550,630,654)): q=s.dim[a[0]:a[1],a[2]:a[3]]; m=np.abs(q.astype(int)-(41,53,62)).max(2)>14; q[m]=(q[m]*.22).astype(np.uint8)
             s.book4=s.book3.copy(); s.book4[528:548,684:704]=cv2.imread(R+'/images/tele_varrock.png')
             s.arceuus='arc' in n; s.kick=0.006 if 'kick' in n else 0; s.start=s.owned()
+        if FRUIT:
+            TABS[10]=['fruit','basket']; s.spr.update(fruit=wiki('Orange'),basket=wiki('Basket'),full=wiki('Oranges_5')); s.stock['fruit']=20*12+7 if 'out' in n else 10**6; s.stock['basket']=10**6; s.tabsel=1; s.kick=0.01 if 'kick' in n else 0
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
@@ -174,6 +188,7 @@ class G(Game):
                 k='junk' if then=='junk' else dict(fletch='oak',two='B2',cook='raw2').get(what,'junk'); t.append(k); s.stock[k]=10**4 if then=='junk' else per+5
                 if then=='next' and (what,at) in(('fletch',0),('two',1),('cook',0)): s.target+=per+5
             if 'kick' in END: s.kick=0.01
+    def land(s): s.away=True; s.near='near' in SCEN and s.rng.random()<.6; s.cache.clear()
     def owned(s):
         """Everything of the alch step that exists, in the bank, the inventory or worn."""
         have=collections.Counter({k:s.stock[k] for k in ITEMS_+['staff','axe','nature']})
@@ -223,7 +238,7 @@ class G(Game):
         if s.gone and not STACK and not ALCH and (not s.bank or 'now' in END): s.move_up()
     def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.equip=False; s.busy=0
     def spots(s):
-        if ALCH and s.away: return []
+        if ALCH and s.away: return [('bank','PINK',260,520,310,570)] if s.near else []
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
@@ -277,7 +292,7 @@ class G(Game):
             if ALCH:
                 if 'tele' in SCEN and 682<=x<706 and 526<=y<550 and 'law' in s.inv.values():
                     if clock[0]<s.tlock: s.st['teleport click ignored']+=1; return
-                    s.tlock=clock[0]+2.4; s.away=True; s.use_up('law',1); s.st['teleports']+=1; return
+                    s.tlock=clock[0]+2.4; s.after(1.8,s.land); s.use_up('law',1); s.st['teleports']+=1; return
                 a=(630,654,526,550) if 'low' in SCEN else (785,809,575,599)
                 if s.arceuus or not(a[0]<=x<a[1] and a[2]<=y<a[3]): s.bad['clicked other spell %d,%d'%(x,y)]+=1; return
                 s.maybe_kick()
@@ -333,7 +348,7 @@ class G(Game):
         s.dialog=False; s.job+=1; s.menu=None; j=s.job; sel=s.selected; s.selected=None
         def arrive():
             if s.job!=j: return
-            if n=='bank': s.bank=True
+            if n=='bank': s.bank=True; s.st['walked back by itself']+=ALCH and s.away; s.away=False
             elif 'inv' in SCEN and s.inv.get(sel)!='raw': s.bad['nothing raw used on the fire']+=sel is not None
             elif 'raw' in s.inv.values(): s.menu=('raw',)
             elif 'raw2' in s.inv.values(): s.menu=('raw2',)
@@ -347,6 +362,14 @@ class G(Game):
             if old: s.inv[i]=old
             else: del s.inv[i]
             return
+        if FRUIT and k in('fruit','full'): s.bad['clicked '+k]+=1; return
+        if k=='basket':
+            def fill():
+                f=[q for q in sorted(s.inv) if s.inv[q]=='fruit'][:5]
+                if s.inv.get(i)!='basket' or s.bank or len(f)<5: return
+                for q in f: del s.inv[q]
+                s.inv[i]='full'; s.st['baskets filled']+=1
+            s.after(s.rng.uniform(.05,.65),fill); return
         if s.dialog and MODE=='craft': s.dialog=False; return      # a level-up message swallows the click
         if k=='grimy' and s.selected is None:            # clean it, then the others by itself
             s.job+=1; j=s.job
@@ -483,6 +506,15 @@ if 'clerk' in SCEN:
         def log_in():
             if not g.logged: login(); g.pos[:]=[379,373]
         g.f2.ensure_logged_in=log_in; return _run(*a,**k)
+    runpy.run_path=run_path
+if 'tele' in SCEN:
+    _run1=runpy.run_path
+    def confirm(text='',title='',buttons=(),timeout=None):
+        g.st['popups']+=1
+        if not g.away: g.bad['asked to walk, but at the bank']+=1
+        if 'noanswer' in SCEN: game.clock[0]+=timeout/1000; return 'Timeout'
+        game.clock[0]+=60; g.away=False; return 'Resume'
+    def run_path(*a,**k): g.f2.pyautogui.confirm=confirm; return _run1(*a,**k)
     runpy.run_path=run_path
 if 'fix' in SCEN:
     _t=game.clock[0]

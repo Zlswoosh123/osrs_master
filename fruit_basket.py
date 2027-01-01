@@ -15,13 +15,13 @@ It is all clicking, so it does nothing more often than the other scripts: AFK mo
 timer, anywhere in a trip, on top of short breaks, long breaks and lapses in attention.
 """
 import bot_run as b
-import fruit_basket_box as m    # shows the settings window when imported
+import fruit_basket_box as m
 import functions2 as f2
 from activity import Stop
 from fruit_activity import FruitBaskets
 
 b.place_window()
-s = m.settings
+s = m.ask()                     # the settings window
 work = FruitBaskets(s)
 
 

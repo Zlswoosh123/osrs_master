@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import alch_box
+import fruit_basket_box
 import gathering_box
 import herb_clean_box
 import message_box
@@ -17,7 +18,9 @@ SCREEN_MARGIN = 40
 START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
 # whose presets a step can use
 KINDS = {"Crafting": message_box, "Processing": processing_box,
-         "Herb cleaning": herb_clean_box, "Alch": alch_box, "Gathering": gathering_box}
+         "Herb cleaning": herb_clean_box, "Magic": alch_box, "Fruit baskets": fruit_basket_box,
+         "Gathering": gathering_box}
+OLD_NAMES = {"Alch: ": "Magic: "}       # what presets were called in routines saved earlier
 
 # preset: "Crafting: NAME", "Herb cleaning: NAME"... tool_slots, tool_tab: where in the bank the tools
 # are that the preset keeps in its locked slots (no tab = the step's tab). "0, 1 all" takes one
@@ -40,9 +43,18 @@ def read_step_presets():
     return found
 
 
+def preset_name(saved):
+    """What the list calls the preset of a step that was saved earlier."""
+    for old, new in OLD_NAMES.items():
+        if saved.startswith(old):
+            return new + saved[len(old):]
+    return saved
+
+
 # ------------------------------------------------------------------ validation
 def parse_step(number, raw, step_presets):
     where = f"Step {number}"
+    raw["preset"] = preset_name(raw["preset"])
     if not raw["preset"]:
         raise ValueError(f"{where}: pick a preset, or clear the row.")
     if raw["preset"] not in step_presets:
@@ -54,8 +66,8 @@ def parse_step(number, raw, step_presets):
         needs_tab = bool(raw["tool_slots"])
     else:
         needs_tab = True
-    if kind == "Alch":
-        raw["tab"] = raw["tab"] or values.get("item_tab", "")
+    if kind == "Magic":
+        raw["tab"] = raw["tab"] or values.get("item_tab") or values.get("rune_tab") or ""
     if raw["tab"] not in TABS and (needs_tab or raw["tab"]):
         raise ValueError(f"{where}: pick the bank tab its {'tools' if kind == 'Gathering' else 'materials'} are in.")
     box = KINDS[kind]
@@ -67,12 +79,15 @@ def parse_step(number, raw, step_presets):
         if not settings["banking"]:
             raise ValueError(f'{where} ({raw["preset"]}): it never uses the bank. In AIO_Crafting, '
                              'tick "Bank after every batch" or "Take whole stacks out once" in this preset.')
-    if kind == "Alch":
-        from_preset = check_alch(where, raw, settings)
+    if kind == "Magic":
+        from_preset = check_magic(where, raw, settings)
     if kind == "Gathering":
         settings["keep_slots"] = gathering_box.kept_slots(settings)
-    tools = settings["tools"] if kind == "Alch" and from_preset else parse_tools(where, raw, settings)
-    if kind == "Alch" and not from_preset:              # the runes are kept locked, the staff gets worn
+    if leaves_bank(kind, settings):
+        tools = {}                                      # it takes its runes out itself and locks nothing
+    else:
+        tools = settings["tools"] if kind == "Magic" and from_preset else parse_tools(where, raw, settings)
+    if kind == "Magic" and not from_preset:              # the runes are kept locked, the staff gets worn
         staff = tools.pop(settings["keep_slots"].pop()) if settings["staff_is_last_tool"] else None
         settings["staff"] = staff[:2] if staff else None
         tools = {slot: (tab, place, "All") for slot, (tab, place, _) in tools.items()}
@@ -84,12 +99,20 @@ def parse_step(number, raw, step_presets):
             "tools": tools}
 
 
-def check_alch(where, raw, settings):
-    """An alch preset as a step: its runes (and staff) always come out of the bank. Returns whether the
+def leaves_bank(kind, settings):
+    """A magic step with a teleport: it takes everything along and has to come back."""
+    return kind == "Magic" and settings["mode"] != "Alch"
+
+
+def check_magic(where, raw, settings):
+    """A magic preset as a step: its runes (and staff) always come out of the bank. Returns whether the
     preset says where they are; else the step's Tool slot does."""
-    if settings["mode"] != "Alch":
-        raise ValueError(f'{where} ({raw["preset"]}): a teleport would take the account away from the bank. '
-                         'Use a preset with the mode "Alch" in a routine.')
+    if leaves_bank("Magic", settings):
+        if not settings["from_bank"]:
+            raise ValueError(f'{where} ({raw["preset"]}): in AIO_Magic, tick "Take everything out of the bank first", '
+                             'fill in where the runes are and save the preset.')
+        settings["keep_slots"] = []
+        return True
     if settings["tools"]:
         return True
     try:
@@ -145,6 +168,8 @@ def parse_tools(where, raw, settings):
 
 def bank_slots_used(settings):
     """The bank slots the materials come from."""
+    if "basket_slot" in settings:
+        return {settings["fruit_slot"], settings["basket_slot"]}
     if "bank_slots" in settings:                        # crafting, alching
         return set(settings["bank_slots"])
     return {settings["bank_slot"]} if "bank_slot" in settings else set()
@@ -152,7 +177,7 @@ def bank_slots_used(settings):
 
 def slots_used(step):
     s = step["settings"]
-    if step["kind"] in ("Gathering", "Herb cleaning", "Alch"):
+    if step["kind"] in ("Gathering", "Herb cleaning", "Magic", "Fruit baskets"):
         return set()                    # fills whatever is free
     if s.get("bank_once"):
         return set()                    # so do two whole stacks
@@ -181,15 +206,16 @@ def check_spots(steps, bank_color):
 def check_alch_slots(steps):
     """Nothing another step needs may be where an alch step takes its items: raise ValueError then."""
     for i, step in enumerate(steps, start=1):
-        if step["kind"] != "Alch":
+        if step["kind"] != "Magic" or step["settings"]["mode"] == "Teleport":
             continue
         mine = step["settings"]["bank_slots"]
         moves_up = not step["settings"]["keep_places"]
         for j, other in enumerate(steps, start=1):
-            places = {(tab, place) for tab, place, _ in other["tools"].values()}
-            if other["kind"] == "Alch" and other["settings"]["staff"]:
+            tools = other["settings"]["tools"] if leaves_bank(other["kind"], other["settings"]) else other["tools"]
+            places = {(tab, place) for tab, place, _ in tools.values()}
+            if other["kind"] == "Magic" and other["settings"]["staff"]:
                 places.add(other["settings"]["staff"])
-            if other["kind"] != "Alch":
+            if other["kind"] != "Magic":
                 places |= {(other["tab"], place) for place in bank_slots_used(other["settings"])}
             for tab, place in sorted(places, key=str):
                 if tab != step["tab"]:
@@ -211,10 +237,10 @@ def check_together(steps):
     if len(set(colors.values())) > 1:
         listed = ", ".join(f"step {i} {color}" for i, color in colors.items())
         raise ValueError(f"All steps use the same bank, so its highlight color must be the same ({listed}). "
-                         "Processing, herb cleaning and alching always use PINK.")
+                         "Processing, herb cleaning, magic and fruit baskets always use PINK.")
     check_spots(steps, next(iter(colors.values()), "PINK"))
     check_alch_slots(steps)
-    swap = any(step["tools"] for step in steps)
+    swap = any(step["tools"] or leaves_bank(step["kind"], step["settings"]) for step in steps)
     for j, other in enumerate(steps, start=1):
         locked = set(other["settings"].get("keep_slots", ()))
         if not locked or other["tools"]:
@@ -302,6 +328,7 @@ def get_user_inputs():
         for i, row in enumerate(step_rows):
             for key in STEP_FIELDS:
                 row[key].set(steps[i].get(key, "") if i < len(steps) else "")
+            row["preset"].set(preset_name(row["preset"].get()))
         for key, var in form.items():
             var.set(values.get(key, DEFAULTS[key]))
 
@@ -354,8 +381,10 @@ def get_user_inputs():
              "Herb cleaning with Degrime needs the Arceuus spellbook: on another one the step is skipped.\n"
              "Its runes in locked slots count as tools (0 all, 1 all = both rune stacks). A preset set to\n"
              "Click the herbs works on any spellbook and needs no runes.\n"
-             "Alch: its preset says where the runes and the staff are, so leave Tool slot blank. Standard\n"
-             "spellbook only: on Arceuus the step is skipped.\n"
+             "Magic (AIO_Magic): its preset says where the runes and the staff are, so leave Tool slot blank.\n"
+             "Standard spellbook only: on Arceuus the step is skipped. With a teleport it gets back to the bank\n"
+             "by itself only if the banker is in sight where it lands. Else a popup asks you to walk, and\n"
+             "without an answer it goes on with that step until it runs out. So put such a step last.\n"
              "Gathering: only its tools need a bank tab. A popup asks you to walk to the spot and back.\n"
              "The preset's own amount, run duration and breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",

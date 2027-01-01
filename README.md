@@ -37,7 +37,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `AIO_Agility.py` | Agility laps: 16 courses, among them every rooftop, Prifddinas, Ape Atoll and Gnome Stronghold |
 | `gem_crab.py` | Fight the Gemstone Crab through the caves, with a special attack weapon swap |
 | `herb_clean.py` | Clean herbs with the Degrime spell, or by clicking them |
-| `fruit_basket.py` | Fill baskets with oranges, apples or other fruit to sell |
+| `fruit_basket.py` | Fill baskets with oranges, apples or other fruit to sell. Also a step of `routine.py` |
 | `AIO_Magic.py` | High or low alch, teleports, or both, also with a curse on a tagged monster before each alch. It takes the runes, a staff and the items out of the bank itself. Also a step of `routine.py` |
 | `salvaging.py` | Sailing salvage: collect, sort, drop |
 | `gotr.py` | Guardians of the Rift |
@@ -86,7 +86,7 @@ before it as `....bak`.
 
 - `functions2.py`: mouse, waiting, bank, inventory, login, breaks, session log. Every current script uses it.
 - `*_box.py`: settings windows. `ui_common.py`, `settings_form.py` and `shared_presets.py` are what they share.
-- `activity.py`, `*_activity.py`: one trip of crafting, processing, gathering, herb cleaning, alching or fruit baskets. `alching.py`: casting alchs and teleports. `cursing.py`: casting curses on tagged monsters.
+- `activity.py`, `*_activity.py`: one trip of crafting, processing, gathering, herb cleaning, alching or fruit baskets. `alching.py`: casting alchs and teleports. `cursing.py`: casting curses on tagged monsters. `teleport_activity.py`: the magic modes with a teleport as a step of `routine.py`.
 - `bot_run.py`: the main loop for newer scripts.
 - `images/`: pictures the scripts look for. Before removing one, search the code for its name without
   the extension too: some names are put together while running.

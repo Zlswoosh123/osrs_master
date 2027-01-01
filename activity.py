@@ -1,6 +1,6 @@
 """
 What the activities (crafting_activity.py, processing_activity.py, herb_activity.py,
-gathering_activity.py, fruit_activity.py, alch_activity.py) have in common. An activity knows how to do one trip: AIO_Crafting.py,
+gathering_activity.py, fruit_activity.py, alch_activity.py, teleport_activity.py) have in common. An activity knows how to do one trip: AIO_Crafting.py,
 AIO_Processing.py, herb_clean.py and AIO_Gathering.py repeat one of them, routine.py goes
 through several.
 
@@ -46,6 +46,7 @@ class Activity:
     per_trip = 0
     tab = None                  # the bank tab its materials are in, set by routine.py
     at_bank = True              # False: it has its own spot, away from the bank
+    away = False                # at_bank, but it teleported away: give_back() gets it back
     break_places = {}           # see f2.BREAK_PLACES
     MAX_FAILED = 3              # trips in a row where nothing got made
 
@@ -66,6 +67,9 @@ class Activity:
 
     def finish(self):
         pass
+
+    def before_logout(self):
+        """The run is over: get to where logging out works."""
 
     def give_back(self):
         """Its turn in a routine is over, still at the bank: undo what banking the inventory wouldn't

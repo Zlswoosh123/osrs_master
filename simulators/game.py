@@ -167,7 +167,7 @@ class Game:
         def setx(slot,n): s.xamt=n; f2.NEED_WITHDRAW_X[0]=False; clock[0]+=4; s.on_bank_slot(slot); return True
         f2.set_withdraw_x=setx
         base=dict(run_hours=s.hours,camera_zoom=None,short_break_every=(4,12),short_break_length=(20,150),long_break_every=(45,100),long_break_length=(5,13),total=None)
-        mod(s.script+'_box',settings={**base,**s.settings})
+        v={**base,**s.settings}; mod(s.script+'_box',settings=v,ask=lambda:v)
         orig=f2.SessionLog.close if hasattr(f2,'SessionLog') else None
         if orig:
             def close(self,reason,*a,**k): s.end=reason; return orig(self,reason,*a,**k)

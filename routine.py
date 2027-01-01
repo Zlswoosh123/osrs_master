@@ -1,9 +1,9 @@
 """
-Go through several crafting, processing, herb cleaning, alching and gathering presets in one run,
-from one bank.
+Go through several crafting, processing, herb cleaning, magic, fruit basket and gathering presets in
+one run, from one bank.
 
-Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean, AIO_Magic or AIO_Gathering, the
-bank tab its materials are in, and how long to do it (minutes, an amount, or until the
+Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean, AIO_Magic, fruit_basket or
+AIO_Gathering, the bank tab its materials are in, and how long to do it (minutes, an amount, or until the
 materials run out). The steps repeat in order until the run time is up. When a step runs out of materials, or won't start
 3 trips in a row, the next one goes on; if it fails again on its next turn it's left out.
 
@@ -19,8 +19,11 @@ Herb cleaning with Degrime needs the Arceuus spellbook. On another one those ste
 and the dashboard says so. Changed it during a pause (Ctrl+Shift+P)? Then they're back in. A
 preset set to "Click the herbs" works on any spellbook.
 
-Alching needs the standard spellbook, so it's left out on Arceuus. It takes the items out as notes,
-one after the other, and puts each in the inventory slot under the spell (see alch_activity.py).
+Magic steps need the standard spellbook, so they're left out on Arceuus. Alch takes the items out as
+notes, one after the other, and puts each in the inventory slot under the spell (see alch_activity.py).
+The modes with a teleport take all runes and items along and leave the bank. Afterwards the script goes
+back by itself if it sees the banker where the teleport lands. Else a popup asks you to walk there, and
+without an answer it goes on with that step (see teleport_activity.py).
 
 Start at the bank with everything highlighted that the presets need.
 """
@@ -33,14 +36,21 @@ import travel
 from activity import NextItemNoGood, Stop, ToolGone, UsedUp, WrongSpellbook
 from alch_activity import Alching
 from crafting_activity import Crafting
+from fruit_activity import FruitBaskets
 from gathering_activity import Gathering, visible
 from herb_activity import HerbCleaning
 from processing_activity import Processing
+from teleport_activity import Teleporting
 from ui_common import parse_count
 
 
-KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Herb cleaning': HerbCleaning, 'Alch': Alching,
-         'Gathering': Gathering}
+def magic(settings, keep):
+    """What does this AIO_Magic preset, depending on its mode."""
+    return (Alching if settings['mode'] == 'Alch' else Teleporting)(settings, keep)
+
+
+KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Herb cleaning': HerbCleaning, 'Magic': magic,
+         'Fruit baskets': FruitBaskets, 'Gathering': Gathering}
 
 
 class Step:
@@ -119,6 +129,13 @@ class Step:
         self.there = False
         return True
 
+    def carry_on(self, for_good=False):
+        """Another turn right away, from where it is now. for_good: until it's used up."""
+        self.end()
+        self.new_limits()
+        if for_good:
+            self.ends_at = self.target = None
+
     def end(self):
         # it never started: maybe only half the materials came along, so learn that anew
         self.expected_items = None if self.work.failed else f2.EXPECTED_ITEMS
@@ -144,6 +161,7 @@ class Step:
 
     def cannot_go_on(self, why, for_good=False):
         self.turn_failed = True
+        self.problem = why
         self.failed_turns += 1
         if for_good or self.failed_turns >= self.MAX_FAILED_TURNS:
             self.used_up = why
@@ -254,7 +272,7 @@ def run(steps, tools, settings, log):
         f2.PROGRESS.begin(step.target, step_ends_at(), step.work.unit, step.label, run_ends_at=t_end)
 
     def time_up(reason):
-        if begun and step.work.at_bank and f2.in_game():
+        if begun and step.work.at_bank and not step.work.away and f2.in_game():
             step.work.give_back()
         return reason
 
@@ -291,7 +309,26 @@ def run(steps, tools, settings, log):
             begun = True
             show_step()
         elif step.over():
-            if not step.leave() or not put_away(step.work):
+            following = next_step(steps, step)
+            if step.work.away and following in (None, step):     # no need to go back to the bank
+                add_time(step.work.take_waited())
+                if step.turn_failed:
+                    step.used_up = step.used_up or step.problem
+                    return none_left()
+                step.carry_on()
+                show_step()
+                continue
+            try:
+                left = step.leave()
+            except travel.NobodyAnswered:
+                if step.turn_failed:
+                    raise
+                add_time(step.work.take_waited())
+                f2.say(f'Nobody there to walk to the bank - going on with {step.label} until it runs out')
+                step.carry_on(for_good=True)
+                show_step()
+                continue
+            if not left or not put_away(step.work):
                 continue                     # logged out: the top of the loop logs back in
             add_time(step.work.take_waited())
             step.end()
@@ -359,6 +396,8 @@ def main():
         f2.picture_of_stop(reason)
         if f2.LOGOUT_WHEN_DONE and not reason.startswith('stopped by you'):
             try:
+                for step in steps:
+                    step.work.before_logout()
                 if f2.in_game():
                     f2.logout()
             except Exception as error:

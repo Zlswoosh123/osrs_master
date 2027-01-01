@@ -1,7 +1,11 @@
-"""Settings window for fruit_basket.py."""
-from settings_form import Choice, Text, ask, count_or_blank, run_section, slots, whole
+"""Settings window for fruit_basket.py. routine_box.py reads its presets with fill_in() and parse_values()."""
+import os
+
+import settings_form
+from settings_form import Choice, Text, count_or_blank, run_section, slots, whole
 from ui_common import LAST_BANK_SLOT, parse_minutes_range
 
+PRESETS_FILE = os.path.join(settings_form.HERE, 'fruit_basket_presets.json')
 COLORS = ['(none)', 'GREEN', 'BLUE', 'RED', 'YELLOW', 'TEAL', 'ORANGE', 'PURPLE']      # the banker is PINK
 
 
@@ -19,7 +23,7 @@ def check(s):
         raise ValueError("The Grand Exchange and the safety tile can't share a color.")
 
 
-settings = ask('Fruit Basket Settings', 'fruit_basket_presets.json', [
+SECTIONS = [
     ('Each trip', [
         Text('fruit_slot', 'Bank slot with the fruit (0-47):', '0', whole('Bank slot with the fruit', 0, LAST_BANK_SLOT)),
         Text('basket_slot', 'Bank slot with the empty baskets (0-47):', '1', whole('Bank slot with the baskets', 0, LAST_BANK_SLOT)),
@@ -35,8 +39,25 @@ settings = ask('Fruit Basket Settings', 'fruit_basket_presets.json', [
     ]),
     run_section(Text('total', 'Baskets to fill (number, or range 800-1200; blank = no limit):', '',
                      count_or_blank('Baskets to fill'))),
-], check, defaults={            # more time off than the other scripts: this one is all clicking
+]
+OWN_DEFAULTS = {                # more time off than the other scripts: this one is all clicking
     'run_hours': '1-3',
     'short_break_every': '3-9', 'short_break_length': '25-180',
     'long_break_every': '30-70', 'long_break_length': '6-13',
-})
+}
+DEFAULTS = settings_form.default_values(SECTIONS, OWN_DEFAULTS)
+
+
+def fill_in(preset):
+    """The raw form values of a preset, with defaults for settings it doesn't have yet."""
+    return {key: preset.get(key, default) for key, default in DEFAULTS.items()}
+
+
+def parse_values(values):
+    """Raw form values -> settings. Raises ValueError with a user-friendly message."""
+    return settings_form.read_values(SECTIONS, values, check)
+
+
+def ask():
+    """Show the settings window (or use the rotation's preset) and return the settings."""
+    return settings_form.ask('Fruit Basket Settings', os.path.basename(PRESETS_FILE), SECTIONS, check, OWN_DEFAULTS)

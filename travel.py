@@ -11,6 +11,10 @@ ARRIVE_CHECK = 6        # seconds to look for the place's highlight before askin
 ANSWER_WITHIN = 15      # minutes a popup waits for you: nobody may be there (overnight, rotation)
 
 
+class NobodyAnswered(Stop):
+    """The popup timed out: you're not there to walk."""
+
+
 def ask_you(text, title, what, done):
     """Pop up and wait for you: 'Resume' or 'Stop'. what: for the log. Returns (choice, seconds
     waited). No answer for ANSWER_WITHIN minutes: 'Resume' if done() says you did it anyway and
@@ -55,7 +59,7 @@ def go(there, place, highlight):
                                  'Routine - time to walk', 'walk', done=there)
         total += waited
         if choice != 'Resume':
-            raise Stop(popup_stop(choice, 'walking'))
+            raise (NobodyAnswered if choice == 'Timeout' else Stop)(popup_stop(choice, 'walking'))
         f2.focus_game()
         f2.hwait(0.8, 0.4, lo=0.3, hi=2.0)
         hint = f"I can't see the {highlight} highlight there yet.\n\n"
