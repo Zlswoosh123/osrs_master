@@ -88,6 +88,13 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .vm { margin-bottom: 14px; } .vm:last-child { margin-bottom: 0; }
 .vm .head { margin: 4px 0; } .vm .head b { margin-right: 8px; }
 .call { border: 1px solid var(--break); border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-weight: 600; }
+.saved { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.saved .box.on { border: 2px solid var(--playing); padding: 7px 11px; }
+.saved .box button, .head button, #everywhere button { font-size: 12px; padding: 1px 8px; margin: 4px 6px 0 0; }
+#everywhere { margin-bottom: 14px; } #everywhere select { margin: 0 6px; }
+.who { display: grid; grid-template-columns: minmax(110px, auto) 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.who label { overflow-wrap: anywhere; } .who select { width: 100%; min-width: 0; }
+.bad { color: var(--bad); font-weight: 600; }
 .vm .end { font-size: 12px; padding: 1px 8px; margin: 2px 0 2px 8px; font-weight: 400; }
 .vm select { max-width: 330px; }
 .vm label { white-space: nowrap; cursor: pointer; } .vm input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px; }
@@ -111,6 +118,10 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
   header { gap: 2px 12px; }
   button, select, input, textarea { font-size: 16px; min-height: 40px; }  /* under 16px, iPhones zoom in on a tap */
   tr .ban, .vm .end, td input[type=date], .extra button, button.see { font-size: 14px; min-height: 34px; padding: 2px 10px; }
+  .saved .box button, .head button, #everywhere button { font-size: 14px; min-height: 34px; padding: 2px 10px; }
+  .saved { grid-template-columns: 1fr; }
+  .who input[type=checkbox] { width: 22px; height: 22px; min-height: 0; vertical-align: -5px; }
+  .who { grid-template-columns: 1fr auto; } .who select { grid-column: 1 / -1; grid-row: 2; }
   .vm select { width: 100%; max-width: none; }
   .vm input[type=checkbox] { width: 22px; height: 22px; min-height: 0; vertical-align: -5px; }
   .vm label { display: inline-block; padding: 6px 0; }
@@ -140,7 +151,9 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
     <div class="scroll" id="accounts"></div></section>
   <section><div class="bar"><h2>VMs</h2><span class="muted" id="vm-count"></span></div><div id="vms"></div></section>
   <section><h2>Rotation</h2>
+    <p class="muted">Save a rotation for each thing you like to do, and switch between them. Each one says which accounts take part, in which order, with which script and preset. Changing an account in the table changes the rotation that is on.</p>
     <p class="muted">Changes count from the account's next turn. A run that is going on finishes first, unless you press End run, which stops it and logs the account out. Hold: when the account's turn comes, its client is brought to the front and that VM's rotation waits until you untick it.</p>
+    <div id="everywhere"></div>
     <div class="scroll" id="rotations"></div></section>
   <section><div class="bar"><h2 id="line-title">Timeline</h2>
       <span class="right"></span>
@@ -168,13 +181,14 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
     <div class="bar"><button id="fresh">Clear history</button><button id="fresh-yes" hidden>Yes, clear it</button><button id="fresh-no" hidden>Cancel</button><span class="muted" id="fresh-note"></span></div></section>
 </main>
 <dialog id="stop" aria-labelledby="stop-title"><div class="bar"><h2 id="stop-title"></h2><button class="right" id="stop-close">Close</button></div><div id="stop-body"></div></dialog>
+<dialog id="edit" aria-labelledby="edit-title"><div class="bar"><h2 id="edit-title"></h2><button class="right" id="edit-close">Cancel</button></div><div id="edit-body"></div></dialog>
 <div id="tip" hidden></div>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
 const STATES = ['playing', 'break', 'paused'];
 const LABEL = {playing: 'Working', break: 'Idle in the game (breaks, pauses)', paused: 'Paused (you took over)', offline: 'Logged out, script running'};
-const view = {end: '', day: '', days: 14, who: '', howMany: 10, status: '', perDay: 'working'};
+const view = {end: '', use: null, useAll: '', day: '', days: 14, who: '', howMany: 10, status: '', perDay: 'working'};
 let data = null, request = 0, soon = 0;
 
 // names come from the VMs: always set as text, never as HTML
@@ -364,7 +378,110 @@ function drawVms() {
   }) : [el('p', {className: 'muted'}, 'No VMs yet. Set one up with the line dashboard.py prints.')]));
 }
 
+const SCRIPT = s => s.replace(/\.py$/, '');
+const small = (text, action, more = {}) => { const b = el('button', more, text); b.addEventListener('click', action); return b; };
+// A script and preset list for one account. chosen: {script, preset}, kept on the list if the VM doesn't have it
+function jobPicker(v, name, chosen) {
+  const id = (s, p) => JSON.stringify([s, p]);
+  const pick = el('select', {'aria-label': `Script and preset for ${name}`}, ...v.jobs.filter(([, presets]) => presets.length).map(([script, presets]) =>
+    el('optgroup', {label: SCRIPT(script)}, ...presets.map(p => el('option', {value: id(script, p)}, `${SCRIPT(script)}: ${p}`)))));
+  if (chosen && !v.jobs.some(([s, presets]) => s === chosen.script && presets.includes(chosen.preset)))
+    pick.prepend(el('option', {value: id(chosen.script, chosen.preset)}, `${SCRIPT(chosen.script)}: ${chosen.preset} (not found on ${v.vm})`));
+  if (chosen) pick.value = id(chosen.script, chosen.preset);
+  else { pick.prepend(el('option', {value: ''}, 'Pick a script and preset')); pick.value = ''; }
+  return pick;
+}
+const useRotation = (v, name, hold) => send('/api/order', {vm: v.vm, account: '', action: 'use', value: {name, hold}});
+// "Switch" was pressed: ask whether you want to move the accounts first. go(hold)
+function askUse(text, go, cancel) {
+  return el('div', {className: 'call'}, text + ' ', small('Switch', () => go(false)),
+    small('Switch, wait for me at each account', () => go(true)), small('Cancel', cancel),
+    el('small', {className: 'muted', style: {fontWeight: 400}}, 'Waiting for you puts every account on Hold, so you can move or resupply it first. A run that is going on finishes first, unless you press End run.'));
+}
+function savedRotations(v) {
+  const s = v.saved;
+  if (!s) return [el('small', {}, `To save several rotations here, pull the new code on ${v.vm} and start rotate.py again.`)];
+  const redraw = () => { view.use = null; drawRotations(); };
+  const asked = view.use && view.use.vm === v.vm && s.all.some(r => r.name === view.use.name) ? view.use.name : '';
+  return [el('div', {className: 'saved'}, ...s.all.map(r => {
+    const on = r.name === s.on;
+    return el('div', {className: 'box' + (on ? ' on' : '')}, el('b', {}, r.name), on ? el('span', {className: 'muted'}, s.changing ? ' (on, waiting)' : ' (on)') : null,
+      ...r.accounts.map(a => el('small', {}, `${a.name}: ${SCRIPT(a.script)}, ${a.preset}`)),
+      on ? null : small('Switch to this', () => { view.use = {vm: v.vm, name: r.name}; drawRotations(); }, {'aria-label': `Switch ${v.vm} to ${r.name}`}),
+      small('Edit', () => editRotation(v, r), {'aria-label': `Edit ${r.name} on ${v.vm}`}));
+  })),
+  asked ? askUse(`Switch ${v.vm} to ${asked}?`, async hold => { view.use = null; if (await useRotation(v, asked, hold)) { document.activeElement.blur(); load(); } else drawRotations(); }, redraw) : null,
+  s.waiting ? el('small', {}, v.running ? `Sent, waiting for ${v.vm}` : `Applied when rotate.py starts on ${v.vm}`) : null,
+  s.note ? el('small', {}, el('span', {className: 'bad'}, 'Not changed: '), s.note) : null];
+}
+// one switch for every VM that has a rotation with this name
+function drawEverywhere() {
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase(), vms = data.rotations.filter(v => v.saved), names = [];
+  for (const v of vms) for (const r of v.saved.all) {
+    const found = names.find(n => same(n.name, r.name));
+    if (found) found.at.push([v, r.name]); else names.push({name: r.name, at: [[v, r.name]]});
+  }
+  const shared = names.filter(n => n.at.length > 1);
+  if (!shared.length) return $('everywhere').replaceChildren();
+  const chosen = shared.find(n => n.name === view.useAll);
+  const pick = el('select', {'aria-label': 'Rotation for all VMs'}, el('option', {value: ''}, 'Pick a rotation'),
+    ...shared.map(n => el('option', {value: n.name}, `${n.name} (${n.at.map(([v]) => v.vm).join(', ')})`)));
+  pick.value = chosen ? chosen.name : '';
+  pick.addEventListener('change', () => { view.useAll = pick.value; drawEverywhere(); });
+  const done = () => { view.useAll = ''; drawEverywhere(); };
+  const out = [el('label', {}, 'Switch all VMs to', pick)];
+  if (chosen) {
+    const go = chosen.at.filter(([v, name]) => v.saved.on !== name), rest = vms.filter(v => !chosen.at.some(([w]) => w === v));
+    const others = rest.length ? ` ${rest.map(v => v.vm).join(', ')} ${rest.length > 1 ? "don't" : "doesn't"} have it and will not change.` : '';
+    out.push(go.length ? askUse(`Switch ${go.map(([v]) => v.vm).join(', ')} to ${chosen.name}?${others}`, async hold => {
+      const sent = await Promise.all(go.map(([v, name]) => useRotation(v, name, hold)));
+      done();
+      if (sent.every(Boolean)) { document.activeElement.blur(); load(); }
+    }, done) : el('small', {className: 'muted'}, `It is on already.${others}`));
+  }
+  $('everywhere').replaceChildren(...out);
+}
+// The window to make or change a rotation. r: the one to change, or null for a new one
+function editRotation(v, r) {
+  const jobs = r ? r.accounts : v.saved.all.find(x => x.name === v.saved.on).accounts;      // a new one starts as a copy
+  const names = [...jobs.map(a => a.name), ...v.saved.known.filter(n => !jobs.some(a => a.name === n))];
+  const title = el('input', {type: 'text', value: r ? r.name : '', maxLength: 60, placeholder: 'For example Gem crab', 'aria-label': 'Name of the rotation'});
+  title.setAttribute('list', 'rotation-names');
+  const elsewhere = new Set(data.rotations.flatMap(w => w.saved && w.vm !== v.vm ? w.saved.all.map(x => x.name) : []).filter(n => !v.saved.all.some(x => x.name.toLowerCase() === n.toLowerCase())));
+  const note = el('p', {className: 'bad', role: 'alert'}), rows = el('div', {});
+  for (const name of names) {
+    const job = jobs.find(a => a.name === name);
+    const on = el('input', {type: 'checkbox', checked: Boolean(job)}), pick = jobPicker(v, name, job);
+    pick.disabled = !job;
+    on.addEventListener('change', () => { pick.disabled = !on.checked; });
+    const row = el('div', {className: 'who'}, el('label', {}, on, ' ', name), pick);
+    row.append(small('Move up', e => { if (row.previousElementSibling) { row.previousElementSibling.before(row); e.target.focus(); } }, {className: 'see', 'aria-label': `Move ${name} up`}));
+    row.read = () => on.checked ? {name, job: pick.value} : null;
+    rows.append(row);
+  }
+  const save = async () => {
+    const name = title.value.trim(), picked = [...rows.children].map(row => row.read()).filter(Boolean);
+    const open = picked.find(a => !a.job);
+    note.textContent = !name ? 'Give it a name.'
+      : v.saved.all.some(x => x !== r && x.name.toLowerCase() === name.toLowerCase()) ? `${v.vm} already has a rotation called ${name}.`
+      : !picked.length ? 'Tick at least one account.' : open ? `Pick a script and preset for ${open.name}.` : '';
+    if (note.textContent) return;
+    const accounts = picked.map(a => { const [script, preset] = JSON.parse(a.job); return {name: a.name, script, preset}; });
+    if (await send('/api/order', {vm: v.vm, account: '', action: 'save', value: {was: r ? r.name : '', name, accounts}})) { $('edit').close(); load(); }
+    else note.textContent = $('problem').textContent;
+  };
+  const remove = small('Delete', () => {
+    if (remove.textContent === 'Delete') { remove.textContent = 'Really delete it?'; return; }
+    send('/api/order', {vm: v.vm, account: '', action: 'forget', value: {name: r.name}}).then(done => { if (done) { $('edit').close(); load(); } else note.textContent = $('problem').textContent; });
+  }, {className: 'right'});
+  $('edit-title').textContent = r ? `${r.name} on ${v.vm}` : `New rotation on ${v.vm}`;
+  $('edit-body').replaceChildren(el('label', {}, 'Name ', title), el('datalist', {id: 'rotation-names'}, ...[...elsewhere].map(n => el('option', {value: n}))),
+    el('p', {className: 'muted'}, 'Tick the accounts that take part. They play in this order, one at a time. Give rotations on several VMs the same name to switch them all at once.'),
+    rows, note, el('div', {className: 'bar'}, small('Save', save), r && r.name !== v.saved.on ? remove : null));
+  $('edit').showModal(); title.focus();
+}
 function drawRotations() {
+  drawEverywhere();
   $('rotations').replaceChildren(...(data.rotations.length ? data.rotations.map(drawRotation)
     : [el('p', {className: 'muted'}, 'No rotation yet. It shows up here once "python rotate.py" runs on a VM that is linked to this page.')]));
 }
@@ -379,14 +496,16 @@ function drawRotation(v) {
     else drawRotations();
   };
   return el('div', {className: 'vm'},
-    el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now), ...endRun(v, order)),
+    el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now), ...endRun(v, order), ' ',
+      v.saved ? small('New rotation', () => editRotation(v, null), {'aria-label': `New rotation on ${v.vm}`}) : null),
+    ...savedRotations(v),
     held ? el('div', {className: 'call'}, `Waiting for you since ${when(d.since)}: it's ${d.account}'s turn. Untick Hold when you're done.`) : null,
-    el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Since ' + data.blackout_end].map(t => el('th', {}, t)))),
+    v.saved && v.saved.changing ? null : el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Since ' + data.blackout_end].map(t => el('th', {}, t)))),
       el('tbody', {}, ...v.accounts.map(a => rotationRow(v, a, order)))));
 }
 function endRun(v, order) {
-  const d = v.doing, a = v.accounts.find(x => x.name === d.account);
-  if (!v.running || d.what !== 'playing' || !d.run || !a) return [];
+  const d = v.doing, a = {name: d.account, waiting: v.waiting[d.account] || {}};     // maybe not in the rotation that is on now
+  if (!v.running || d.what !== 'playing' || !d.run) return [];
   if (a.waiting.end) return [el('small', {}, `End run sent, waiting for ${v.vm}`)];
   const button = (text, action) => { const b = el('button', {className: 'end'}, text); b.addEventListener('click', action); return b; };
   if (view.end !== d.run) return [button('End run', () => { view.end = d.run; drawRotations(); })];
@@ -395,13 +514,9 @@ function endRun(v, order) {
     button('End, done for today', () => end(true)), button('Cancel', () => { view.end = ''; drawRotations(); }))];
 }
 function rotationRow(v, a, order) {
-  const w = a.waiting, job = w.job || a, d = v.doing, id = (s, p) => JSON.stringify([s, p]);
+  const w = a.waiting, job = w.job || a, d = v.doing;
   const playing = v.running && d.what === 'playing' && d.account === a.name;
-  const pick = el('select', {'aria-label': `Script and preset for ${a.name}`}, ...v.jobs.filter(([, presets]) => presets.length).map(([script, presets]) =>
-    el('optgroup', {label: script.replace(/\.py$/, '')}, ...presets.map(p => el('option', {value: id(script, p)}, `${script.replace(/\.py$/, '')}: ${p}`)))));
-  if (!v.jobs.some(([s, presets]) => s === job.script && presets.includes(job.preset)))
-    pick.prepend(el('option', {value: id(job.script, job.preset)}, `${job.script.replace(/\.py$/, '')}: ${job.preset} (not found on ${v.vm})`));
-  pick.value = id(job.script, job.preset);
+  const pick = jobPicker(v, a.name, job);
   pick.addEventListener('change', () => { const [script, preset] = JSON.parse(pick.value); order(a, 'job', {script, preset}); });
   const hold = el('input', {type: 'checkbox', checked: 'hold' in w ? w.hold : a.hold, 'aria-label': `Hold ${a.name} at its next turn`});
   hold.addEventListener('change', () => order(a, 'hold', hold.checked));
@@ -560,7 +675,7 @@ function draw() {
   $('updated').textContent = 'updated ' + clock(data.now) + ' Pacific';
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
-  if (!$('rotations').contains(busy)) drawRotations();              // don't close a list you're using
+  if (!$('rotations').contains(busy) && !$('everywhere').contains(busy)) drawRotations();              // don't close a list you're using
   drawVms(); drawTimeline(); drawHistory(); drawPhones();
   const calls = data.rotations.filter(v => v.running && v.doing.what === 'hold').map(v => v.vm);
   document.title = (calls.length ? `(${calls.join(', ')} waiting) ` : '') + 'Account dashboard';
@@ -585,12 +700,14 @@ async function load() {
   data = fresh; problem(fresh.outdated ? RESTART : ''); $('tip').hidden = true;
   clearTimeout(soon);                 // a change is on its way to a VM: look again quickly
   if (codeFor && Date.now() > codeEnds) { codeFor = null; $('code-note').textContent = 'That code has run out.'; }
-  if (codeFor || data.rotations.some(v => v.running && v.accounts.some(a => Object.keys(a.waiting).length) || v.running && v.doing.what === 'ending')) soon = setTimeout(load, 3000);
+  if (codeFor || data.rotations.some(v => v.running && (Object.keys(v.waiting).length || v.saved && v.saved.waiting) || v.running && v.doing.what === 'ending')) soon = setTimeout(load, 3000);
   try { draw(); } catch (e) { problem(`The page hit an error (${e.message}). Reload it; if it stays, tell Claude what this says.`); }
 }
 $('legend').replaceChildren(...STATES.map(s => el('span', {}, el('span', {className: 'swatch ' + s}), LABEL[s])),
   el('span', {}, el('span', {className: 'swatch', style: {height: '2px', background: 'var(--break)', verticalAlign: '4px'}}), LABEL.offline));
 $('get-code').addEventListener('click', getCode);
+$('edit-close').addEventListener('click', () => $('edit').close());
+$('edit').addEventListener('close', () => $('edit-body').replaceChildren());
 $('stop-close').addEventListener('click', () => $('stop').close());
 $('stop').addEventListener('click', e => { if (e.target === $('stop')) $('stop').close(); });      // beside it
 $('stop').addEventListener('close', () => $('stop-body').replaceChildren());

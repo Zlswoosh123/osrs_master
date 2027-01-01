@@ -2,8 +2,11 @@
 Account rotation: keep 2-3 RuneLite clients open (one per account, from the Jagex
 launcher) and let them take turns. Only one is ever logged in.
 
-    python rotate.py setup    # once per VM: name each client window, pick script + preset
-    python rotate.py          # run the rotation
+    python rotate.py setup    # once per account: name its client window; then make a rotation
+    python rotate.py          # run the rotation that is on
+    python rotate.py list     # the rotations saved on this VM
+    python rotate.py new      # make another one (no setup needed): a script + preset per account
+    python rotate.py use NAME    # switch to another one
     python rotate.py reset    # let accounts that stopped early today play again
     python rotate.py reset all   # ...and also forget today's hours
 
@@ -17,12 +20,19 @@ real-time cap is lowered to what's left). An account whose session ends with a p
 (not "run time reached" and the like) sits out the rest of the day.
 A day runs from the end of one blackout to the end of the next (blackout.py), not from midnight.
 
-From the dashboard on the main PC you can switch an account's script and preset, let one that
+You can save several rotations, for example one where everybody does gem crab and one with
+routines at a bank. One of them is on. Each says which accounts take part, in which order, with
+which script and preset. The dashboard on the main PC makes, edits and switches them too. A
+switch counts from the next turn. Today's hours belong to the account, whatever rotation is on.
+
+From the dashboard you can also switch an account's script and preset, let one that
 sits out play again, and hold an account: when its turn comes its client is brought to the
 front and the whole rotation waits (accounts on one VM share the mouse) while you move or
 resupply it. It goes on when you untick Hold, or press Enter in this window.
 End run stops the account that is playing now and logs it out; the next account follows.
-Script and preset changes count from the account's next turn; edits to rotation.json too.
+Script and preset changes count from the account's next turn and stay in the rotation that is
+on; edits to rotation.json count too. In that file "accounts" is the rotation that is on, and
+"others" has the rest.
 Today's hours are saved every minute, so you can stop this at any time, for example to update.
 Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
 """
@@ -32,6 +42,7 @@ import glob
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import threading
@@ -75,6 +86,8 @@ SCRIPTS = {                             # script -> its presets file
     'fruit_basket.py': 'fruit_basket_presets.json',
 }
 RENAMED = {'alch.py': 'AIO_Magic.py'}    # old names still in a rotation.json or coming from the dashboard
+NAME_LENGTH = 60
+FIRST_NAME = 'My rotation'               # a rotation made before they had names
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
 MIN_SESSION = 15                        # minutes: don't log in for less before the blackout
 BLACKOUT_KILL = 5                       # minutes before it: a script still running is stopped
@@ -200,7 +213,12 @@ def choose(prompt, options):
             return options[int(answer) - 1]
 
 
+def yes(question):
+    return input(f'{question} (y/n): ').strip().lower() in ('y', 'yes')
+
+
 def setup():
+    """Name the client windows that aren't known yet, then make a rotation with them."""
     os.makedirs(ACCOUNTS_DIR, exist_ok=True)
     windows = runelite_windows()
     if not windows:
@@ -208,52 +226,303 @@ def setup():
         return
     print(f'Found {len(windows)} RuneLite window(s). Each one will come to the front in turn;')
     print('it should be on the Play Now screen (Play Now + account name).\n')
-    accounts = []
+    found = []
     for h in windows:
         bring_to_front(h, windows)
         state = to_login_screen(h)
         if state != 'login':
             print(f'Window {h} is not on the Play Now screen ({state}) - skipping it.')
             continue
-        name = input('Account name shown under "Play Now" (blank = skip this window): ').strip()
-        if not name:
-            continue
-        cv2.imwrite(os.path.join(ACCOUNTS_DIR, f'{name}.png'), read_name_area())
+        name = which_account(pictured())
+        if name:
+            print(f'{name}: known already')
+        else:
+            name = input('Account name shown under "Play Now" (blank = skip this window): ').strip()
+            if not name:
+                continue
+            cv2.imwrite(os.path.join(ACCOUNTS_DIR, f'{name}.png'), read_name_area())
+        found.append(name)
+    if not found:
+        print('Nothing set up.')
+        return
+    config = read_config()
+    if config and not yes('\nThe accounts are ready. Make a new rotation now?'):
+        print('You can do that any time on the dashboard, or with: python rotate.py new')
+        return
+    new_rotation(list(dict.fromkeys(found + known_accounts(config))))
+
+
+def new_rotation(names=None):
+    """Ask for a rotation and save it next to the others."""
+    config = read_config()
+    names = names or known_accounts(config)
+    if not names:
+        print('No accounts on this VM yet - run "python rotate.py setup" first.')
+        return
+    while True:
+        title = input('Name for this rotation, like Gem crab: ').strip()[:NAME_LENGTH]
+        taken = find_rotation(config, title) if config else None
+        if title and not taken:
+            break
+        if taken:
+            print(f'There is already a rotation called "{taken}".')
+    accounts = []
+    for name in names:
+        job = choose_job(name)
+        if job:
+            accounts.append({'name': name, **job})
+            print(f'  -> {name}: {job["script"]}, preset "{job["preset"]}"\n')
+    if not accounts:
+        print('Nothing saved: no account takes part.')
+        return
+    if config:
+        problem = save_rotation('', title, accounts)
+        if problem:
+            print(f'Not saved: {problem}')
+            return
+    else:
+        if os.path.exists(CONFIG):              # there is one, but it can't be used: don't lose it
+            shutil.copy2(CONFIG, f"{CONFIG}.damaged-{time.strftime('%Y-%m-%d_%H%M%S')}")
+        write_config({'rotation': title, 'accounts': accounts, 'daily_hours': 'default', 'others': {}})
+    print(f'Saved "{title}": the order is {", ".join(a["name"] for a in accounts)}.')
+    if config:
+        if yes(f'Switch to it now? "{rotation_name(config)}" stays saved'):
+            use_rotation(title)
+        else:
+            return
+    print('Start it with: python rotate.py')
+    print(f'Change it on the dashboard, or in {CONFIG} (also daily_hours: "default" is {DAILY_HOURS:g}, or a number).')
+
+
+def choose_job(name):
+    """{'script', 'preset'} for this account, or None to leave it out."""
+    nothing = '(does not take part)'
+    while True:
         print(f'Which script should {name} run?')
-        script = choose('Script', list(SCRIPTS))
+        script = choose('Script', list(SCRIPTS) + [nothing])
+        if script == nothing:
+            return None
         presets_file = os.path.join(HERE, SCRIPTS[script])
         shared_presets.sync(presets_file)
         presets = sorted(shared_presets.read_file(presets_file)['presets'])
-        if not presets:
-            print(f'No presets saved for {script} yet - run it by hand once, save a preset, then setup again.')
-            continue
-        preset = choose('Preset', presets)
-        accounts.append({'name': name, 'script': script, 'preset': preset})
-        print(f'  -> {name}: {script}, preset "{preset}"\n')
-    if not accounts:
-        print('Nothing set up.')
+        if presets:
+            return {'script': script, 'preset': choose('Preset', presets)}
+        print(f'No presets saved for {script} yet - run it by hand once and save one. Pick another script for now.')
+
+
+def use_rotation(title):
+    config = read_config()
+    if not config:
+        print('No usable rotation.json - run "python rotate.py setup" first.')
         return
-    with open(CONFIG, 'w') as f:
-        json.dump({'accounts': accounts, 'daily_hours': 'default'}, f, indent=2)
-    print(f'Saved {CONFIG}: rotation order is {", ".join(a["name"] for a in accounts)}.')
-    print(f'Edit that file to change the order or daily_hours ("default" is {DAILY_HOURS:g}, or a number); switch scripts and presets on the dashboard.')
+    found = find_rotation(config, title)
+    if not found:
+        print(f'There is no rotation called "{title}" on this VM.')
+        list_rotations()
+        return
+    hold = yes('Hold each account at its first turn, so that you can move or resupply it?')
+    problem = switch_rotation(found, hold)
+    print(f'Not switched: {problem}' if problem else
+          f'"{found}" is on. If rotate.py is running, it counts from the next turn.')
 
 
-# ------------------------------------------------------------------ run
+def list_rotations():
+    config = read_config()
+    if not config:
+        print('No usable rotation.json - run "python rotate.py setup" first.')
+        return
+    for title, accounts in all_rotations(config).items():
+        print(f'{title}' + (' (on)' if title == rotation_name(config) else ''))
+        for a in accounts:
+            print(f'    {a["name"]}: {a["script"]}, preset "{a["preset"]}"')
+
+
+# ------------------------------------------------------------------ the saved rotations
+def usable(accounts):
+    try:
+        return bool(accounts) and all(a['name'] and a['script'] and a['preset'] for a in accounts)
+    except (KeyError, TypeError):
+        return False
+
+
 def read_config():
     """rotation.json, or None if it's missing or damaged."""
     try:
         with open(CONFIG, encoding='utf-8-sig') as f:
             config = json.load(f)
-        for a in config['accounts']:
-            a['script'] = RENAMED.get(a['script'], a['script'])
-        if config['accounts'] and all(a['name'] and a['script'] and a['preset'] for a in config['accounts']):
-            return config
+        if not usable(config['accounts']):
+            return None
     except (OSError, ValueError, KeyError, TypeError):
-        pass
+        return None
+    for accounts in all_rotations(config).values():
+        for a in accounts:
+            a['script'] = RENAMED.get(a['script'], a['script'])
+    return config
+
+
+def write_config(config):
+    """Raises OSError."""
+    patiently(lambda: shared_presets.write_file(CONFIG, config))
+
+
+def rotation_name(config):
+    """The name of the rotation that is on."""
+    return str(config.get('rotation') or FIRST_NAME)
+
+
+def all_rotations(config):
+    """{name: accounts}, the one that is on first. One with a mistake in it (edited by hand) is
+    left out here, but stays in the file."""
+    others = config.get('others')
+    others = others if isinstance(others, dict) else {}
+    return {rotation_name(config): config['accounts'],
+            **{name: accounts for name, accounts in others.items()
+               if usable(accounts) and name != rotation_name(config)}}
+
+
+def find_rotation(config, title):
+    """The name as it was saved (upper and lower case don't matter), or None."""
+    return next((name for name in all_rotations(config) if name.casefold() == str(title).strip().casefold()), None)
+
+
+def pictured():
+    """Accounts whose name on the Play Now screen was saved by setup."""
+    return sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ACCOUNTS_DIR, '*.png')))
+
+
+def known_accounts(config):
+    """Every account of this VM, also those that aren't in the rotation that is on."""
+    used = [a['name'] for accounts in all_rotations(config).values() for a in accounts] if config else []
+    return list(dict.fromkeys(used + pictured()))
+
+
+def job_of(account):
+    return {key: account[key] for key in ('name', 'script', 'preset')}
+
+
+def missing_preset(script, preset):
+    """Why this VM can't run this, or None."""
+    if script not in SCRIPTS:
+        return f"{script} can't be run by the rotation on this VM - update the scripts here"
+    path = os.path.join(HERE, SCRIPTS[script])
+    if preset not in shared_presets.read_file(path)['presets']:
+        shared_presets.sync(path)                   # maybe shared from another VM just now
+        if preset not in shared_presets.read_file(path)['presets']:
+            return f'there is no preset "{preset}" for {script} on this VM'
     return None
 
 
+def _put_on(config, title, accounts, hold=False):
+    """Make these accounts the rotation that is on, and save. Call it with FILES locked."""
+    before, names = config['accounts'], [a['name'] for a in accounts]
+    # A hold belongs to the account: it goes along to the rotation that is on
+    holds = [a for some in [accounts, *all_rotations(config).values()] for a in some if a.get('hold')]
+    held = {a['name'] for a in holds}
+    jobs_before = {a['name']: job_of(a) for a in before}
+    accounts = [job_of(a) for a in accounts]
+    for a in holds:
+        if a['name'] in names:
+            a['hold'] = False
+    config['rotation'] = title
+    config['accounts'] = [{**a, 'hold': True} if hold or a['name'] in held else a for a in accounts]
+    write_config(config)
+
+    state = load_state(names)
+    for a in accounts:                              # it sat out because of its old script
+        if jobs_before.get(a['name']) != a and state['benched'].get(a['name']) != end_run.TEXT:
+            state['benched'].pop(a['name'], None)
+    # Whose turn is next: the same account as before if it still takes part, but not the one
+    # that is playing now again
+    playing = DOING.get('account') if DOING['what'] in ('playing', 'ending') else None
+    turn = state['next']
+    state['next'] = 0
+    for step in range(len(before)):
+        name = before[(turn + step) % len(before)]['name']
+        if name in names:
+            state['next'] = (names.index(name) + (name == playing)) % len(names)
+            break
+    save_state(state)
+
+
+def switch_rotation(title, hold=False):
+    """Turn another saved rotation on; the one that was on stays saved. hold: every account
+    waits at its first turn. Returns None, or why it can't be done. Raises OSError."""
+    with FILES:
+        config = read_config()
+        found = find_rotation(config, title) if config else None
+        if not found:
+            return f'there is no rotation called "{title}" on this VM'
+        accounts, on = all_rotations(config)[found], rotation_name(config)
+        for a in accounts:
+            problem = missing_preset(a['script'], a['preset'])
+            if problem:
+                return f'{a["name"]}: {problem}'
+        if found != on:
+            others = config['others']               # it is there: that's where the new one comes from
+            others.pop(on, None)
+            # the new one takes the place of the old one, so the list keeps its order
+            config['others'] = {(on if n == found else n): (config['accounts'] if n == found else some)
+                                for n, some in others.items()}
+        _put_on(config, found, accounts, hold)
+    return None
+
+
+def save_rotation(was, title, accounts):
+    """Save a new rotation (was: ''), or change the one called `was`, maybe with another name.
+    Returns None, or why it can't be done. Raises OSError."""
+    title = str(title).strip()[:NAME_LENGTH]
+    names = [a['name'] for a in accounts]
+    if not title or not usable(accounts) or len(set(names)) < len(names):
+        return 'a rotation needs a name and at least one account, each only once'
+    accounts = [{**job_of(a), 'script': RENAMED.get(a['script'], a['script'])} for a in accounts]
+    with FILES:
+        config = read_config()
+        if not config:
+            return "rotation.json on this VM can't be read"
+        old = find_rotation(config, was) if was else None
+        if was and not old:
+            return f'there is no rotation called "{was}" on this VM'
+        taken = find_rotation(config, title)
+        if taken and taken != old:
+            return f'there is already a rotation called "{taken}" on this VM'
+        for a in accounts:
+            problem = (missing_preset(a['script'], a['preset']) if a['name'] in known_accounts(config)
+                       else 'not set up on this VM, run python rotate.py setup there')
+            if problem:
+                return f'{a["name"]}: {problem}'
+        if old and old == rotation_name(config):
+            _put_on(config, title, accounts)
+            return None
+        others = config['others'] if isinstance(config.get('others'), dict) else {}
+        if title in others and title != old:
+            return f'"{title}" in rotation.json on this VM has a mistake in it: repair or remove it there first'
+        if old:
+            held = {a['name'] for a in others[old] if a.get('hold')}
+            accounts = [{**a, 'hold': True} if a['name'] in held else a for a in accounts]
+            config['others'] = {(title if n == old else n): (accounts if n == old else some)
+                                for n, some in others.items()}
+        else:
+            config['others'] = {**others, title: accounts}
+        config['rotation'] = rotation_name(config)
+        write_config(config)
+    return None
+
+
+def delete_rotation(title):
+    """Returns None, or why it can't be done. Raises OSError."""
+    with FILES:
+        config = read_config()
+        found = find_rotation(config, title) if config else None
+        if not found:
+            return f'there is no rotation called "{title}" on this VM'
+        if found == rotation_name(config):
+            return f'"{found}" is on: switch to another rotation first'
+        del config['others'][found]
+        write_config(config)
+    return None
+
+
+# ------------------------------------------------------------------ run
 def daily_cap(config):
     """The most hours an account may be online per day."""
     hours = config.get('daily_hours', 'default')
@@ -268,7 +537,7 @@ def change_account(name, **changes):
         if not account:
             return False
         account.update(changes)
-        shared_presets.write_file(CONFIG, config)
+        write_config(config)
         return True
 
 
@@ -523,11 +792,34 @@ def status():
             'accounts': [{'name': a['name'], 'script': a['script'], 'preset': a['preset'],
                           'hold': bool(a.get('hold')), 'hours': state['hours'][a['name']],
                           'benched': state['benched'].get(a['name'])} for a in accounts],
+            'rotation': rotation_name(config),
+            'rotations': [{'name': title, 'accounts': [job_of(a) for a in some]}
+                          for title, some in all_rotations(config).items()],
+            'known': known_accounts(config),
             'presets': rotation_link.presets_here(SCRIPTS, lambda file: os.path.join(HERE, file))}
 
 
 def apply_change(name, action, value):
-    """Carry out one change made on the dashboard. Returns None, or why it can't be done."""
+    """Carry out one change made on the dashboard. Returns None, or why it can't be done.
+    name: the account, or '' for a change to the rotations themselves."""
+    if action in ('use', 'save', 'forget'):
+        try:
+            if action == 'use':
+                problem = switch_rotation(value['name'], bool(value['hold']))
+                what = f'rotation "{value["name"]}" is on from the next turn' + (
+                    ', each account waits for you first' if value['hold'] else '')
+            elif action == 'save':
+                problem = save_rotation(value['was'], value['name'], value['accounts'])
+                what = f'rotation "{value["name"]}" saved'
+            else:
+                problem = delete_rotation(value['name'])
+                what = f'rotation "{value["name"]}" deleted'
+        except OSError as error:
+            problem = f"rotation.json can't be saved ({error})"
+        if not problem:
+            say(f'From the dashboard: {what}')
+            rotation_log('dashboard', detail=what)
+        return problem
     if action == 'hold':
         done = change_account(name, hold=bool(value))
         what = 'hold at its next turn' if value else 'no longer on hold'
@@ -543,13 +835,9 @@ def apply_change(name, action, value):
         done, what = True, 'end this run' + (', done for today' if value['rest'] else '')
     elif action == 'job':
         script, preset = RENAMED.get(value['script'], value['script']), value['preset']
-        if script not in SCRIPTS:
-            return f"{script} can't be run by the rotation on this VM - update the scripts here"
-        path = os.path.join(HERE, SCRIPTS[script])
-        if preset not in shared_presets.read_file(path)['presets']:
-            shared_presets.sync(path)               # maybe shared from another VM just now
-            if preset not in shared_presets.read_file(path)['presets']:
-                return f'there is no preset "{preset}" for {script} on this VM'
+        problem = missing_preset(script, preset)
+        if problem:
+            return problem
         done = change_account(name, script=script, preset=preset)
         if done:
             play_again(name)                        # it sat out because of the old script
@@ -616,8 +904,8 @@ def run():
     LINK.start()
     config = read_config() or config
     names = [a['name'] for a in config['accounts']]
-    say(f"Rotating {', '.join(names)} (fixed order, max {daily_cap(config):g}h each per day)")
-    windows = identify(names)
+    say(f"Rotation \"{rotation_name(config)}\": {', '.join(names)} (fixed order, max {daily_cap(config):g}h each per day)")
+    windows = identify(known_accounts(config))
     missing = [n for n in names if n not in windows]
     if missing:
         say(f"Can't find a client for {', '.join(missing)} - they'll be skipped until found")
@@ -680,7 +968,7 @@ def run():
             state['next'] = (accounts.index(account) + 1) % len(accounts)
             save_state(state)                        # remember whose turn is next
         if not hwnd or not win32gui.IsWindow(hwnd):
-            windows = identify(names)                # a client was reopened, or the handle changed
+            windows = identify(known_accounts(config))                # a client was reopened, or the handle changed
             hwnd = windows.get(name)
         if not hwnd:
             times = looked.pop(name, (0, 0))[0] + 1
@@ -701,7 +989,7 @@ def run():
         screen = to_login_screen(hwnd)
         if screen == 'login' and which_account([name]) != name:
             say(f'Window {hwnd} no longer shows {name} - looking again')
-            windows = identify(names)
+            windows = identify(known_accounts(config))
             continue
 
         run = f'{time.time():.3f}'                   # so End run can't hit a later one by mistake
@@ -757,6 +1045,14 @@ if __name__ == '__main__':
             reset(everything=len(sys.argv) > 2 and sys.argv[2] == 'all')
         elif len(sys.argv) > 1 and sys.argv[1] == 'setup':
             setup()
+        elif len(sys.argv) > 1 and sys.argv[1] == 'new':
+            new_rotation()
+        elif len(sys.argv) > 1 and sys.argv[1] == 'list':
+            list_rotations()
+        elif len(sys.argv) > 2 and sys.argv[1] == 'use':
+            use_rotation(' '.join(sys.argv[2:]))
+        elif len(sys.argv) > 1:
+            print('Not a command. Use: python rotate.py, or with setup, new, list, use NAME, reset or reset all')
         else:
             try:
                 run()

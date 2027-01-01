@@ -54,8 +54,11 @@ While one runs:
 
 ## Several accounts, several VMs
 
-- `python rotate.py setup`, then `python rotate.py`: 2 or 3 accounts on one VM take turns, one online
+- `python rotate.py setup` once per account, then `python rotate.py`: 2 or 3 accounts on one VM take turns, one online
   at a time, each at most 7 hours from one blackout to the next (`"daily_hours"` in `rotation.json` changes it for that VM).
+- Save several rotations, for example `Gem crab` and `Bank`, each with its own accounts, scripts and presets, and
+  switch between them: on the dashboard (one VM, or all VMs that have a rotation with that name), or on the VM with
+  `python rotate.py new`, `list` and `use NAME`. No need to run setup again.
 - Nobody is online from 2:30 AM to 10:30 AM Pacific: scripts stop before it and don't start during it. To leave
   an account out on a VM: `python blackout.py exempt NAME`. For one run: `set OSRS_IGNORE_BLACKOUT=1`.
 - `python dashboard.py setup`, then `python dashboard.py`, on the main PC: a page with all accounts,

@@ -4,7 +4,7 @@ the one-time `python run_report.py setup ...` line that dashboard.py prints).
 
 Every few seconds a background thread tells the dashboard who is playing, whose turn is next
 and which scripts and presets this VM has, and gets back what you changed on the page:
-another script or preset, hold, or "play again today". Changes are written to rotation.json
+another script or preset, hold, "play again today", or another saved rotation. Changes are written to rotation.json
 here, so they stay when the main PC is off. Without the dashboard the rotation runs as before.
 """
 import http.client
@@ -28,7 +28,7 @@ class Link:
         self.changed = threading.Event()    # set when something was changed from the page
         self.done = []                      # ids of changes carried out, until the dashboard knows
         self.seen = set()                   # ids carried out since the start, never done twice
-        self.notes = {}                     # account -> why the last change wasn't possible
+        self.notes = {}                     # account ('' = the rotations themselves) -> why the last change wasn't possible
         self.problem = None
         self._wake = threading.Event()
         self._one = threading.Lock()
@@ -82,13 +82,15 @@ class Link:
                                  {'vm': self.config['vm'], 'rotation': info, 'done': done}, 1_000_000)
         self.done = [i for i in self.done if i not in done]
         orders = json.loads(text)['orders']
+        for account in {order['account'] for order in orders if order['id'] not in self.seen}:
+            self.notes.pop(account, None)
         for order in orders:
             if order['id'] not in self.seen:
                 why = self.apply(order['account'], order['action'], order['value'])
                 self.seen.add(order['id'])
-                self.notes.pop(order['account'], None)
                 if why:
-                    self.notes[order['account']] = why
+                    before = self.notes.get(order['account'])
+                    self.notes[order['account']] = f'{before}; {why}' if before else why
                 self.changed.set()
             self.done.append(order['id'])
         return bool(orders)

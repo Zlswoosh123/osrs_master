@@ -6,7 +6,8 @@ Run dashboard for every account on every VM. Runs on the main PC; needs only Pyt
 
 On Windows it keeps running in the background, so the window can be closed.
 
-The "Rotation" part of the page steers rotate.py on the VMs: script, preset, hold.
+The "Rotation" part of the page steers rotate.py on the VMs: script, preset, hold,
+and the saved rotations: make, edit and switch them, on one VM or on all.
 The VMs send their runs here (run_report.py). On start it prints the one line to paste on
 each VM. The page is http://localhost:8765 on this PC. A phone opens this PC's address
 instead and has to be let in once, with a code from "Use it on your phone" on the page.
@@ -348,6 +349,11 @@ def rotation_exchange(vm, info, done, sent_at):
         'presets': {str(script): {'file': str(names['file']), 'here': [str(n) for n in names['here']],
                                   'linked': [str(n) for n in names['linked']]}
                     for script, names in info['presets'].items()}}
+    if 'rotations' in info:                 # a VM from before saved rotations doesn't have them
+        clean['rotation'] = str(info['rotation'])
+        clean['rotations'] = [{'name': str(r['name']), 'accounts': clean_jobs(r['accounts'])}
+                              for r in info['rotations']]
+        clean['known'] = [str(n) for n in info['known']]
     with database() as db:
         db.execute('INSERT OR REPLACE INTO rotations VALUES (?, ?, ?)', (vm, json.dumps(clean), time.time()))
         db.executemany('DELETE FROM rotation_orders WHERE vm = ? AND id = ?', [(vm, int(i)) for i in done])
@@ -355,9 +361,33 @@ def rotation_exchange(vm, info, done, sent_at):
                 for r in db.execute('SELECT * FROM rotation_orders WHERE vm = ? ORDER BY id', (vm,))]
 
 
+def clean_jobs(accounts):
+    return [{key: str(a[key]) for key in ('name', 'script', 'preset')} for a in accounts]
+
+
+def expected_rotations(info, orders):
+    """(the one that is on, {name: accounts}) once the VM has carried out these orders."""
+    on, saved = info['rotation'], {r['name']: r['accounts'] for r in info['rotations']}
+    for order in orders:
+        value = json.loads(order['value'])
+        if order['action'] == 'save':
+            if value['was'] in saved:
+                saved = {(value['name'] if n == value['was'] else n): a for n, a in saved.items()}
+                on = value['name'] if on == value['was'] else on
+            saved[value['name']] = value['accounts']
+        elif order['action'] == 'forget' and value['name'] != on:
+            saved.pop(value['name'], None)
+        elif order['action'] == 'use' and value['name'] in saved:
+            on = value['name']
+    return on, saved
+
+
 def order_rotation(vm, account, action, value):
     """A change made on the page. The VM fetches it within seconds, or when rotate.py starts
-    there. A newer change of the same kind replaces one that wasn't fetched yet."""
+    there. A newer change of the same kind replaces one that wasn't fetched yet, except for
+    saved and deleted rotations: those are all carried out, in order."""
+    if action in ('use', 'save', 'forget'):
+        return order_rotations(vm, action, value)
     if action == 'job':
         value = {'script': str(value['script']), 'preset': str(value['preset'])}
     elif action in ('hold', 'again'):
@@ -368,11 +398,44 @@ def order_rotation(vm, account, action, value):
         raise ValueError('unknown action')
     with database() as db:
         row = db.execute('SELECT info FROM rotations WHERE vm = ?', (str(vm),)).fetchone()
-        if not row or account not in [a['name'] for a in json.loads(row['info'])['accounts']]:
+        info = json.loads(row['info']) if row else {'accounts': [], 'doing': {}}
+        # the one playing may not be in the rotation any more, after a switch
+        if account not in [a['name'] for a in info['accounts']] and not (
+                action == 'end' and account and account == info['doing'].get('account')):
             raise ValueError('no such account in the rotation')
         db.execute('DELETE FROM rotation_orders WHERE vm = ? AND account = ? AND action = ?', (vm, account, action))
         db.execute('INSERT INTO rotation_orders (vm, account, action, value) VALUES (?, ?, ?, ?)',
                    (vm, account, action, json.dumps(value)))
+
+
+def order_rotations(vm, action, value):
+    """A change to the saved rotations of a VM. Kept as an order without an account."""
+    clean = {'name': str(value['name']).strip()[:60]}
+    if action == 'use':
+        clean['hold'] = bool(value['hold'])
+    elif action == 'save':                  # was: the name it had, '' for a new one
+        clean.update(was=str(value['was']), accounts=clean_jobs(value['accounts']))
+    with database() as db:
+        row = db.execute('SELECT info FROM rotations WHERE vm = ?', (str(vm),)).fetchone()
+        info = json.loads(row['info']) if row else {}
+        if 'rotations' not in info:
+            raise ValueError('this VM has no saved rotations')
+        _, saved = expected_rotations(info, db.execute(
+            "SELECT action, value FROM rotation_orders WHERE vm = ? AND account = '' ORDER BY id", (vm,)).fetchall())
+        if action == 'save':
+            names = [a['name'] for a in clean['accounts']]
+            if not clean['name'] or not names or len(set(names)) < len(names):
+                raise ValueError('bad rotation')
+            if clean['was'] and clean['was'] not in saved:
+                raise ValueError('no such rotation')
+            if clean['name'].casefold() in [n.casefold() for n in saved if n != clean['was']]:
+                raise ValueError('that name is taken')
+        elif clean['name'] not in saved:
+            raise ValueError('no such rotation')
+        if action == 'use':
+            db.execute("DELETE FROM rotation_orders WHERE vm = ? AND action = 'use'", (vm,))
+        db.execute('INSERT INTO rotation_orders (vm, account, action, value) VALUES (?, ?, ?, ?)',
+                   (vm, '', action, json.dumps(clean)))
 
 
 def rotation_data(db, now):
@@ -388,16 +451,32 @@ def rotation_data(db, now):
             more = [n for n in shared.get(names['file'], [])
                     if n not in names['linked'] and n not in names['here']]
             jobs.append([script, sorted(names['here'] + more, key=str.lower)])
-        waiting = {}
-        for o in db.execute('SELECT account, action, value FROM rotation_orders WHERE vm = ?', (row['vm'],)):
+        waiting, changes = {}, []
+        for o in db.execute('SELECT account, action, value FROM rotation_orders WHERE vm = ? ORDER BY id', (row['vm'],)):
+            if not o['account']:
+                changes.append(o)
+                continue
             waiting.setdefault(o['account'], {})[o['action']] = json.loads(o['value'])
         for a in info['accounts']:
             a['waiting'] = waiting.get(a['name'], {})
             a['note'] = info['notes'].get(a['name'])
         out.append({'vm': row['vm'], 'seen': row['seen'], 'jobs': jobs, 'accounts': info['accounts'],
                     'doing': info['doing'], 'daily_hours': info['daily_hours'],
+                    'saved': saved_rotations(info, changes), 'waiting': waiting,
                     'running': now - row['seen'] < ROTATION_QUIET and info['doing'].get('what') != 'stopped'})
     return out
+
+
+def saved_rotations(info, changes):
+    """The saved rotations as the page shows them: with the changes the VM doesn't have yet.
+    None if the scripts on the VM are from before there were any."""
+    if 'rotations' not in info:
+        return None
+    on, saved = expected_rotations(info, changes)
+    return {'on': on, 'all': [{'name': name, 'accounts': accounts} for name, accounts in saved.items()],
+            'known': info['known'], 'waiting': bool(changes), 'note': info['notes'].get(''),
+            # the accounts the VM told us about are about to be replaced
+            'changing': on != info['rotation'] or saved[on] != clean_jobs(info['accounts'])}
 
 
 def vm_data(db, now, listed, rotations):
