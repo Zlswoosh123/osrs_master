@@ -30,6 +30,8 @@ PANEL_RGB = (62, 53, 41)  # inventory background
 ITEM_CHANGE_PIXEL = 20   # how much a pixel of the item must change (0-255) to count
 ITEM_CHANGE_SHARE = 0.25 # share of the item's pixels that must change: it's no longer that item
 COUNT_ROWS = 10          # top of a slot, where the stack size is drawn (it changes every cast)
+BELOW_ROWS = 5           # bottom of a slot: on some VMs the inventory is 8 pixels higher, then the stack
+                         # size of the slot below shows there
 
 
 # ---------------------------------------------------------------- what's in the slots
@@ -51,9 +53,9 @@ def slot_box(slot):
 
 
 def slot_part(picture, slot, left, top):
-    """The slot without the stack size."""
+    """The slot without the stack sizes."""
     x1, x2, y1, y2 = slot_box(slot)
-    return picture[y1 + COUNT_ROWS - top:y2 - top, x1 + 2 - left:x2 - 2 - left]
+    return picture[y1 + COUNT_ROWS - top:y2 - BELOW_ROWS - top, x1 + 2 - left:x2 - 2 - left]
 
 
 def pointer_off_panel():
@@ -104,12 +106,30 @@ class Caster:
         self.last_item_click = self.last_teleport = 0.0
         self.tele_wait = TELEPORT_WAIT_TICKS
         self.last_view = None                   # the inventory at the last cast
+        self.last_count = None, None            # with a teleport: (slot, the number on its stack)
         self.unchanged = 0                      # casts since it last changed
 
     def fresh_look(self):
         """After a break or a pause anything may have moved: find the spell again."""
         self.box = self.tele_box = self.last_view = None
+        self.last_count = None, None
         self.unchanged = 0
+
+    def leave_out_item(self):
+        """The current item can't be alched: go on with the next one. False if there is none."""
+        if len(self.items) < 2:
+            return False
+        slot = next(iter(self.items))
+        path = f2._save_unknown_screen('cannot_alch')
+        f2.say(f"The item in slot {slot} can't be alched - going on with the next one - see {path}")
+        f2.log_event('cannot_alch', slot)
+        if self.unchanged >= MAX_UNCHANGED:
+            self.casts -= MAX_UNCHANGED
+        self.cancel_spell()
+        self.slots = [x for x in self.slots if x != slot]
+        del self.items[slot]
+        self.fresh_look()
+        return True
 
     def remember_items(self):
         """Picture of the item in each slot, so nothing else is ever alched."""
@@ -151,9 +171,16 @@ class Caster:
 
     def inventory_unchanged(self):
         """Counts casts in a row that left the inventory exactly the same (item can't be
-        alched, for one). Every real cast changes a stack size."""
+        alched, for one). Every real cast changes a stack size. A teleport uses runes too, so then
+        the number on the item's stack tells, as long as it can be read."""
         img, seen, _, _ = view = inventory_view()
-        if self.last_view is not None:
+        if self.teleport:
+            slot = next(iter(self.items), None)
+            count = f2.inventory_counts([slot]).get(slot) if slot is not None else None
+            if count is not None:
+                self.unchanged = self.unchanged + 1 if self.last_count == (slot, count) else 0
+                self.last_count = slot, count
+        elif self.last_view is not None:
             old, old_seen = self.last_view[:2]
             both = seen & old_seen
             changed = int((np.abs(img - old).max(axis=2) > f2.SLOT_CHANGE_PIXEL)[both].sum())

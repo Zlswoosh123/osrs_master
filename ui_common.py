@@ -11,6 +11,9 @@ LAST_BANK_SLOT = 47         # 6 rows of 8 (functions2.bank_spots), with the bank
 
 
 # ------------------------------------------------------------------- parsing
+BANK_TABS = ["Main tab"] + [f"Tab {n}" for n in range(1, 10)]     # as the bank's title bar says it
+
+
 def parse_slots(text, hi=27):
     """'0-3' or '1,2,5' or '0-2,5' -> list of ints, in the order typed, no duplicates.
     The first slot listed is the habit slot. hi=None means no upper limit."""

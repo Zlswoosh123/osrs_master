@@ -202,10 +202,18 @@ class Tools:
                 return f'could not unlock inventory slot {slot}'
         if f2.occupied_slots() and not f2.deposit_all(bank_bgr=step.work.bank_bgr):
             return 'could not empty the inventory'
+        problem = step.work.check_tools(step.tools)
+        if problem:
+            return problem
+        have = set()
         for slot, (tab, bank_slot, quantity) in sorted(step.tools.items()):
             problem = f2.take_tool(tab, bank_slot, slot, quantity)
             if problem:
                 return problem
+            have.add(slot)
+            if set(f2.occupied_slots()) - have:
+                return (f'{f2.bank_tab_name(tab)}, bank slot {bank_slot} should be one stack (runes), but it filled '
+                        'several inventory slots - is another item there?')
         return None
 
 

@@ -72,6 +72,11 @@ class Activity:
         (a weapon it changed). False if the game logged out."""
         return True
 
+    def check_tools(self, tools):
+        """Bank open, before its tools ({inventory slot: (bank tab, bank slot, quantity)}) are taken out.
+        May change where they are. Returns None, or what's wrong."""
+        return None
+
     def not_ready(self):
         """Something about the account that makes this activity impossible, or None. Checked when a
         run starts and after a pause, with the bank closed."""

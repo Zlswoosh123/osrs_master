@@ -9,7 +9,7 @@ import herb_clean_box
 import message_box
 import processing_box
 import shared_presets
-from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
+from ui_common import (BANK_TABS as TABS, BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
                        parse_count, parse_hours, parse_minutes_range, parse_slots)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routine_presets.json")
@@ -18,7 +18,6 @@ START_ROWS = 4            # step rows shown by default; "+ Add step" adds more
 # whose presets a step can use
 KINDS = {"Crafting": message_box, "Processing": processing_box,
          "Herb cleaning": herb_clean_box, "Alch": alch_box, "Gathering": gathering_box}
-TABS = ["Main tab"] + [f"Tab {n}" for n in range(1, 10)]     # as the bank's title bar says it
 
 # preset: "Crafting: NAME", "Herb cleaning: NAME"... tool_slots, tool_tab: where in the bank the tools
 # are that the preset keeps in its locked slots (no tab = the step's tab). "0, 1 all" takes one
@@ -55,6 +54,8 @@ def parse_step(number, raw, step_presets):
         needs_tab = bool(raw["tool_slots"])
     else:
         needs_tab = True
+    if kind == "Alch":
+        raw["tab"] = raw["tab"] or values.get("item_tab", "")
     if raw["tab"] not in TABS and (needs_tab or raw["tab"]):
         raise ValueError(f"{where}: pick the bank tab its {'tools' if kind == 'Gathering' else 'materials'} are in.")
     box = KINDS[kind]
@@ -67,12 +68,12 @@ def parse_step(number, raw, step_presets):
             raise ValueError(f'{where} ({raw["preset"]}): it never uses the bank. In AIO_Crafting, '
                              'tick "Bank after every batch" or "Take whole stacks out once" in this preset.')
     if kind == "Alch":
-        check_alch(where, raw, settings)
+        from_preset = check_alch(where, raw, settings)
     if kind == "Gathering":
         settings["keep_slots"] = gathering_box.kept_slots(settings)
-    tools = parse_tools(where, raw, settings)
-    if kind == "Alch":                                  # the runes are kept locked, the staff gets worn
-        staff = tools.pop(settings["keep_slots"].pop()) if settings["staff"] else None
+    tools = settings["tools"] if kind == "Alch" and from_preset else parse_tools(where, raw, settings)
+    if kind == "Alch" and not from_preset:              # the runes are kept locked, the staff gets worn
+        staff = tools.pop(settings["keep_slots"].pop()) if settings["staff_is_last_tool"] else None
         settings["staff"] = staff[:2] if staff else None
         tools = {slot: (tab, place, "All") for slot, (tab, place, _) in tools.items()}
     minutes = parse_minutes_range(raw["minutes"], f"{where} minutes")
@@ -84,20 +85,22 @@ def parse_step(number, raw, step_presets):
 
 
 def check_alch(where, raw, settings):
-    """An alch preset as a step: its runes (and staff) always come out of the bank."""
+    """An alch preset as a step: its runes (and staff) always come out of the bank. Returns whether the
+    preset says where they are; else the step's Tool slot does."""
     if settings["mode"] != "Alch":
         raise ValueError(f'{where} ({raw["preset"]}): a teleport would take the account away from the bank. '
                          'Use a preset with the mode "Alch" in a routine.')
+    if settings["tools"]:
+        return True
     try:
         count = len(parse_tool_slots(raw["tool_slots"]))
     except ValueError:
         count = 2 if raw["tool_slots"] else 0           # not readable: parse_tools says so
-    if count < 1 + settings["staff"]:
-        raise ValueError(f'{where} ({raw["preset"]}): fill in its Tool slot: where the '
-                         + ('nature runes and the fire staff are in the bank, the staff last, like 0, 1.'
-                            if settings["staff"] else
-                            'nature and fire runes (or the rune pouch) are in the bank, like 0, 1.'))
+    if count < 1 + settings["staff_is_last_tool"]:
+        raise ValueError(f'{where} ({raw["preset"]}): fill in the bank slots of its runes (and staff) in '
+                         'AIO_Magic and save the preset.')
     settings["keep_slots"] = list(range(count))
+    return False
 
 
 def parse_tool_slots(text):
@@ -194,7 +197,7 @@ def check_alch_slots(steps):
                 if place in mine:
                     raise ValueError(f"Step {i} alchs what is in bank slot {place} of {TABS[tab - 1]}, but step {j} "
                                      "needs that item. Give the items to alch places of their own.")
-                if moves_up and place > min(mine):
+                if alch_box.in_the_way(mine, not moves_up, place):
                     raise ValueError(f"Step {i} leaves no placeholders in {TABS[tab - 1]}, so what step {j} needs "
                                      f"from slot {place} there would move. Put it before the items to alch, or in "
                                      "another tab, or keep the places in the alch preset.")
@@ -351,8 +354,8 @@ def get_user_inputs():
              "Herb cleaning with Degrime needs the Arceuus spellbook: on another one the step is skipped.\n"
              "Its runes in locked slots count as tools (0 all, 1 all = both rune stacks). A preset set to\n"
              "Click the herbs works on any spellbook and needs no runes.\n"
-             "Alch: Tool slot is always needed: the nature and fire runes (0, 1), or the nature runes and\n"
-             "then the fire staff. Standard spellbook only: on Arceuus the step is skipped.\n"
+             "Alch: its preset says where the runes and the staff are, so leave Tool slot blank. Standard\n"
+             "spellbook only: on Arceuus the step is skipped.\n"
              "Gathering: only its tools need a bank tab. A popup asks you to walk to the spot and back.\n"
              "The preset's own amount, run duration and breaks are not used here.\n"
              "Sharing a routine with all VMs? Share the presets it uses too.",

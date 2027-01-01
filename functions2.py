@@ -3104,6 +3104,22 @@ def bank_items(slots):
             if dark[y1 - 1 - top:y2 + 2 - top, x1 - 3 - left:x2 + 3 - left].sum() >= 20]
 
 
+def nature_rune_at(slot):
+    """True if this bank slot shows nature runes, bank open. Below the stack number, where the symbol
+    is: on your screenshots at most 11% of those pixels differ, with other runes 18% or more."""
+    rune = cv2.imread('images/nature_rune.png')[..., ::-1].astype(int)
+    height, width = rune.shape[:2]
+    x1, x2, y1, y2 = (int(v) for v in bank_spots[slot])
+    x, y = pyautogui.position()
+    if x1 - 40 <= x <= x2 + 20 and y1 - 60 <= y <= y2 + 30:             # its hover text could cover some
+        human_move(random.uniform(120, 460), random.uniform(680, 760), .25, .6)
+        time.sleep(random.uniform(0.15, 0.3))
+    left, top = x1 - 12, y1 - 8
+    shot = np.array(pyautogui.screenshot(region=(left, top, x2 - x1 + 24, y2 - y1 + 22)).convert('RGB')).astype(int)
+    return any((np.abs(shot[dy:dy + height, dx:dx + width] - rune).max(axis=2) > 40).mean() < 0.14
+               for dy in range(shot.shape[0] - height + 1) for dx in range(shot.shape[1] - width + 1))
+
+
 def _inventory_ok(keep=()):
     """(ok, count): the inventory has items, and at least as many as a normal trip.
     keep: slots that always hold something (locked runes, a pouch) and don't count."""
@@ -3489,18 +3505,21 @@ def inventory_pictures():
 
 def inventory_counts(slots):
     """The numbers on the stacks in these inventory slots, {slot: number}. Slots without a readable,
-    exact one are left out: a lone item, 100K or more, or the mouse pointer in front of it."""
+    exact one are left out: a lone item, 100K or more, or the mouse pointer in front of it. On your
+    screenshots the inventory is at one of two heights, 8 pixels apart."""
     import bank_counts
     now, left, top, px, py = inventory_pictures()
     found = {}
     for slot in slots:
         x1, y1, x2, y2 = bank_counts.text_box(inventory_spots[slot])
-        x1, y1, x2, y2 = x1 - left, y1 - top, x2 - left, y2 - top
-        if px - 2 < x2 and px + 16 > x1 and py - 2 < y2 and py + 24 > y1:
-            continue                                 # it could hide the last digits
-        count = bank_counts.read_count(now[y1:y2, x1:x2])
-        if count and count[0] and not count[1]:
-            found[slot] = count[0]
+        for lower in (0, 8):
+            a1, b1, a2, b2 = x1 - left, y1 - top + lower, x2 - left, y2 - top + lower
+            if px - 2 < a2 and px + 16 > a1 and py - 2 < b2 and py + 24 > b1:
+                continue                             # it could hide the last digits
+            count = bank_counts.read_count(now[b1:b2, a1:a2])
+            if count and count[0] and not count[1]:
+                found[slot] = count[0]
+                break
     return found
 
 

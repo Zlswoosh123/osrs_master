@@ -37,7 +37,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `gem_crab.py` | Fight the Gemstone Crab through the caves, with a special attack weapon swap |
 | `herb_clean.py` | Clean herbs with the Degrime spell, or by clicking them |
 | `fruit_basket.py` | Fill baskets with oranges, apples or other fruit to sell |
-| `AIO_Magic.py` | High or low alch, teleports, or both, also with a curse on a tagged monster before each alch. As a step of `routine.py` it takes the items out of the bank itself, one after the other |
+| `AIO_Magic.py` | High or low alch, teleports, or both, also with a curse on a tagged monster before each alch. It takes the runes, a staff and the items out of the bank itself. Also a step of `routine.py` |
 | `salvaging.py` | Sailing salvage: collect, sort, drop |
 | `gotr.py` | Guardians of the Rift |
 | `routine.py` | Several presets of the above in turn, in one run |

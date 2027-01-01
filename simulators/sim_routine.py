@@ -1,4 +1,4 @@
-"""routine.py, AIO_Crafting.py and AIO_Processing.py at one bank with tabs, using the real settings
+"""routine.py, AIO_Crafting.py, AIO_Processing.py and AIO_Magic.py at one bank with tabs, using the real settings
 windows' code (it writes presets files into the copy of the repo that it tests).
 scenarios: normal logout option optionkick runout allout leftover emptystart locked short fish* herb* swap*
 pie piemiss piemoved piestop: four ingredients; many misclicks; the bank's order changes after 10 min
@@ -18,9 +18,12 @@ alch*: an alch step between two others. Ten items on two rows of the bank, runes
   bare (no weapon worn), worn (the staff is worn already), move (no placeholders: the next item moves up), bad
   (some can't be alched, ask to confirm, or have no noted form), runes (they run out), switch (the bank's
   note button is on and its placeholder button off at the start), arc (on Arceuus), nodrag (the game
-  ignores drags), only (no other steps), kick (logouts). Says whether any item got lost.
+  ignores drags), only (no other steps), kick (logouts), swapped (runes and staff filled in the wrong way
+  round), places (the alch preset says where the runes are, not the Tool slot). Says whether any item got lost.
+  magic alch*: AIO_Magic.py on its own, with the same words. Add: tele (a teleport after every alch: it leaves
+  the bank), teleonly, total (200 casts).
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
-  xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
+  xvfb-run -a python3 sim_routine.py <routine|craft|process|magic> <scenario> <seed> <hours>"""
 import sys, os, json
 import game; from game import *
 # SIM_WATCH=1: pretend the VM is linked to the dashboard, draw the numbers on the bank stacks and check what gets reported
@@ -75,11 +78,16 @@ if END:
 ALCH=SCEN.startswith('alch')
 if ALCH:
     json.dump({'presets':{'al':dict(spell='Low alch' if 'low' in SCEN else 'High alch',bank_slots='0' if 'move' in SCEN else '0-9',keep_places='move' not in SCEN,staff='staff' in SCEN)}},open(R+'/alch_presets.json','w'))
-    al=dict(preset='Alch: al',tab='Tab 9',minutes='' if 'few' in SCEN else '8-12',count='',tool_slots='0, 2' if 'staff' in SCEN else '0, 1',tool_tab='Tab 8')
+    if MODE=='magic' or 'places' in SCEN:
+        rs,st=('2','0') if 'swapped' in SCEN else ('0','2') if 'staff' in SCEN else ('0, 1','')
+        new=dict(from_bank=True,rune_slots=rs+(', 3' if 'tele' in SCEN else ''),staff_slot=st,rune_tab='Tab 8',item_tab='Tab 9',staff=False,run_hours=H,total_casts='200' if 'total' in SCEN else '',
+            mode='Teleport' if 'teleonly' in SCEN else 'Alch + teleport (max XP)' if 'tele' in SCEN else 'Alch')
+        d=json.load(open(R+'/alch_presets.json')); d['presets']['al'].update(new); json.dump(d,open(R+'/alch_presets.json','w'))
+    al=dict(preset='Alch: al',tab='Tab 9',minutes='' if 'few' in SCEN else '8-12',count='',tool_slots='' if 'places' in SCEN else '2, 0' if 'swapped' in SCEN else '0, 2' if 'staff' in SCEN else '0, 1',tool_tab='' if 'places' in SCEN else 'Tab 8')
     json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='4',count=''),al,dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
     ITEMS_=[f'a{i}' for i in range(10)]; KIND={}
     if 'bad' in SCEN: KIND={'a1':'junk','a2':'warn','a4':'odd'}
-os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook'}[MODE]
+os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook','magic':'al'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
 TABS={1:[],2:['A','B'],3:['raw'],4:['shaft','head'],5:['gem','chisel'],6:['ruby'],7:['log','x','knife'],8:['grimy'],9:['rune'],10:['shell','fr1','fr2','fr3']}
@@ -93,7 +101,7 @@ TITLE=cv2.imread(ASSETS+'make_menu_title.png'); NOMENU=bool(os.environ.get('SIM_
 STACKS=set()
 def f2_spots(): return game.f2.inventory_spots
 class G(Game):
-    script={'routine':'routine','craft':'AIO_Crafting','process':'AIO_Processing'}[MODE]; lost=0.03
+    script={'routine':'routine','craft':'AIO_Crafting','process':'AIO_Processing','magic':'AIO_Magic'}[MODE]; lost=0.03
     def setup(s):
         s.spr={k:dot(c) for k,c in dict(A=(200,40,40),B=(40,200,40),AB=(40,220,220),raw=(180,150,220),cooked=(30,90,160),shaft=(90,130,170),head=(200,200,210),arrow=(120,60,200),chisel=(150,150,150),gem=(220,40,200),cut=(250,160,60),ruby=(60,20,180),cutruby=(90,60,240),log=(40,80,120),x=(9,99,9),knife=(180,180,180),bow=(230,230,60),shell=(120,170,200),fr1=(60,60,230),fr2=(60,160,60),fr3=(0,90,220),pie1=(90,120,250),pie2=(120,220,150),pie3=(20,190,250)).items()}
         if 'fish' in SCEN:
@@ -138,17 +146,19 @@ class G(Game):
         if STACK and 'keep' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,)
         s.note,s.keep=('switch' in n,'switch' not in n)     # the bank's two switches: withdraw as note, placeholders
         if ALCH:
-            TABS[9]=['nature','fire','staff']; TABS[10]=list(ITEMS_); s.tabsel=1; s.q='X'
-            s.spr.update({k:dot(c) for k,c in dict(nature=(60,180,60),fire=(40,60,220),staff=(30,90,250),axe=(170,170,120),coins=(40,200,240)).items()})
+            TABS[9]=['nature','fire','staff','law']; TABS[10]=list(ITEMS_); s.tabsel=1; s.q='X'
+            s.spr.update({k:dot(c) for k,c in dict(axe=(170,170,120),coins=(40,200,240)).items()}); s.away=False; s.tlock=0
+            s.spr.update(nature=wiki('Nature_rune'),fire=wiki('Fire_rune'),staff=wiki('Staff_of_fire'),law=wiki('Law_rune'))
             for i,k in enumerate(ITEMS_):
                 s.spr[k]=dot((25*i,255-20*i,120+12*i)); q=s.spr['n:'+k]=s.spr[k].copy(); q[3:7,6:14,:3]=(190,220,230)
                 s.stock[k]=s.rng.randint(8,25) if 'few' in n else s.rng.randint(60,500)
             s.stock.update(dict.fromkeys(('nature','fire','staff','axe','coins'),0)); s.stock['a3']=1
-            s.stock['nature']=60 if 'runes' in n else 12345; s.stock['fire']=54321; s.stock['staff']=0 if 'worn' in n else 1
+            s.stock['nature']=60 if 'runes' in n else 12345; s.stock['fire']=54321; s.stock['staff']=5 if 'worn' not in n else 0; s.stock['law']=9999
             s.worn='staff' if 'worn' in n else None if 'bare' in n else 'axe'; s.spell=False; s.busy=0; s.pend=None
             s.was=(s.note,s.keep); s.book3=cv2.imread(ASSETS+'spellbook.png')
             s.book3[577:597,789:807]=cv2.imread(ASSETS+'high_alch.png'); s.dim=s.book3.copy()
-            for a in ((577,597,785,809),(526,550,630,654)): q=s.dim[a[0]:a[1],a[2]:a[3]]; q[:]=(q*.2).astype(np.uint8)
+            for a in ((577,597,785,809),(526,550,630,654)): q=s.dim[a[0]:a[1],a[2]:a[3]]; m=np.abs(q.astype(int)-(41,53,62)).max(2)>14; q[m]=(q[m]*.22).astype(np.uint8)
+            s.book4=s.book3.copy(); s.book4[528:548,684:704]=cv2.imread(R+'/images/tele_varrock.png')
             s.arceuus='arc' in n; s.kick=0.006 if 'kick' in n else 0; s.start=s.owned()
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
@@ -175,6 +185,7 @@ class G(Game):
         if s.qty[i]<=0: del s.inv[i],s.qty[i]
     def alch(s,i):
         k=s.inv[i].replace('n:',''); s.spell=False
+        if clock[0]<s.tlock-.6: s.st['alch ignored: teleporting']+=1; return
         if clock[0]<s.busy: s.st['cast too early']+=1; return
         if k not in ITEMS_: s.bad['alched '+k]+=1; return
         kind=KIND.get(k)
@@ -211,6 +222,7 @@ class G(Game):
         if s.gone and not STACK and not ALCH and (not s.bank or 'now' in END): s.move_up()
     def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.busy=0
     def spots(s):
+        if ALCH and s.away: return []
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
@@ -223,7 +235,9 @@ class G(Game):
                 if n>1: x1,_,y1,_=game.f2.inventory_spots[i]; s.stack(d,str(n) if n<10**5 else f'{n//1000}K',x1-4,y1-5,(0,255,255) if n<10**5 else (255,255,255))
         if s.magic and s.logged and not s.bank:
             q=(s.book if s.arceuus else s.book2)
-            if ALCH and not s.arceuus: d[466:745,612:830]=(s.book3 if s.can_cast() else s.dim)[466:745,612:830]
+            if ALCH and not s.arceuus: 
+                d[466:745,612:830]=(s.book3 if s.can_cast() else s.dim)[466:745,612:830]
+                if 'law' in s.inv.values(): d[528:548,684:704]=s.book4[528:548,684:704]
             else: d[470:470+q.shape[0],620:620+q.shape[1]]=q
             if 'runes' in SCEN and 'rune' not in s.inv.values() and s.arceuus: w=d[602:626,757:782]; w[w.max(2)>75]=(8,8,8)
         if s.menu and s.logged and not s.bank and not NOMENU: h,w=TITLE.shape[:2]; d[652:652+h,150:150+w]=TITLE
@@ -256,6 +270,9 @@ class G(Game):
         if s.logged and s.magic and not s.bank and s.pos[0]>=612 and s.pos[1]>=466:
             x,y=s.pos
             if ALCH:
+                if 'tele' in SCEN and 682<=x<706 and 526<=y<550 and 'law' in s.inv.values():
+                    if clock[0]<s.tlock: s.st['teleport click ignored']+=1; return
+                    s.tlock=clock[0]+2.4; s.away=True; s.use_up('law',1); s.st['teleports']+=1; return
                 a=(630,654,526,550) if 'low' in SCEN else (785,809,575,599)
                 if s.arceuus or not(a[0]<=x<a[1] and a[2]<=y<a[3]): s.bad['clicked other spell %d,%d'%(x,y)]+=1; return
                 s.maybe_kick()
@@ -385,7 +402,7 @@ class G(Game):
         for i,k in list(s.inv.items()):
             if i in s.locked: continue
             k=k.replace('n:','')
-            if ALCH and not any(k in x for x in TABS.values()) and k in ITEMS_+['coins','axe','staff','nature','fire']: TABS[s.tabsel].append(k)
+            if ALCH and not any(k in x for x in TABS.values()) and k in ITEMS_+['coins','axe','staff','nature','fire','law']: TABS[s.tabsel].append(k)
             s.stock[k]+=s.qty.pop(i,1); del s.inv[i]
             if STACK and not s.stock['tips'] and 'tips' in TABS[10] and any(x in SCEN for x in('next','junk')) and 'tips' not in s.inv.values(): TABS[10].remove('tips')
             if END and k not in TABS[s.endtab] and s.tabsel==s.endtab: TABS[s.endtab].append(k)
@@ -401,7 +418,7 @@ class G(Game):
             if s.tabsel!=10 and s.note: s.bad['noted '+k]+=1
             free=[x for x in range(28) if x not in s.inv]; noted=s.note and KIND.get(k)!='odd'
             if s.q!='All' and not (s.q=='1' and k=='staff'): s.bad['took %s of %s'%(s.q,k)]+=1
-            if noted or k in('nature','fire','coins'): n=have; s.inv[free[0]]='n:'+k if noted and k!='coins' else k; s.qty[free[0]]=n
+            if noted or k in('nature','fire','coins','law'): n=have; s.inv[free[0]]='n:'+k if noted and k!='coins' else k; s.qty[free[0]]=n
             else:
                 n=min(have,len(free),1 if s.q=='1' else 99)
                 for x in free[:n]: s.inv[x]=k

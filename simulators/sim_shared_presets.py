@@ -76,6 +76,7 @@ def loop(win,*a):
     box=[w for w in W if isinstance(w,ttk.Combobox)][0]; tick=b['Share with all VMs']
     print('values',box['values'],'tick',tick.instate(['selected']),'off',tick.instate(['disabled']))
     if act=='save':
+        if mod=='alch_box': next(w for t,w in b.items() if t.startswith('Take everything')).invoke()     # off: no bank slots to fill in
         for w in W:
             if type(w) is ttk.Entry and not w.get() and str(w['state'])=='normal' and FILL(w): w.insert(0,'10')
         b['Save...'].invoke(); tick.invoke()

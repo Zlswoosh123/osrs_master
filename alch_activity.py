@@ -1,5 +1,6 @@
-"""High or low alch as a step of routine.py: take one item out of the bank as notes, put it right
-under the spell, alch until it's used up, go on with the next item.
+"""High or low alch from the bank, for routine.py and AIO_Magic.py: take one item out as notes, put it
+right under the spell, alch until it's used up, go on with the next item. With a teleport in between
+there's no going back to the bank: take_everything() gets it all at once.
 
 The items are a list of bank slots, done in that order. An item that's used up either leaves a
 placeholder, and the next slot is next, or it doesn't, and the next item moves up into its slot.
@@ -31,6 +32,7 @@ class Alching(Activity):
     def __init__(self, settings, keep=None):
         super().__init__(settings, 'PINK', settings['keep_slots'] if keep is None else keep)
         self.caster = Caster(settings['spell'], item_warning=settings['item_warning'])
+        self.most = None                # casts in all, if there's a limit
         self.ready = False              # staff on, spell can be cast
         self.loaded = False             # an item is in the inventory
         self.slot = None                # the bank slot it came from
@@ -55,6 +57,23 @@ class Alching(Activity):
         found = f2.on_arceuus()
         f2.ensure_inventory()
         return 'not on the standard spellbook' if found else None
+
+    def check_tools(self, tools):
+        """The runes come out as a whole stack and the staff as one item, so see which is which."""
+        staff = self.settings['staff']
+        if not staff or not tools:
+            return None
+        f2.use_bank_tab(staff[0])
+        if f2.ensure_bank_tab() or not f2.nature_rune_at(staff[1]):
+            return None                                 # a wrong tab: taking the tools out says so
+        if len(tools) > 1:
+            return (f'{f2.bank_tab_name(staff[0])}, bank slot {staff[1]} should be the staff, '
+                    'but the nature runes are there')
+        f2.say('The nature runes are where the staff should be - taking them the other way round')
+        slot, (tab, place, quantity) = next(iter(tools.items()))
+        tools[slot] = (*staff, quantity)
+        self.settings['staff'] = (tab, place)
+        return None
 
     # ------------------------------------------------------------ the staff
     def others(self):
@@ -88,8 +107,9 @@ class Alching(Activity):
                 break
         return False
 
-    def put_staff_on(self):
-        """Take the staff out of the bank and wield it. If it isn't in the bank, it's worn."""
+    def put_staff_on(self, keep_weapon=True):
+        """Take the staff out of the bank and wield it. If it isn't in the bank, it's worn. keep_weapon:
+        what was worn before stays in the inventory, for give_back()."""
         tab, bank_slot = self.settings['staff']
         self.open_bank_empty()
         f2.use_bank_tab(tab)
@@ -106,7 +126,7 @@ class Alching(Activity):
                 path = f2._save_unknown_screen('no_staff')
                 raise UsedUp(f'could not wield the staff (level too low?) - see {path}')
             f2.say('Wielded the staff')
-            if slot in f2.occupied_slots():             # what was worn before
+            if keep_weapon and slot in f2.occupied_slots():     # what was worn before
                 self.old_weapon = f2.inventory_pictures(), slot
                 self.keep.add(slot)
                 self.open_bank_empty()                  # locks it
@@ -235,6 +255,68 @@ class Alching(Activity):
         f2.say(f'Next item: bank slot {self.slot}' + (f', {self.left} of them' if self.left else ''))
         f2.log_event('alch_item', self.slot, self.left or '')
 
+    # ------------------------------------------------------------ for teleports
+    def take_everything(self, tools, with_items):
+        """A teleport leaves the bank, so take it all at once: wield the staff, then all runes and, with
+        with_items, every item of the list as notes. Nothing gets locked. Returns the inventory slots
+        of the items, in the order of the list."""
+        self.keep.clear()
+        if not f2.open_bank(self.bank_bgr):
+            raise Stop('bank did not open')
+        for slot in set(f2.locked_slots()) & set(f2.occupied_slots()):
+            if not f2.set_slot_lock(slot, False):
+                raise Stop(f'could not unlock inventory slot {slot}')
+        self.open_bank_empty()
+        problem = self.check_tools(tools)
+        if problem:
+            raise UsedUp(problem)
+        if self.settings['staff']:
+            self.put_staff_on(keep_weapon=False)
+        while True:
+            self.keep.clear()
+            self.open_bank_empty()
+            for slot, (tab, place, quantity) in sorted(tools.items()):
+                problem = f2.take_out(tab, place, slot, quantity)
+                if problem:
+                    raise UsedUp(problem)
+                self.keep.add(slot)
+                if self.others():
+                    raise UsedUp(f'{f2.bank_tab_name(tab)}, bank slot {place} should be one stack (runes), but it '
+                                 'filled several inventory slots - is another item there?')
+            places = self.take_items() if with_items else []
+            if places is not None:
+                break
+        self.close_bank()
+        home = self.caster.home
+        if places and home not in f2.occupied_slots() and f2.drag_inv_item(places[0], home):
+            places[0] = home
+        return places
+
+    def take_items(self):
+        """All items of the list as notes: their inventory slots, or None if one can't be used and it has
+        to start over without it."""
+        f2.use_bank_tab(self.tab)
+        problem = f2.ensure_bank_tab()
+        if problem:
+            raise Stop(problem)
+        slots = [x for x in self.settings['bank_slots'] if x not in self.no_good]
+        full = f2.bank_items(slots) or f2.bank_items(slots)
+        if not full:
+            raise self.no_more_items()
+        full = full[:len(f2.inventory_spots) - len(self.keep) - 1]      # the coins need a slot
+        places = {}
+        for self.slot in sorted(full, reverse=True):    # from the back: without placeholders the rest moves up
+            landed = self.take_from(self.slot)
+            self.item_view = (f2.inventory_pictures(), landed[0]) if landed else None
+            if not f2.in_game():
+                raise Stop('logged out')
+            if len(landed) != 1:
+                self.reject('it has no noted form' if landed else 'the bank gives nothing')
+                return None
+            places[self.slot] = landed[0]
+            self.keep.add(landed[0])
+        return [places[slot] for slot in full]
+
     # ------------------------------------------------------------ casting
     def used_up(self):
         """By the number on the stack this was the last one. Look before clicking the spell again."""
@@ -246,6 +328,8 @@ class Alching(Activity):
     def cast_some(self):
         """Up to CASTS_PER_TRIP casts on this item. Returns how many worked."""
         wanted, made, fails = random.randint(*CASTS_PER_TRIP), 0, 0
+        if self.most:
+            wanted = min(wanted, self.most - self.made)
         while made < wanted:
             if self.left == 0 and self.used_up():
                 self.loaded = False

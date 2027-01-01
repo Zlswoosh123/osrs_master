@@ -3,7 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows,
+from ui_common import (BANK_TABS, BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows,
                        parse_breaks, parse_count, parse_hours, parse_slots)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,10 +33,14 @@ DEFAULTS = {
     "stop_hp": "10",
     "item_slots": "",
     "item_warning": False,
-    # the next three are for routine.py only
+    "from_bank": True,
+    "item_tab": "",
     "bank_slots": "0",
     "keep_places": True,
-    "staff": False,
+    "rune_slots": "",
+    "staff_slot": "",
+    "rune_tab": "",
+    "staff": False,         # not in the window any more: the staff is the last Tool slot of a routine's step
     "ge_check": False,
     "ge_color": "BLUE",
     "total_casts": "",
@@ -46,8 +50,57 @@ DEFAULTS = {
 
 
 def fill_in(preset):
-    """The raw form values of a preset, with defaults for settings it doesn't have yet."""
-    return {key: preset.get(key, default) for key, default in DEFAULTS.items()}
+    """The raw form values of a preset, with defaults for settings it doesn't have yet. One from before
+    the script used the bank goes on without it."""
+    return {**DEFAULTS, "from_bank": False, **{key: preset[key] for key in DEFAULTS if key in preset}}
+
+
+def in_the_way(bank_slots, keep_places, place):
+    """Items to alch come out of these bank slots, and something else has its place in the same tab.
+    What's wrong with that, or None."""
+    if place in bank_slots:
+        return "is one of the items to alch"
+    if not keep_places and place > min(bank_slots):
+        return "would move up when an item is used up without leaving a placeholder"
+    return None
+
+
+def parse_places(values, bank_slots):
+    """Where things are in the bank: {"tab": of the items, "tools": {inventory slot: (tab, bank slot,
+    quantity)} for the runes, "staff": (tab, bank slot) or None, "keep_slots": inventory slots of the
+    runes}. The tools are {} if the preset doesn't say."""
+    from_bank, alching = values["from_bank"], values["mode"] != "Teleport"
+    tab = BANK_TABS.index(values["item_tab"]) + 1 if values["item_tab"] in BANK_TABS else None
+    rune_tab = BANK_TABS.index(values["rune_tab"]) + 1 if values["rune_tab"] in BANK_TABS else tab
+    runes, staff = values["rune_slots"].strip(), values["staff_slot"].strip()
+    if not runes:
+        if from_bank:
+            raise ValueError("Fill in the bank slots of the runes, like 0, 1. Or untick \"Take everything out of the "
+                             "bank first\" if it's all in the inventory already.")
+        if staff:
+            raise ValueError("Fill in the bank slots of the runes too, not only the staff.")
+        return {"tab": tab, "tools": {}, "staff": None, "keep_slots": []}
+    try:
+        rune_slots = parse_slots(runes, hi=LAST_BANK_SLOT)
+        staff_slot = parse_slots(staff, hi=LAST_BANK_SLOT) if staff else []
+        if len(staff_slot) > 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"The bank slots of the runes must be numbers 0-{LAST_BANK_SLOT}, like 0, 1, and the staff's a single one.")
+    if set(staff_slot) & set(rune_slots):
+        raise ValueError(f"Bank slot {staff_slot[0]} can't hold both the staff and runes.")
+    if from_bank and alching and tab is None:
+        raise ValueError("Pick the bank tab of the items to alch.")
+    if rune_tab is None:
+        raise ValueError("Pick the bank tab of the runes.")
+    if alching and rune_tab == tab:
+        for place in rune_slots + staff_slot:
+            problem = in_the_way(bank_slots, values["keep_places"], place)
+            if problem:
+                raise ValueError(f"Bank slot {place} holds the {'staff' if place in staff_slot else 'runes'}, but it "
+                                 f"{problem}. Put runes and staff before the items to alch, or in another tab.")
+    return {"tab": tab, "tools": {i: (rune_tab, place, "All") for i, place in enumerate(rune_slots)},
+            "staff": (rune_tab, staff_slot[0]) if staff_slot else None, "keep_slots": list(range(len(rune_slots)))}
 
 
 def parse_values(values):
@@ -104,7 +157,9 @@ def parse_values(values):
         "item_warning": values["item_warning"],
         "bank_slots": bank_slots,
         "keep_places": values["keep_places"],
-        "staff": values["staff"],
+        "from_bank": values["from_bank"],
+        "staff_is_last_tool": values["staff"],
+        **parse_places(values, bank_slots),
         "ge_color": values["ge_color"] if values["ge_check"] else None,
         "total_casts": parse_count(total_text, "Total casts") if total_text else None,
         "run_hours": run_hours,
@@ -191,7 +246,7 @@ def get_user_inputs():
 
     spell_frame = make_section("Alch", left)
     add_choice(spell_frame, 0, "Spell:", form["spell"], SPELL_OPTIONS, 10)
-    add_row(spell_frame, 1, "Item slots (0-27, e.g. 11 or 4-9):", form["item_slots"])
+    add_row(spell_frame, 1, "Item slots, if not from the bank (0-27, e.g. 4-9):", form["item_slots"])
     ttk.Label(
         spell_frame, text="Blank = the slot under the spell: 11 for high alch, 4 for low alch.\n"
                           "There the mouse doesn't have to move. Slots count from 0, left to right."
@@ -199,18 +254,23 @@ def get_user_inputs():
     ttk.Checkbutton(spell_frame, text="The game asks to confirm this item (valuable items)",
                     variable=form["item_warning"]).grid(row=3, column=0, columnspan=3, sticky="w", pady=2)
 
-    # Only routine.py goes to the bank
-    bank_frame = make_section("From the bank (only as a step of a routine)", right)
-    add_row(bank_frame, 0, "Bank slots with items to alch, in this order (e.g. 0-5):", form["bank_slots"])
+    bank_frame = make_section("From the bank (banker highlighted in pink)", right)
+    ttk.Checkbutton(bank_frame, text="Take everything out of the bank first (off = it's in the inventory)",
+                    variable=form["from_bank"]).grid(row=0, column=0, columnspan=3, sticky="w", pady=2)
+    add_row(bank_frame, 1, "Runes, bank slots (whole stacks, e.g. 0, 1):", form["rune_slots"])
+    add_row(bank_frame, 2, "Staff to wield, bank slot (blank = none):", form["staff_slot"])
+    add_choice(bank_frame, 3, "Bank tab of runes and staff (blank = same as items):", form["rune_tab"], [""] + BANK_TABS, 9)
+    add_row(bank_frame, 4, "Items to alch, bank slots in this order (e.g. 0-5):", form["bank_slots"])
+    add_choice(bank_frame, 5, "Bank tab of the items:", form["item_tab"], [""] + BANK_TABS, 9)
     ttk.Checkbutton(bank_frame, text="Keep the place of an item that's used up (placeholder)",
-                    variable=form["keep_places"]).grid(row=1, column=0, columnspan=3, sticky="w", pady=2)
-    ttk.Checkbutton(bank_frame, text="Wield a fire staff (the last Tool slot of the step)",
-                    variable=form["staff"]).grid(row=2, column=0, columnspan=3, sticky="w", pady=2)
+                    variable=form["keep_places"]).grid(row=6, column=0, columnspan=3, sticky="w", pady=2)
     ttk.Label(
         bank_frame, foreground="#555",
-        text="Placeholder off: the next item moves up into the slot, so everything after\n"
-             "these slots in that tab gets alched too. Slot 8 = first of the second row."
-    ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        text="Bank slots count from 0, and 8 is the first of the second row.\n"
+             "Placeholder off: the next item moves up into the slot, so everything after\n"
+             "these slots in that tab gets alched too.\n"
+             "With a teleport, the items in these slots are all taken out at the start."
+    ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
     # Grand Exchange checks during breaks
     ge_frame = make_section("Grand Exchange (during breaks)", right)
@@ -252,7 +312,7 @@ def get_user_inputs():
             print(f'Preset "{auto_preset}" not found in {PRESETS_FILE}')
             window.destroy()
             sys.exit(2)
-        apply_values(preset_bar.presets[auto_preset])
+        apply_values(fill_in(preset_bar.presets[auto_preset]))
         try:
             result.update(parse_form())
         except ValueError as error:
