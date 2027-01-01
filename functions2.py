@@ -1148,11 +1148,34 @@ def _move_duration(dist, min_wait=.15, max_wait=.45):
     """
     scale = math.log2(1 + dist / 40) / math.log2(1 + 300 / 40)
     d = random.uniform(min_wait, max_wait) * scale * MOOD.step() * MOVE_SPEED_SCALE
+    d *= min(max(random.lognormvariate(0, 0.18), 0.65), 1.6)     # some moves brisk, some lazy
     return min(max(d, 0.06), 1.6)
 
 
+SPEED_WOBBLE = 0.35        # how uneven the speed is within one move (0 = perfectly smooth)
+HESITATE_CHANCE = 0.30     # longer moves that slow down shortly before the target, then finish
+
+
+def _speed_profile(steps, duration, dist):
+    """
+    How far along the path the mouse is after each step (rising to 1). A hand speeds up quickly
+    and brakes for longer, doesn't hold an even speed in between, and on longer moves sometimes
+    nearly stops before the last bit. Changes only the speed along the way, not the total time.
+    """
+    u = (np.arange(steps) + 0.5) / steps
+    speed = u ** random.uniform(1.3, 2.0) * (1 - u) ** random.uniform(1.8, 2.8)
+    knots = max(3, round(duration / 0.09) + 1)                 # a new little push about every 90 ms
+    pushes = [random.gauss(0, SPEED_WOBBLE) for _ in range(knots)]
+    speed *= np.exp(np.interp(u, np.linspace(0, 1, knots), pushes))
+    if dist > 120 and random.random() < HESITATE_CHANCE:
+        at, width = random.uniform(0.55, 0.75), random.uniform(0.05, 0.08)
+        speed *= 1 - random.uniform(0.55, 0.9) * np.exp(-((u - at) / width) ** 2 / 2)
+    along = np.cumsum(speed)
+    return (along / along[-1]).tolist()
+
+
 def _bezier_move(tx, ty, duration=None, min_wait=.15, max_wait=.45):
-    """Curved, eased, slightly noisy path from the current cursor position to (tx, ty)."""
+    """Curved, slightly noisy path at an uneven speed from the current cursor position to (tx, ty)."""
     sx, sy = pyautogui.position()
     dist = math.hypot(tx - sx, ty - sy)
     if dist < 1:
@@ -1169,10 +1192,10 @@ def _bezier_move(tx, ty, duration=None, min_wait=.15, max_wait=.45):
     c2y = sy + (ty - sy) * random.uniform(.6, .8) + ny * bow * random.uniform(.3, .9)
 
     steps = max(6, int(duration * random.uniform(80, 120)))   # ~100 updates/sec
+    profile = _speed_profile(steps, duration, dist)
     t0 = time.perf_counter()
-    for i in range(1, steps + 1):
+    for i, s in enumerate(profile, 1):
         u = i / steps
-        s = u * u * u * (10 - 15 * u + 6 * u * u)              # minimum-jerk easing: slow start/end
         x = (1-s)**3*sx + 3*(1-s)**2*s*c1x + 3*(1-s)*s**2*c2x + s**3*tx
         y = (1-s)**3*sy + 3*(1-s)**2*s*c1y + 3*(1-s)*s**2*c2y + s**3*ty
         shake = 0.8 * (1 - u)                                  # tremor that fades on arrival
