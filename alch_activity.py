@@ -122,9 +122,16 @@ class Alching(Activity):
             if problem:
                 raise UsedUp(f'staff: {problem}')
             self.close_bank()
+            if f2.wears_weapon_from(slot):
+                f2.say('Already wearing that staff - this one goes back into the bank')
+                return
             if not self.wield(slot):
-                path = f2._save_unknown_screen('no_staff')
-                raise UsedUp(f'could not wield the staff (level too low?) - see {path}')
+                if not f2.in_game():
+                    raise Stop('logged out')
+                path = f2._save_unknown_screen('no_staff')      # whether the spell can be cast decides
+                f2.say(f'The staff does not seem to go on (worn already, or level too low?) - see {path}')
+                f2.log_event('staff_not_on', slot)
+                return
             f2.say('Wielded the staff')
             if keep_weapon and slot in f2.occupied_slots():     # what was worn before
                 self.old_weapon = f2.inventory_pictures(), slot

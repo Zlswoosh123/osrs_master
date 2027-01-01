@@ -2019,6 +2019,38 @@ def click_inv_item(slots, label=''):
     return slot
 
 
+WEAPON_SLOT = (636, 658, 544, 576)      # where the picture of the worn weapon may start: x, y
+
+
+def wears_weapon_from(slot):
+    """True if the weapon in this inventory slot is the same as the one you wear: putting it on would
+    change nothing you can see. Bank closed. Looks at the equipment tab (your key: F4) and opens the
+    inventory again. On your screenshot a staff of fire fits exactly, the other staffs are 16% off."""
+    if not ensure_inventory():
+        return False
+    left, _, top, _ = (int(v) - 5 for v in inventory_spots[slot])
+    x, y = pyautogui.position()
+    if 600 < x < 840 and 460 < y < 760:             # the pointer could cover one of them
+        human_move(random.uniform(160, 420), random.uniform(200, 460), .25, .6)
+    item = np.array(pyautogui.screenshot(region=(left, top, 36, 36)).convert('RGB')).astype(int)
+    mine = np.abs(item - (62, 53, 41)).max(axis=2) > 25
+    if mine.sum() < 40:
+        return False
+
+    def worn():
+        x1, x2, y1, y2 = WEAPON_SLOT
+        shot = np.array(pyautogui.screenshot(region=(x1, y1, x2 - x1 + 36, y2 - y1 + 36)).convert('RGB')).astype(int)
+        return any((np.abs(shot[dy:dy + 36, dx:dx + 36][mine] - item[mine]).max(axis=1) > 40).mean() < 0.08
+                   for dy in range(y2 - y1 + 1) for dx in range(x2 - x1 + 1))
+
+    focus_game()
+    pyautogui.press('f4')
+    found = bool(wait_for(worn, timeout=1.8, poll=(0.2, 0.35)))
+    log_event('worn_weapon', slot, 'the same' if found else 'another')
+    ensure_inventory()
+    return found
+
+
 def drag_inv_item(slot, to, tries=3):
     """Drag the item in one inventory slot to another (empty) one, inventory showing. Held for about
     a second, as RuneLite's Anti Drag ignores quick drags. True once it's there."""

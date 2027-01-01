@@ -203,7 +203,7 @@ class Caster:
             if not f2.in_game():
                 return 'logged out'
             path = f2._save_unknown_screen('no_alch')
-            return f"{self.spell_name} is not castable (out of runes, or not on the standard spellbook?) - see {path}"
+            return f"{self.spell_name} is not castable (out of runes, staff not worn, or not on the standard spellbook?) - see {path}"
         if self.teleport:
             problem = self.find_the_teleport()
             if problem:

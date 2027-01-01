@@ -15,7 +15,8 @@ stack*: tips on bolts, both stacks taken out once (bank_once). stackheld: starts
   Add kick (logouts), stop (level-ups), slow (3 ticks instead of 2), blind (the numbers can't be read).
 alch*: an alch step between two others. Ten items on two rows of the bank, runes in another tab. Add: low
   (Low alch), few (small stacks, so all get used up), staff (nature runes and a fire staff; an axe is worn),
-  bare (no weapon worn), worn (the staff is worn already), move (no placeholders: the next item moves up), bad
+  bare (no weapon worn), worn (the same staff is worn already; wornonly: and none is in the bank; nof4: the
+  equipment tab doesn't open), lowlevel (the staff can't be worn), move (no placeholders: the next item moves up), bad
   (some can't be alched, ask to confirm, or have no noted form), runes (they run out), switch (the bank's
   note button is on and its placeholder button off at the start), arc (on Arceuus), nodrag (the game
   ignores drags), only (no other steps), kick (logouts), swapped (runes and staff filled in the wrong way
@@ -153,7 +154,7 @@ class G(Game):
                 s.spr[k]=dot((25*i,255-20*i,120+12*i)); q=s.spr['n:'+k]=s.spr[k].copy(); q[3:7,6:14,:3]=(190,220,230)
                 s.stock[k]=s.rng.randint(8,25) if 'few' in n else s.rng.randint(60,500)
             s.stock.update(dict.fromkeys(('nature','fire','staff','axe','coins'),0)); s.stock['a3']=1
-            s.stock['nature']=60 if 'runes' in n else 12345; s.stock['fire']=54321; s.stock['staff']=5 if 'worn' not in n else 0; s.stock['law']=9999
+            s.stock['nature']=60 if 'runes' in n else 12345; s.stock['fire']=54321; s.stock['staff']=0 if 'wornonly' in n else 5; s.equip=False; s.stock['law']=9999
             s.worn='staff' if 'worn' in n else None if 'bare' in n else 'axe'; s.spell=False; s.busy=0; s.pend=None
             s.was=(s.note,s.keep); s.book3=cv2.imread(ASSETS+'spellbook.png')
             s.book3[577:597,789:807]=cv2.imread(ASSETS+'high_alch.png'); s.dim=s.book3.copy()
@@ -220,14 +221,15 @@ class G(Game):
     def tick(s):
         super().tick()
         if s.gone and not STACK and not ALCH and (not s.bank or 'now' in END): s.move_up()
-    def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.busy=0
+    def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.equip=False; s.busy=0
     def spots(s):
         if ALCH and s.away: return []
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
-    def paint_key(s): return (tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,s.stock['rune']>0,s.note,s.keep,(s.worn,tuple(TABS[10]),tuple(s.stock.values())) if ALCH else 0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
+    def paint_key(s): return (tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,ALCH and s.equip,s.stock['rune']>0,s.note,s.keep,(s.worn,tuple(TABS[10]),tuple(s.stock.values())) if ALCH else 0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
     def frame(s):
+        if ALCH and s.tab: s.equip=False
         fresh=(len(s.cache)); d=super().frame()
         if s.magic and s.tab: s.magic=False
         if s.logged and (s.tab or s.bank):
@@ -240,6 +242,9 @@ class G(Game):
                 if 'law' in s.inv.values(): d[528:548,684:704]=s.book4[528:548,684:704]
             else: d[470:470+q.shape[0],620:620+q.shape[1]]=q
             if 'runes' in SCEN and 'rune' not in s.inv.values() and s.arceuus: w=d[602:626,757:782]; w[w.max(2)>75]=(8,8,8)
+        if ALCH and s.equip and s.logged and not s.bank:
+            d[540:620,640:700]=(85,88,90)
+            if s.worn: q=s.spr[s.worn]; paste(d,q,651,564)
         if s.menu and s.logged and not s.bank and not NOMENU: h,w=TITLE.shape[:2]; d[652:652+h,150:150+w]=TITLE
         if s.bank and s.logged:
             if s.q!='X': d[607:634,265:297]=(41,53,62); x={'All':302,'1':154}[s.q]; d[607:634,x:x+32]=(20,20,130)
@@ -336,6 +341,7 @@ class G(Game):
     def on_slot(s,i):
         k=s.inv.get(i)
         if s.bank or k is None: return
+        if ALCH and k=='staff' and 'lowlevel' in SCEN: s.st['staff refused']+=1; return
         if ALCH and k in('staff','axe'):
             old,s.worn=s.worn,k; s.st['wielded '+k]+=1
             if old: s.inv[i]=old
@@ -366,6 +372,8 @@ class G(Game):
             else: s.prompt+=k
             return
         if k=='space' and s.dialog: s.dialog=s.pages>1; s.pages-=1; return
+        if ALCH and k=='f4' and not s.bank and 'nof4' not in SCEN: s.equip=not s.equip; s.tab=s.magic=False; s.st['equipment looked at']+=s.equip; return
+        if ALCH and k in('f1','f6','escape'): s.equip=False
         if k=='f6' and not s.bank: s.magic=not s.magic; s.tab=False; return
         if s.menu and (k=='space' or k in '123456789'):
             m,s.menu=s.menu,None
