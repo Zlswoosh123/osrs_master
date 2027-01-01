@@ -55,7 +55,8 @@ ACCOUNTS_DIR = os.path.join(HERE, 'accounts')
 LOG_DIR = os.path.join(HERE, 'logs')
 NAME_AREA = (312, 296, 520, 318)        # the account name under "Play Now" (screen coords)
 NAME_MATCH = 0.9                        # same name ~1.0, different names <= 0.3 (measured)
-DAILY_HOURS = 10
+DAILY_HOURS = 7                         # unless rotation.json has its own number
+OLD_DAILY_HOURS = 10                    # setup used to save this one as a number: still the default
 SAVE_HOURS_EVERY = 60                   # seconds; stopping the rotation loses at most this much
 GAP_SECONDS = (20, 90)                  # short pause between sessions
 SCRIPTS = {                             # script -> its presets file
@@ -232,9 +233,9 @@ def setup():
         print('Nothing set up.')
         return
     with open(CONFIG, 'w') as f:
-        json.dump({'accounts': accounts, 'daily_hours': DAILY_HOURS}, f, indent=2)
+        json.dump({'accounts': accounts, 'daily_hours': 'default'}, f, indent=2)
     print(f'Saved {CONFIG}: rotation order is {", ".join(a["name"] for a in accounts)}.')
-    print('Edit that file to change the order or daily_hours; switch scripts and presets on the dashboard.')
+    print(f'Edit that file to change the order or daily_hours ("default" is {DAILY_HOURS:g}, or a number); switch scripts and presets on the dashboard.')
 
 
 # ------------------------------------------------------------------ run
@@ -250,6 +251,12 @@ def read_config():
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def daily_cap(config):
+    """The most hours an account may be online per day."""
+    hours = config.get('daily_hours', 'default')
+    return DAILY_HOURS if hours in ('default', OLD_DAILY_HOURS) else float(hours)
 
 
 def change_account(name, **changes):
@@ -507,7 +514,7 @@ def status():
     accounts = config['accounts']
     with FILES:
         state = load_state([a['name'] for a in accounts])
-    return {'doing': DOING, 'daily_hours': float(config.get('daily_hours', DAILY_HOURS)),
+    return {'doing': DOING, 'daily_hours': daily_cap(config),
             'accounts': [{'name': a['name'], 'script': a['script'], 'preset': a['preset'],
                           'hold': bool(a.get('hold')), 'hours': state['hours'][a['name']],
                           'benched': state['benched'].get(a['name'])} for a in accounts],
@@ -604,7 +611,7 @@ def run():
     LINK.start()
     config = read_config() or config
     names = [a['name'] for a in config['accounts']]
-    say(f"Rotating {', '.join(names)} (fixed order, max {float(config.get('daily_hours', DAILY_HOURS)):g}h each per day)")
+    say(f"Rotating {', '.join(names)} (fixed order, max {daily_cap(config):g}h each per day)")
     windows = identify(names)
     missing = [n for n in names if n not in windows]
     if missing:
@@ -620,7 +627,7 @@ def run():
             say("rotation.json can't be read - going on with what it said before")
         accounts = config['accounts']
         names = [a['name'] for a in accounts]
-        cap = float(config.get('daily_hours', DAILY_HOURS))
+        cap = daily_cap(config)
         with FILES:
             state = load_state(names)
         ready = [a for a in accounts
