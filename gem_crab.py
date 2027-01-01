@@ -10,11 +10,13 @@ Before you press Start:
     the rest: swap, attack with specials until the energy or your maximum is used, swap back
   - food tagged GREEN (Inventory Tags), any kind, and in the window the HP to eat below. It keeps
     looking at your hitpoints, also between crabs and on breaks. Low with no food left, or the
-    number can't be read for a minute: it walks to the cave, away from the crab, and logs out
+    number can't be read for a minute: it walks away from the crab and logs out
 
-The crab burrows about every 10 minutes. Breaks, and the end of the run, wait for that
-moment: the game doesn't let you log out during a fight.
+The crab burrows about every 10 minutes. Breaks, and the end of the run, wait for that moment:
+the game doesn't let you log out during a fight. End run on the dashboard, the blackout and the
+6 hour limit don't wait: you walk away from the crab, stand still for 10 seconds and log out.
 """
+import math
 import random
 import time
 
@@ -34,10 +36,12 @@ MAX_LOST = 6              # trips through the cave without finding the crab befo
 BLIND_SECS = 60           # can't read your hitpoints for this long: stop
 MAX_BITES = 6             # eating this often in a row without getting above the limit: stop
 ARRIVE_SECS = 20          # the crawl and the walk to the crab
+CLEAR_TILES = 3           # this far from the crab's outline it can't reach you (it is 5 tiles wide)
+WALK_TRIES = 8            # clicks on the ground to get that far
 
 run = {'crabs': 0, 'specs': 0, 'hit_at': 0.0, 'spec_at': 0.0, 'between': True, 'lost': 0, 'fighting': False,
        'eat_at': None, 'weapon': None,
-       'eaten': 0, 'bites': 0, 'hp_seen': time.time(), 'problem': None}
+       'eaten': 0, 'bites': 0, 'hp_seen': time.time(), 'problem': None, 'stuck': 0}
 
 
 def crab_here():
@@ -317,16 +321,70 @@ def eat_for(seconds):
         f2.jitter_sleep(1.5)
 
 
+def crab_gap():
+    """(shape, tiles between you and the crab's outline), or None if it isn't on screen."""
+    shape = crab_shape()
+    if shape is None:
+        return None
+    tile = max(cv2.boundingRect(shape)[2:]) / 5
+    return shape, -cv2.pointPolygonTest(shape, see.PLAYER, True) / tile
+
+
+def ground_away(shape, turn):
+    """A spot on open ground, straight away from the crab or turned this many degrees, or None."""
+    box = cv2.boundingRect(shape)
+    dx, dy = see.PLAYER[0] - (box[0] + box[2] / 2), see.PLAYER[1] - (box[1] + box[3] / 2)
+    angle = math.atan2(dy, dx) + math.radians(turn + random.uniform(-12, 12))
+    far = max(box[2:]) / 5 * random.uniform(5, 7.5)
+    x, y = see.PLAYER[0] + far * math.cos(angle), see.PLAYER[1] + far * math.sin(angle)
+    if not any(left + 8 <= x <= right - 8 and top + 8 <= y <= bottom - 8
+               for left, top, right, bottom in see.CLICKABLE):
+        return None
+    caves = [cave['shape'] for cave in see.tagged(see.look(), f2.BLUE_BGR)]
+    if any(cv2.pointPolygonTest(tagged, (float(x), float(y)), True) > -20 for tagged in caves + [shape]):
+        return None
+    return x, y
+
+
+def walk_away():
+    """Walk out of the crab's reach. Not through the cave: that is blocked while the crab is up
+    here. And its name stays on the health bar nearby, so the distance is what counts.
+    True once you're clear of it."""
+    turns = [0, 35, -35, 70, -70, 105, -105]         # round whatever is in the way
+    for _ in range(WALK_TRIES):
+        gap = crab_gap()
+        if gap is None or gap[1] >= CLEAR_TILES:
+            return True
+        spot = None
+        while turns and spot is None:
+            spot = ground_away(gap[0], turns.pop(0))
+        if spot is None:
+            return False
+        f2.say('Walking away from the crab')
+        f2.human_move(*spot)
+        at = pyautogui.position()
+        f2.human_click()
+        if see.click_mark(at) == 'hit':              # a tree or a person, not the ground
+            continue
+        eat_for(random.uniform(3, 4.5))
+        now = crab_gap()
+        if now and now[1] >= gap[1] + 1:
+            turns.insert(0, 0)                       # this way works
+    gap = crab_gap()
+    return gap is None or gap[1] >= CLEAR_TILES
+
+
 def leave():
     """The run is over: out of the fight, so logging out works, and your own weapon back."""
-    in_fight = crab_here()
-    for _ in range(6):                               # until you're away from the crab
-        if not crab_here():
-            break
-        f2.say('Walking away to the cave')
-        b.click(f2.BLUE_BGR, 'cave')
-        eat_for(random.uniform(4.5, 6))
-    if in_fight:
+    if crab_here():
+        if not walk_away():
+            f2.log_event('stuck_at_crab')
+            run['stuck'] += 1
+        if run['stuck'] > 1:                         # standing still didn't do it the first time
+            f2.say("Can't get away from the crab - waiting for it to burrow")
+            end = time.time() + 180                  # bot_run tries 5 times: a burrow is in there
+            while time.time() < end and crab_here():
+                eat_for(5)
         eat_for(random.uniform(11, 14))              # the game wants 10 seconds without a fight
     check_weapon()
 
