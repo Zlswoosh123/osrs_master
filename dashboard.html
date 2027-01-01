@@ -389,12 +389,17 @@ function drawAccounts() {
 const SKILLS = {Attack: 'Att', Hitpoints: 'HP', Mining: 'Min', Strength: 'Str', Agility: 'Agi', Smithing: 'Smi', Defence: 'Def', Herblore: 'Her', Fishing: 'Fis',
   Ranged: 'Ran', Thieving: 'Thi', Cooking: 'Coo', Prayer: 'Pra', Crafting: 'Cra', Firemaking: 'Fir', Magic: 'Mag', Fletching: 'Fle', Woodcutting: 'Wc',
   Runecraft: 'Rc', Slayer: 'Sla', Farming: 'Far', Construction: 'Con', Hunter: 'Hun', Sailing: 'Sai'};
+const skillPictures = new Set();                     // the accounts whose picture is open
 function drawSkills() {
   const names = Object.keys(SKILLS);
   const rows = data.accounts.filter(a => a.skills).map(a => {
     const {at, levels, picture} = a.skills, name = el('td', {className: 'name'}, a.name, el('small', {}, when(at)));
-    if (!levels) return el('tr', {}, name, el('td', {className: 'picture', colSpan: names.length + 1}, "The levels couldn't be read, so here is a picture:",
-      el('img', {src: 'data:image/jpeg;base64,' + picture, alt: `Skills tab of ${a.name}`})));
+    if (!levels) {
+      const shown = skillPictures.has(a.name), button = el('button', {className: 'see', 'aria-expanded': String(shown), 'aria-label': `${shown ? 'Hide' : 'Show'} the skills picture of ${a.name}`}, shown ? 'Hide picture' : 'Show picture');
+      button.addEventListener('click', () => { if (!skillPictures.delete(a.name)) skillPictures.add(a.name); drawSkills(); });
+      return el('tr', {}, name, el('td', {className: 'picture', colSpan: names.length + 1}, el('span', {className: 'muted'}, "The levels couldn't be read."), button,
+        shown ? el('img', {src: 'data:image/jpeg;base64,' + picture, alt: `Skills tab of ${a.name}`}) : null));
+    }
     return el('tr', {}, name, el('td', {className: 'num all', 'data-label': 'Total level'}, el('b', {}, count(names.reduce((n, s) => n + levels[s], 0)))),
       ...names.map(s => el('td', {className: 'num' + (levels[s] === 1 ? ' one' : ''), 'data-label': s, tip: `${a.name}: ${s} ${levels[s]}`}, String(levels[s]))));
   });

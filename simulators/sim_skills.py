@@ -3,15 +3,16 @@
 from game import *
 open(R+'/skills_check.py','w').write('import functions2 as f2, builtins\nlog=f2.start_session_log("skills_check")\nbuiltins.skills_check(f2)\nlog.close("finished")\n')
 class G(Game):
-    script='skills_check'; lost=0; stuck=cover=False
+    script='skills_check'; lost=0; stuck=cover=False; up=0
     def press(s,k,**kw):
         if k=='f2': s.st['f2']+=1
         if k=='f2' and s.stuck: return
         super().press(k,**kw)
     def draw_skills(s,d):
         super().draw_skills(d)
+        if s.up: d[460:780,612:830]=d[460+s.up:780+s.up,612:830].copy()       # a window that is less tall
         if s.cover: d[600:620,740:790]=90
-    def paint_key(s): return s.cover
+    def paint_key(s): return s.cover,s.up
 g=G(1); f2=g.f2; real_login,real_logout=f2.ensure_logged_in,f2.logout
 state=['in_game']
 def check(what,ok):
@@ -28,6 +29,8 @@ def scenes(f2):
     g.bank=True; check('not with the bank open',looks(real_login)==(None,0)); g.bank=False
     g.tab=False; g.skills=True; seen,n=looks(real_login); check('read when the tab was open already',n==0 and bool(seen) and g.tab)
     minutes(50); g.cover=True; seen,n=looks(real_login); check('picture when not readable','picture' in (seen or {}) and g.tab); g.cover=False
+    for up in (8,-2): minutes(50); g.up=up; seen,n=looks(real_login); check('read with the panel moved',n==1 and 'levels' in (seen or {}) and g.tab)
+    g.up=0
     minutes(50); g.stuck=True; check('tab will not open',looks(real_login)[0] is None and g.tab); g.stuck=False
     f2._close_interfaces=lambda *a:None
     def panel(*box,click=False): state[0]={'in_game':'logout_panel','logout_panel':'login'}[state[0]]

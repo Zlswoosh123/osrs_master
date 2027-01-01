@@ -18,9 +18,12 @@ import numpy as np
 from bank_counts import digits
 from run_report import SKILLS           # in the order of the tab: left to right, top to bottom
 
-PANEL = (618, 470, 824, 745)            # the whole side panel: left, top, right, bottom on the screen
-TAB_BUTTON = (625, 747, 654, 776)       # the skills button below it
+PANEL = (618, 460, 824, 747)            # the whole side panel, also when it sits higher: left, top, right, bottom
+TAB_BUTTON = (625, 739, 654, 776)       # the skills button below it
 TAB_RED = 200                           # dark red pixels on it: 432 when open, 43 when not
+# The RuneLite window isn't always equally tall: the panel was 8 pixels higher on 15 of 112 screenshots, and
+# once 2 lower and 1 to the right. So look around the usual place, the nearest first.
+MOVED = sorted(((x, y) for x in (0, 1, -1) for y in range(-11, 5)), key=lambda m: (abs(m[0]), abs(m[1])))
 LEVELS = (666, 495, 20, 10)             # the real level of the first skill: left, top, width, height
 PITCH = (63, 30)                        # from one skill to the next
 TOTAL = (626, 724, 814, 734)
@@ -41,9 +44,10 @@ def _number(ink):
     return int(text) if text and text.isdigit() else None
 
 
-def _total(shot):
+def _total(shot, dx, dy):
     """The number after "Total level:"."""
-    ink = _yellow(shot, TOTAL)
+    left, top, right, bottom = TOTAL
+    ink = _yellow(shot, (left + dx, top + dy, right + dx, bottom + dy))
     columns = np.flatnonzero(ink.any(axis=0))
     spaces = [b for a, b in zip(columns, columns[1:]) if b - a > 3]     # where a word starts
     return _number(ink[:, spaces[-1]:]) if spaces else None
@@ -58,12 +62,18 @@ def tab_open(shot):
 
 def read(shot):
     """{skill: level} from a screenshot with the skills tab open (RGB array), or None."""
+    return next((levels for levels in (_read_at(shot, *moved) for moved in MOVED) if levels), None)
+
+
+def _read_at(shot, dx, dy):
     left, top, width, height = LEVELS
     levels = {}
     for i, skill in enumerate(SKILLS):
-        x, y = left + PITCH[0] * (i % 3), top + PITCH[1] * (i // 3)
+        x, y = left + dx + PITCH[0] * (i % 3), top + dy + PITCH[1] * (i // 3)
         levels[skill] = _number(_yellow(shot, (x, y, x + width, y + height)))
-    if None in levels.values() or sum(levels.values()) != _total(shot):
+        if levels[skill] is None:
+            return None
+    if sum(levels.values()) != _total(shot, dx, dy):
         return None
     return levels
 
