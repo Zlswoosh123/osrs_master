@@ -381,7 +381,7 @@ function drawRotation(v) {
   return el('div', {className: 'vm'},
     el('div', {className: 'head'}, el('b', {}, v.vm), el('span', {className: 'muted'}, now), ...endRun(v, order)),
     held ? el('div', {className: 'call'}, `Waiting for you since ${when(d.since)}: it's ${d.account}'s turn. Untick Hold when you're done.`) : null,
-    el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Today'].map(t => el('th', {}, t)))),
+    el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Since ' + data.blackout_end].map(t => el('th', {}, t)))),
       el('tbody', {}, ...v.accounts.map(a => rotationRow(v, a, order)))));
 }
 function endRun(v, order) {
@@ -414,7 +414,7 @@ function rotationRow(v, a, order) {
         ? el('small', {}, `From its next turn. Now running ${d.script.replace(/\.py$/, '')}: ${d.preset}`) : null,
       a.note ? el('small', {}, `Not changed: ${a.note}`) : null),
     el('td', {}, el('label', {}, hold, v.running && d.what === 'hold' && d.account === a.name ? 'Waiting for you' : 'Hold at its turn'), 'hold' in w ? el('small', {}, sent) : null),
-    el('td', {'data-label': 'Today'}, `${hm(a.hours)} of ${hm(v.daily_hours)}`, a.benched ? el('small', {}, `Sits out today: ${a.benched} `, again)
+    el('td', {'data-label': 'Since ' + data.blackout_end}, `${hm(a.hours)} of ${hm(v.daily_hours)}`, a.benched ? el('small', {}, `Sits out today: ${a.benched} `, again)
       : left < 0.25 ? el('small', {}, 'Done for today') : null));
 }
 

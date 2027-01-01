@@ -15,6 +15,7 @@ name on the welcome screen ("Play Now / <name>").
 Per account per day: at most DAILY_HOURS online (breaks included; the scripts' own
 real-time cap is lowered to what's left). An account whose session ends with a problem
 (not "run time reached" and the like) sits out the rest of the day.
+A day runs from the end of one blackout to the end of the next (blackout.py), not from midnight.
 
 From the dashboard on the main PC you can switch an account's script and preset, let one that
 sits out play again, and hold an account: when its turn comes its client is brought to the
@@ -279,15 +280,19 @@ def play_again(name):
 
 
 def load_state(names):
-    today = datetime.date.today().isoformat()
+    today = blackout.period().isoformat()
     state = {}
     try:
         with patiently(lambda: open(STATE)) as f:
             state = json.load(f)
     except (FileNotFoundError, ValueError):         # any other error must not count as "no hours yet"
         pass
-    if not isinstance(state, dict) or state.get('date') != today:   # new day: fresh hours, nobody benched
-        state = {'date': today, 'hours': {}, 'benched': {},
+    if isinstance(state, dict) and 'date' in state:
+        # Saved by an older version, which counted from midnight: keep those hours once
+        if state.pop('date') in (today, datetime.date.today().isoformat()):
+            state['period'] = today
+    if not isinstance(state, dict) or state.get('period') != today:   # new day: fresh hours, nobody benched
+        state = {'period': today, 'hours': {}, 'benched': {},
                  'next': state.get('next', 0) if isinstance(state, dict) else 0}
     # a hand-edited file may be missing parts: fill them in instead of crashing
     if not isinstance(state.get('hours'), dict):
@@ -319,7 +324,7 @@ def patiently(action):
 class HoursCounter:
     """`with HoursCounter(name):` adds the time spent inside to the account's hours of today,
     every minute, so they are still there when the rotation is stopped or killed halfway.
-    After midnight only the new day's part counts for the new day."""
+    When a new day starts meanwhile, only its own part counts for it."""
 
     def __init__(self, name):
         self.name = name
@@ -633,12 +638,11 @@ def run():
         ready = [a for a in accounts
                  if a['name'] not in state['benched'] and cap - state['hours'][a['name']] >= 0.25]
         if not ready:
-            tomorrow = datetime.datetime.combine(datetime.date.today() + datetime.timedelta(days=1),
-                                                 datetime.time(0, 5))
-            say(f'Every account is done for today - waiting until {tomorrow:%a %H:%M}')
+            tomorrow = blackout.next_period()
+            say(f'Every account is done for today - the next day starts {tomorrow:%a} {blackout.clock(tomorrow)} Pacific')
             rotation_log('all_done_today')
             doing('done_today')
-            while datetime.datetime.now() < tomorrow and not LINK.changed.is_set():
+            while blackout.now() < tomorrow and not LINK.changed.is_set():
                 time.sleep(1)                        # not changed.wait(): on Windows Ctrl+C can't end that
             continue
         back = {a['name']: blackout.resting(a['name'], need=MIN_SESSION) for a in ready}

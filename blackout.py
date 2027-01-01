@@ -79,6 +79,17 @@ def _next_end(when):
     return end if when < end else end + dt.timedelta(days=1)
 
 
+def period(when=None):
+    """The day a moment belongs to when a day runs from the end of one blackout to the end of the
+    next: 1 AM still belongs to the day before. rotate.py counts daily hours by it."""
+    return (_next_end(when or now()) - dt.timedelta(days=1)).date()
+
+
+def next_period(when=None):
+    """When the next one of those days starts."""
+    return _next_end(when or now())
+
+
 def _vary(name, day, span, what):
     """Somewhere in span, the same every time you ask about this account and day."""
     return random.Random(f"{what}|{_same(name or '')}|{day}").uniform(*span)
