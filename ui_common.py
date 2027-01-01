@@ -1,6 +1,7 @@
 """Shared helpers for the settings windows (the *_box.py files)."""
 import os
 import random
+import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
@@ -110,6 +111,20 @@ def parse_minutes_range(text, label, max_value=None, unit="minutes", example="5-
     if max_value is not None and hi > max_value:
         raise ValueError(f"{label} can't go above {max_value} {unit} (stays under the in-game logout timer).")
     return lo, hi
+
+
+# ------------------------------------------------------------------- started by rotate.py
+def cannot_start(why):
+    """The preset rotate.py asked for can't be used. End the script; rotate.py and the dashboard say why."""
+    print(f"Can't start: {why}", flush=True)
+    path = os.environ.get("OSRS_WHY_FILE")
+    if path:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(" ".join(why.split()))
+        except OSError:
+            pass
+    sys.exit(2)
 
 
 # ------------------------------------------------------------------- breaks

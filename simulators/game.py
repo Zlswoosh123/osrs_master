@@ -40,7 +40,7 @@ class Game:
         time.strftime=lambda f,t=None:sf(f,lt(clock[0]) if t is None else t)
         for n in ('win32gui','win32con','win32api','win32process','functions'): sys.modules[n]=Any(n)
         mod('core',getWindow=lambda t:(0,30,865,830),printWindows=lambda:None)
-        sys.modules['pyautogui']=Any('pyautogui')
+        sys.modules['pyautogui']=Any('pyautogui'); sys.modules['pyautogui'].FailSafeException=type('FailSafeException',(Exception,),{})
         random.seed(seed); np.random.seed(seed)
         import functions2; f2=functions2; s.f2=f2
         s.logged=True; s.inv={}; s.bank=False; s.tab=True; s.events=[]; s.st=collections.Counter(); s.bad=collections.Counter()
@@ -163,7 +163,7 @@ class Game:
         def move(x,y,*a,**k): s.pos[:]=[x,y]; clock[0]+=k.get('duration') or 0.001
         ImageGrab.grab=lambda bbox=None,**k:s.shot(*map(int,bbox or (0,0,865,830)))
         rclick=lambda button='left',**k: s.click() if button=='left' else None
-        pa=mod('pyautogui',screenshot=lambda region=None:(lambda r:s.shot(r[0],r[1],r[0]+r[2],r[1]+r[3]))(tuple(map(int,region or(0,0,865,830)))),
+        pa=mod('pyautogui',FailSafeException=type('FailSafeException',(Exception,),{}),screenshot=lambda region=None:(lambda r:s.shot(r[0],r[1],r[0]+r[2],r[1]+r[3]))(tuple(map(int,region or(0,0,865,830)))),
           position=lambda:(int(s.pos[0]),int(s.pos[1])),moveTo=move,mouseDown=lambda **k:None,mouseUp=rclick,press=s.press,
           keyDown=lambda k,**_:s.press(k),keyUp=lambda *a,**k:None,size=lambda:(1920,1080),FAILSAFE=False,PAUSE=0,click=lambda *a,**k:s.click())
         f2.pyautogui=pa

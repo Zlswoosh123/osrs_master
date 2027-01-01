@@ -26,6 +26,10 @@ alch*: an alch step between two others. Ten items on two rows of the bank, runes
 tele*: routine only. Alch + teleport between two other steps, with the words of alch*. Add: near (the banker is in
   sight where most teleports land), noanswer (nobody answers the popup that asks to walk back), last (it's the
   last step and has no limit), teleonly.
+dailyherbhand*: fruit, herbs by hand, arrows, alching (Tool slot filled in although its preset says it all) and
+  crafting in one routine. Add: notab (this account doesn't have the herbs' tab), warnall (the game asks to
+  confirm every alch), kick (logouts), boom (an error in the script of the fruit step), loop (logged out again
+  within seconds, all the time, after 20 min), bankgone (no banker any more after 20 min).
 fruit*: a fruit basket step between two others. fruitout: the fruit runs out. fruitkick: logouts.
 othertab: the bank opens on the main tab, at the start and after every login; the presets say which tab their
   materials are in, the routine's steps don't. othertabkick: random logouts. othertabblank: nothing says it
@@ -83,11 +87,12 @@ if END:
     if END[1]=='pie': pies=dict(craft,bank_slots='0-3',finish_watch='Highest Slot B slot',steps=[dict(a=f'{7*i}-{7*i+6}',b=f'{7*i+7}-{7*i+13}',actions='7',ticks='2') for i in range(3)])
     json.dump({'presets':{'craft':dict(fletch=fletch,two=craft,pie=pies).get(END[1],craft),'arrows':arrows}},open(R+'/presets.json','w'))
     if END[1]=='cook' and MODE=='routine': json.dump({'presets':{'r':dict(steps=steps[:2],run_hours=H)}},open(R+'/routine_presets.json','w'))
-ALCH=SCEN.startswith(('alch','tele'))
-FRUIT=SCEN.startswith('fruit')
+DAILY=SCEN.startswith('daily')
+ALCH=SCEN.startswith(('alch','tele','daily'))
+FRUIT=SCEN.startswith(('fruit','daily'))
 if ALCH:
     json.dump({'presets':{'al':dict(spell='Low alch' if 'low' in SCEN else 'High alch',bank_slots='0' if 'move' in SCEN else '0-9',keep_places='move' not in SCEN,staff='staff' in SCEN)}},open(R+'/alch_presets.json','w'))
-    if MODE=='magic' or 'places' in SCEN or 'tele' in SCEN:
+    if MODE=='magic' or 'places' in SCEN or 'tele' in SCEN or DAILY:
         rs,st=('2','0') if 'swapped' in SCEN else ('0','2') if 'staff' in SCEN else ('0, 1','')
         new=dict(from_bank=True,rune_slots=rs+(', 3' if 'tele' in SCEN else ''),staff_slot=st,rune_tab='Tab 8',item_tab='Tab 9',staff=False,run_hours=H,total_casts='200' if 'total' in SCEN else '',
             mode='Teleport' if 'teleonly' in SCEN else 'Alch + teleport (max XP)' if 'tele' in SCEN else 'Alch')
@@ -99,6 +104,7 @@ if ALCH:
         other=dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1'); first=dict(preset='Crafting: craft',tab='Tab 1',minutes='4',count='')
         json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN and 'teleonly' not in SCEN else [first,other,al] if 'last' in SCEN else [first,al,other],run_hours=H)}},open(R+'/routine_presets.json','w'))
     ITEMS_=[f'a{i}' for i in range(10)]; KIND={}
+    if 'warnall' in SCEN: KIND=dict.fromkeys(ITEMS_,'warn')
     if 'bad' in SCEN: KIND={'a1':'junk','a2':'warn','a4':'odd'}
 if FRUIT:
     json.dump({'presets':{'oranges':dict(run_hours=H)}},open(R+'/fruit_basket_presets.json','w'))
@@ -108,6 +114,10 @@ if OTHER and 'blank' not in SCEN:
     json.dump({'presets':{'craft':dict(craft,bank_tab='Tab 1'),'arrows':dict(arrows,bank_tab='Tab 3')}},open(R+'/presets.json','w'))
     json.dump({'presets':{'cook':dict(cook,bank_tab='Tab 2')}},open(R+'/processing_presets.json','w'))
     json.dump({'presets':{'r':dict(steps=[dict(x,tab='') for x in steps],run_hours=H)}},open(R+'/routine_presets.json','w'))
+if DAILY:
+    daily=dict(minutes='5-9',count='100-400')
+    json.dump({'presets':{'r':dict(steps=[dict(daily,preset='Fruit baskets: oranges',tab='Tab 5',count='40-90'),dict(daily,preset='Herb cleaning: herbs',tab='Tab 7'),dict(daily,preset='Crafting: arrows',tab='Tab 3'),
+        dict(daily,preset='Alch: al',tab='Tab 9',tool_slots='0,1',tool_tab='Tab 1'),dict(daily,preset='Crafting: craft',tab='Tab 1',tool_tab='Tab 7')],run_hours=H,long_break_every='25-45',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook','magic':'al'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
@@ -183,7 +193,8 @@ class G(Game):
             s.book4=s.book3.copy(); s.book4[528:548,684:704]=cv2.imread(R+'/images/tele_varrock.png')
             s.arceuus='arc' in n; s.kick=0.006 if 'kick' in n else 0; s.start=s.owned()
         if FRUIT:
-            TABS[10]=['fruit','basket']; s.spr.update(fruit=wiki('Orange'),basket=wiki('Basket'),full=wiki('Oranges_5')); s.stock['fruit']=20*12+7 if 'out' in n else 10**6; s.stock['basket']=10**6; s.tabsel=1; s.kick=0.01 if 'kick' in n else 0
+            TABS[6 if DAILY else 10]=['fruit','basket']; s.spr.update(fruit=wiki('Orange'),basket=wiki('Basket'),full=wiki('Oranges_5')); s.stock['fruit']=20*12+7 if 'out' in n else 10**6; s.stock['basket']=10**6; s.tabsel=1; s.kick=0.01 if 'kick' in n else 0
+        if 'notab' in n: del TABS[8]
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
@@ -244,9 +255,13 @@ class G(Game):
         s.gone=[]
     def tick(s):
         super().tick()
+        if 'loop' in SCEN and clock[0]-T0>1200:
+            s.since=s.since+1 if s.logged else 0          # looks at the game since the last login
+            if s.since>40: s.logged=s.bank=s.tab=s.dialog=False; s.events=[]; s.selected=None; s.on_logout(); s.st['logged out again']+=1
         if s.gone and not STACK and not ALCH and (not s.bank or 'now' in END): s.move_up()
     def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.equip=False; s.busy=0; s.tabsel=1 if OTHER else s.tabsel
     def spots(s):
+        if 'bankgone' in SCEN and clock[0]-T0>1200: return []
         if ALCH and s.away: return [('bank','PINK',260,520,310,570)] if s.near else []
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
@@ -525,6 +540,11 @@ if 'tele' in SCEN:
         game.clock[0]+=60; g.away=False; return 'Resume'
     def run_path(*a,**k): g.f2.pyautogui.confirm=confirm; return _run1(*a,**k)
     runpy.run_path=run_path
+T0=game.clock[0]; g.since=0
+if 'boom' in SCEN:
+    import fruit_activity
+    def trip(*a): raise ValueError('a mistake in the script')
+    fruit_activity.FruitBaskets.trip=trip
 if 'fix' in SCEN:
     _t=game.clock[0]
     def pause():

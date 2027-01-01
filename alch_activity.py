@@ -201,7 +201,7 @@ class Alching(Activity):
         for worked, name in ((f2.withdraw_notes(notes), 'note'), (f2.keep_placeholders(placeholders), 'placeholder')):
             if not worked:
                 path = f2._save_unknown_screen('bank_switch')
-                raise Stop(f'could not set the {name} button of the bank - see {path}')
+                raise UsedUp(f'could not set the {name} button of the bank - see {path}')
 
     def take_from(self, slot):
         """Withdraw all of this bank slot as notes. Returns the inventory slots it landed in."""
@@ -226,7 +226,7 @@ class Alching(Activity):
             f2.use_bank_tab(self.tab)               # the staff may have come from another one
             problem = f2.ensure_bank_tab()
             if problem:
-                raise Stop(problem)
+                raise UsedUp(problem)
             moves_up = not self.settings['keep_places']     # then a slot says nothing about the item
             slots = [x for x in self.settings['bank_slots'] if moves_up or x not in self.no_good]
             full = f2.bank_items(slots) or f2.bank_items(slots)
@@ -305,7 +305,7 @@ class Alching(Activity):
         f2.use_bank_tab(self.tab)
         problem = f2.ensure_bank_tab()
         if problem:
-            raise Stop(problem)
+            raise UsedUp(problem)
         slots = [x for x in self.settings['bank_slots'] if x not in self.no_good]
         full = f2.bank_items(slots) or f2.bank_items(slots)
         if not full:

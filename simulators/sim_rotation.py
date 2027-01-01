@@ -10,7 +10,7 @@ for f in ('dashboard.py','dashboard.html','run_report.py','blackout.py'): shutil
 for f in ('rotate.py','rotation_link.py','run_report.py','shared_presets.py','blackout.py','end_run.py'): shutil.copy(f'{R}/{f}',T+'/vm')
 def w(p,t): open(f'{T}/{p}','w').write(t)
 w('vm/blackout.json','{"exempt":["fox","owl","elk"]}');            # works at any time of day
-w('vm/stubs/cv2.py',''); w('vm/stubs/numpy.py',''); w('vm/stubs/win32con.py','SW_MINIMIZE=SW_RESTORE=0'); w('vm/stubs/pyautogui.py','def press(k):0\ndef keyUp(k):0\ndef mouseUp():0')
+w('vm/stubs/cv2.py',''); w('vm/stubs/numpy.py',''); w('vm/stubs/win32con.py','SW_MINIMIZE=SW_RESTORE=0'); w('vm/stubs/pyautogui.py','def press(k):0\ndef keyUp(k):0\ndef mouseUp():0\nclass FailSafeException(Exception):0')
 w('vm/stubs/win32gui.py','''
 import os
 def IsWindow(h): return not os.path.exists('missing_'+('fox','owl','elk')[h-1])
@@ -152,6 +152,26 @@ w('vm/why','stopped at the walking popup'); n=out().count('Session: fox'); ok('s
 w('vm/why','nobody answered the walking popup for 15 min'); ok('a popup nobody answered does',lambda:'nobody answered' in (acc('fox')['benched'] or ''),20)
 os.remove(T+'/vm/why'); os.remove(T+'/vm/missing_owl'); order('owl','again',True); ok('owl plays again',lambda:rot()['doing']['account']=='owl' and rot()['doing']['what']=='playing')
 w('vm/stuck',''); ok('logout fails: the rotation ends',lambda:V.poll()==0 and "can't be logged out" in out())
+# ---- an error in the rotation itself, a script that hangs, one that can't start
+V.wait(); [os.remove(T+'/vm/'+f) for f in ('stuck','rotation_state.json')]
+go=open(T+'/vm/go.py').read().replace('r.LOGOUT_WAITS=','r.ERROR_WAITS=(.02,.02,.02); r.SILENT_MINUTES=.1; r.SILENT_EVERY=1; r.LOGOUT_WAITS=').replace("def screen(h): return","def screen(h):\n    print('OFFLINE?',h,flush=True)\n    if os.path.exists('broken'): raise OSError('screen grab failed')\n    return")
+w('vm/go3.py',go); open(T+'/vm/out.txt','w'); V=subprocess.Popen([PY,'-u','go3.py'],cwd=T+'/vm',stdout=open(T+'/vm/out.txt','a'),stderr=subprocess.STDOUT)
+ok('plays',lambda:rot()['doing']['what']=='playing'); w('vm/broken',''); ok('an error after a session: says so, waits',lambda:'Something went wrong in the rotation itself' in out()); n=out().count('Session:')
+os.remove(T+'/vm/broken'); ok('...then goes on',lambda:out().count('Session:')>n and V.poll() is None)
+ok('...after getting that account offline first',lambda:'OFFLINE?' in out()[out().rindex('went wrong'):].split('Session:')[0],.1)
+hang=fake.replace('time.sleep(2)','f.write("time,elapsed_min,script,trip,event,value,detail\\na,0,x,1,start,,\\n"); f.flush(); time.sleep(600)')
+for n in ('AIO_Crafting','salvaging','AIO_Magic'): w(f'vm/{n}.py',hang)
+ok('a script that hangs is stopped and the next account plays',lambda:'the script hung' in out() and out()[out().index('the script hung'):].count('Session:')>=1,40)
+ok('...and that account sits out',lambda:any('hung' in (a['benched'] or '') for a in rot()['accounts']),.1)
+for n in ('AIO_Crafting','salvaging','AIO_Magic'): w(f'vm/{n}.py',hang.replace('start,,','pause,,'))
+n=out().count('Session:'); ok('a new session',lambda:out().count('Session:')>n,20); m=out().count('the script hung'); time.sleep(9); ok('paused by you is not hanging',lambda:out().count('the script hung')==m and rot()['doing']['what']=='playing',.1)
+V.kill(); V.wait(); subprocess.run(['pkill','-f','^'+PY+' (AIO_Crafting|salvaging|AIO_Magic).py$']); os.remove(T+'/vm/rotation_state.json')
+for n in ('AIO_Crafting','salvaging','AIO_Magic'): w(f'vm/{n}.py','import os,sys\nopen(os.environ["OSRS_WHY_FILE"],"w").write("routine x: step 2: no preset y")\nsys.exit(2)')
+open(T+'/vm/out.txt','w'); V=subprocess.Popen([PY,'-u','go3.py'],cwd=T+'/vm',stdout=open(T+'/vm/out.txt','a'),stderr=subprocess.STDOUT)
+ok("a preset that can't be used: the page says why",lambda:all(a['benched']=='routine x: step 2: no preset y' for a in rot()['accounts'])); V.kill(); V.wait()
+for n in ('AIO_Crafting','salvaging','AIO_Magic'): w(f'vm/{n}.py',fake)
+os.remove(T+'/vm/rotation_state.json'); w('vm/broken',''); open(T+'/vm/out.txt','w'); V=subprocess.Popen([PY,'-u','go3.py'],cwd=T+'/vm',stdout=open(T+'/vm/out.txt','a'),stderr=subprocess.STDOUT)
+ok('errors all the time: the rotation ends',lambda:V.poll() is not None and 'Too many errors in a row' in out() and not rot()['running'],40)
 print(k,'checks passed')
 if 'keep' in sys.argv: print('server',S.pid,'vm',V.pid); os._exit(0)
 V.kill(); S.kill()

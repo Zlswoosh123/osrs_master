@@ -102,7 +102,7 @@ class FruitBaskets(Activity):
             if not problem:
                 return
             if not f2.ran_out(problem):
-                raise Stop(problem)
+                raise (UsedUp if f2.only_this_activity(problem) else Stop)(problem)
             if attempt == 0:                # with this many trips, clicks that don't take do add up
                 f2.say('Looking once more whether it really ran out')
                 f2.log_event('ran_out_recheck')
@@ -123,7 +123,7 @@ class FruitBaskets(Activity):
             [s['fruit_slot']], self.bank_bgr, x_amount=FRUIT_AT_ONCE, keep=self.keep | set(f2.occupied_slots()),
             uses={s['fruit_slot']: baskets * PER_BASKET, s['basket_slot']: baskets})
         if problem and not f2.ran_out(problem):
-            raise Stop(problem)
+            raise (UsedUp if f2.only_this_activity(problem) else Stop)(problem)
         return not problem
 
     def choose(self, baskets, n):

@@ -2385,8 +2385,8 @@ def ensure_bank_tab():
         move_mouse(*bank_tab_spot(START_TAB), click=True)
         if wait_for(lambda: bank_selected_tab() == START_TAB, timeout=2.5, poll=(0.3, 0.5)):
             return None
-    return (f'bank is on {bank_tab_name(bank_selected_tab())} and clicking {bank_tab_name(START_TAB)} '
-            f'did not switch to it')
+    return (f'{NO_TAB} {bank_tab_name(START_TAB)}: it stays on {bank_tab_name(bank_selected_tab())} '
+            f'(does this account have that tab?)')
 
 
 def bank_is_open():
@@ -3261,10 +3261,12 @@ def ran_out(problem):
 
 def only_this_activity(problem):
     """Is this withdraw_and_close problem one that other activities needn't have?"""
-    return ran_out(problem) or problem.startswith(NO_QUANTITY)
+    return ran_out(problem) or problem.startswith((NO_QUANTITY, NO_TAB, NO_NOTES_OFF))
 
 
 NO_QUANTITY = 'could not switch the bank quantity'
+NO_TAB = 'could not open the bank tab'
+NO_NOTES_OFF = 'could not switch off withdrawing as notes'
 
 
 def _quantity_problem(name, habit_rate):
@@ -3333,7 +3335,7 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
         path = _save_unknown_screen('bank_notes')
         if bank_is_open():
             close_bank(habit_rate)
-        return f'could not switch off withdrawing as notes - see {path}'
+        return f'{NO_NOTES_OFF} - see {path}'
     if x_amount:                          # quantity X, and X = the amount (first trip / after a pause)
         if not ensure_x_mode(x_amount):
             return _quantity_problem('X', habit_rate)

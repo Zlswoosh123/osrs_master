@@ -10,7 +10,7 @@ import herb_clean_box
 import message_box
 import processing_box
 import shared_presets
-from ui_common import (BANK_TABS as TABS, BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
+from ui_common import (BANK_TABS as TABS, BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, cannot_start, parse_breaks,
                        parse_count, parse_hours, parse_minutes_range, parse_slots)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routine_presets.json")
@@ -290,13 +290,11 @@ def get_user_inputs():
     auto_preset = os.environ.get("OSRS_PRESET")
     if auto_preset:
         if auto_preset not in preset_bar.presets:
-            print(f'Preset "{auto_preset}" not found in {PRESETS_FILE}')
-            sys.exit(2)
+            cannot_start(f'there is no routine "{auto_preset}" on this VM')
         try:
             result = parse_values({**DEFAULTS, **preset_bar.presets[auto_preset]}, step_presets)
         except ValueError as error:
-            print(f'Preset "{auto_preset}" is not valid: {error}')
-            sys.exit(2)
+            cannot_start(f'routine "{auto_preset}": {error}')
         print(f'Using preset "{auto_preset}"')
         return result
 

@@ -37,6 +37,7 @@ What the scripts print shows up in this window, and on the dashboard under Show 
 Today's hours are saved every minute, so you can stop this at any time, for example to update.
 Files (not in git, they're per VM): rotation.json, rotation_state.json, accounts/*.png
 """
+import collections
 import csv
 import datetime
 import glob
@@ -48,6 +49,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 import cv2
 import numpy as np
@@ -97,6 +99,10 @@ GOOD_ENDINGS = run_report.EXPECTED_STOPS
 MISSING_TRIES = 3                       # no window for an account this many times: done for today
 MISSING_WAIT = 20 * 60                  # seconds before looking for its window again
 END_PATIENCE = 120                      # seconds a script gets to log out and end after End run
+SILENT_MINUTES = 60                     # a script that logs nothing for this long hangs: it is stopped
+SILENT_EVERY = 60                       # seconds between looks at that
+ERROR_WAITS = (1, 5, 15, 30)            # minutes before going on after an error in the rotation itself
+WHY_FILE = os.path.join(HERE, 'logs', 'cannot_start.txt')      # a script says there why it can't start
 LOGOUT_WAITS = (0, 30, 60, 120)         # seconds before each try to log out after a session
 
 
@@ -648,16 +654,36 @@ class HoursCounter:
             say(f"Couldn't save {self.name}'s hours: {error}")
 
 
-def session_result(since):
-    """(stop reason, stats) from the newest session log written since `since`."""
+def session_log(since):
+    """The newest session log written since `since`, or None."""
     logs = [p for p in glob.glob(os.path.join(LOG_DIR, '*.csv'))
             if not os.path.basename(p).startswith('rotation_') and os.path.getmtime(p) >= since]
-    if not logs:
+    return max(logs, key=os.path.getmtime) if logs else None
+
+
+def silent_minutes(since):
+    """How long the script that was started then has logged nothing. 0 while you have it paused."""
+    try:
+        path = session_log(since)
+        if not path:
+            return 0.0                               # an older script without one: can't tell
+        with open(path, newline='', encoding='utf-8', errors='replace') as f:
+            last = collections.deque(csv.DictReader(f), maxlen=1)
+        if last and last[0].get('event') == 'pause':
+            return 0.0
+        return (time.time() - os.path.getmtime(path)) / 60
+    except (OSError, csv.Error):
+        return 0.0                                   # look again later
+
+
+def session_result(since):
+    """(stop reason, stats) from the newest session log written since `since`."""
+    path = session_log(since)
+    if not path:
         return None, {}
-    path = max(logs, key=os.path.getmtime)
     reason = None
     stats = {'trips': 0, 'break_s': 0.0, 'paused_s': 0.0, 'hops': 0, 'totals': {}}
-    with open(path, newline='') as f:
+    with open(path, newline='', encoding='utf-8', errors='replace') as f:
         for row in csv.DictReader(f):
             event, value = row.get('event'), row.get('value') or ''
             number = float(value) if value.replace('.', '', 1).isdigit() else 0.0
@@ -734,7 +760,15 @@ ENDING = {}                                 # End run on the dashboard: {'run': 
 def wait_for_script(child, account, run, seconds):
     """Wait until the script ends. Returns why it was stopped, or None if it ended by itself."""
     limit = time.monotonic() + seconds
+    started, look_again = time.time(), time.monotonic() + SILENT_EVERY
     asked = False
+
+    def kill():
+        child.kill()
+        child.wait()
+        pyautogui.keyUp('shift')                     # it may have been dropping items
+        pyautogui.mouseUp()
+
     try:
         while True:
             try:
@@ -752,11 +786,13 @@ def wait_for_script(child, account, run, seconds):
                     say(f"Couldn't ask the script to end ({error}) - stopping it")
                     limit = 0
             if time.monotonic() >= limit:
-                child.kill()
-                child.wait()
-                pyautogui.keyUp('shift')             # it may have been dropping items
-                pyautogui.mouseUp()
+                kill()
                 return end_run.TEXT if asked else 'blackout: the script was still running, so it was stopped'
+            if time.monotonic() >= look_again:
+                look_again = time.monotonic() + SILENT_EVERY
+                if silent_minutes(started) >= SILENT_MINUTES:
+                    kill()
+                    return f'the script hung: nothing in its log for {SILENT_MINUTES} min, so it was stopped'
     except KeyboardInterrupt:                        # Ctrl+C reaches the script too: let it finish its log
         try:
             child.wait(20)
@@ -769,10 +805,22 @@ def wait_for_script(child, account, run, seconds):
         end_run.clear()
 
 
+def why_not_started():
+    """What a script wrote when its preset couldn't be used, or None. Only tells it once."""
+    try:
+        with open(WHY_FILE, encoding='utf-8') as f:
+            why = f.read().strip()
+        os.remove(WHY_FILE)
+        return why or None
+    except (OSError, ValueError):
+        return None
+
+
 def run_session(account, hwnd, hours_left, run):
     env = dict(os.environ, OSRS_PRESET=account['preset'], OSRS_CLIENT_HWND=str(hwnd),
                OSRS_ACCOUNT=account['name'],
                OSRS_MAX_HOURS=f'{hours_left:.2f}', OSRS_ROTATION='1',
+               OSRS_WHY_FILE=WHY_FILE,
                PYTHONUNBUFFERED='1')                 # or its lines can show up here much later
     env.pop('OSRS_IGNORE_BLACKOUT', None)            # the rotation always keeps to it
     started = time.time()
@@ -783,6 +831,7 @@ def run_session(account, hwnd, hours_left, run):
     # paused: it is stopped here, and the caller logs the account out.
     minutes = blackout.minutes_to_start(account['name']) - BLACKOUT_KILL
     end_run.clear()                                  # left behind when the rotation was killed
+    why_not_started()
     with HoursCounter(account['name']):
         child = subprocess.Popen([sys.executable, account['script']], cwd=HERE, env=env)
         ending = wait_for_script(child, account, run, max(1, minutes * 60))
@@ -790,7 +839,7 @@ def run_session(account, hwnd, hours_left, run):
     reason, stats = session_result(started)
     if ending == end_run.TEXT:
         reason = ending                              # whatever the script made of it
-    reason = reason or ending or f'script exited with code {child.returncode}'
+    reason = reason or ending or why_not_started() or f'script exited with code {child.returncode}'
     rotation_log('session_end', account['name'], f'{hours:.2f}h; {reason}')
     say(f"{account['name']} done after {hours:.2f}h: {reason}")
     return hours, reason, stats
@@ -938,7 +987,17 @@ def run():
         say(f"Can't find a client for {', '.join(missing)} - they'll be skipped until found")
 
     looked = {}                                     # {name: (times its window was missing, look again at)}
-    while True:
+    online = None                                   # the client whose account may still be logged in
+
+    def turn():
+        """One account's session, or waiting for the next one. False when the rotation is over."""
+        nonlocal config, windows, looked, online
+        if online is not None:                       # an error came in between: first get it offline
+            if not logged_out(online):
+                say("An account can't be logged out - ending the rotation, so that no two accounts are online")
+                rotation_log('logout_failed')
+                return False
+            online = None
         LINK.changed.clear()
         new = read_config()                         # changed from the dashboard, or by hand
         if new:
@@ -959,7 +1018,7 @@ def run():
             doing('done_today')
             while blackout.now() < tomorrow and not LINK.changed.is_set():
                 time.sleep(1)                        # not changed.wait(): on Windows Ctrl+C can't end that
-            continue
+            return True
         back = {a['name']: blackout.resting(a['name'], need=MIN_SESSION) for a in ready}
         ready = [a for a in ready if not back[a['name']]]
         if not ready:
@@ -969,7 +1028,7 @@ def run():
             doing('blackout')
             while blackout.now() < until and not LINK.changed.is_set():
                 time.sleep(1)
-            continue
+            return True
         there = [a for a in ready if looked.get(a['name'], (0, 0))[1] <= time.time()]
         if not there:                               # only accounts without a window are left
             again = min(looked[a['name']][1] for a in ready)
@@ -978,7 +1037,7 @@ def run():
                 time.sleep(1)
             if LINK.changed.is_set():               # you may just have opened it
                 looked = {n: (times, 0) for n, (times, _) in looked.items()}
-            continue
+            return True
         ready = there
         # next in fixed order, skipping accounts that are done for the day
         for step in range(len(accounts)):
@@ -989,7 +1048,7 @@ def run():
         hwnd = windows.get(name)
         if account.get('hold'):
             wait_while_held(name, hwnd)
-            continue                                 # still its turn, maybe with another script
+            return True                              # still its turn, maybe with another script
         with FILES:
             state = load_state(names)
             state['next'] = (accounts.index(account) + 1) % len(accounts)
@@ -1003,13 +1062,13 @@ def run():
                 looked[name] = times, time.time() + MISSING_WAIT
                 say(f'No client found for {name} - trying again at its next turn')
                 rotation_log('client_missing', name, f'{times} of {MISSING_TRIES}')
-                continue
+                return True
             say(f'No client found for {name} {times} times - skipping it today')
             with FILES:
                 state = load_state(names)
                 state['benched'][name] = 'client not found'
                 save_state(state)
-            continue
+            return True
         looked.pop(name, None)
 
         bring_to_front(hwnd, runelite_windows())
@@ -1017,10 +1076,11 @@ def run():
         if screen == 'login' and which_account([name]) != name:
             say(f'Window {hwnd} no longer shows {name} - looking again')
             windows = identify(known_accounts(config))
-            continue
+            return True
 
         run = f'{time.time():.3f}'                   # so End run can't hit a later one by mistake
         doing('playing', account=name, script=account['script'], preset=account['preset'], run=run)
+        online = hwnd
         hours, reason, stats = run_session(account, hwnd, cap - state['hours'][name], run)
         TOTALS.add(name, hours, reason, stats, reason.startswith(GOOD_ENDINGS))
         TOTALS.show()
@@ -1034,18 +1094,40 @@ def run():
             save_state(state)
         if stopped:
             say('Stopped by you - ending the rotation')
-            return
+            return False
         if reason != end_run.TEXT:                   # that one says so until it is really logged out
             doing('between')
 
         if not logged_out(hwnd):
             say(f"{name} can't be logged out - ending the rotation, so that no two accounts are online")
             rotation_log('logout_failed', name)
-            return
+            return False
+        online = None
         doing('between')
         gap = random.uniform(*GAP_SECONDS)
         say(f'Next session in {gap:.0f}s')
         time.sleep(gap)
+        return True
+
+    errors = 0                                       # in a row
+    while True:
+        try:
+            if not turn():
+                return
+            errors = 0
+        except pyautogui.FailSafeException:          # the mouse in the top left corner is how you stop it
+            raise
+        except Exception as error:                   # a client that closed just then, a screen that is locked...
+            if errors >= len(ERROR_WAITS):
+                say('Too many errors in a row - ending the rotation')
+                raise
+            print(traceback.format_exc(), flush=True)
+            wait = ERROR_WAITS[errors]
+            errors += 1
+            say(f'Something went wrong in the rotation itself: {error!r} - going on in {wait} min')
+            rotation_log('error', detail=repr(error))
+            doing('between')
+            time.sleep(60 * wait)
 
 
 def reset(everything=False):

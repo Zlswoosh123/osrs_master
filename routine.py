@@ -29,6 +29,9 @@ Start at the bank with everything highlighted that the presets need.
 """
 import random
 import time
+import traceback
+
+import pyautogui
 
 import functions2 as f2
 import routine_box
@@ -51,6 +54,9 @@ def magic(settings, keep):
 
 KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Herb cleaning': HerbCleaning, 'Magic': magic,
          'Fruit baskets': FruitBaskets, 'Gathering': Gathering}
+
+
+NOTHING_MINUTES = 30                    # of playing without anything made: something is wrong, stop
 
 
 class Step:
@@ -259,6 +265,7 @@ def run(steps, tools, settings, log):
         each.work.breaks = long_breaks
     step = steps[0]
     begun = False
+    last_made = time.time()                  # when something got made, not counting breaks and waiting for you
     check_account = True                     # at the start, and when you may have changed something
 
     def none_left():
@@ -278,8 +285,9 @@ def run(steps, tools, settings, log):
 
     def add_time(seconds):
         """Breaks and waiting for you don't count."""
-        nonlocal t_end
+        nonlocal t_end, last_made
         t_end += seconds
+        last_made += seconds
         step.add_time(seconds)
 
     while True:
@@ -292,6 +300,9 @@ def run(steps, tools, settings, log):
             return time_up('run time reached')
         if f2.real_time_up():
             return time_up(f2.time_up_reason())
+        if step.work.at_bank and time.time() - last_made > 60 * NOTHING_MINUTES:
+            path = f2._save_unknown_screen('nothing_made')       # logged out again and again, say
+            return f'nothing got made for {NOTHING_MINUTES} min, last in {step.label} - see {path}'
         problem = f2.ensure_logged_in()      # logged out / disconnected: get back in
         if problem:
             return problem
@@ -347,7 +358,20 @@ def run(steps, tools, settings, log):
             step.not_ready = isinstance(why, WrongSpellbook)
             step.cannot_go_on(str(why), for_good=isinstance(why, (WrongSpellbook, NextItemNoGood)))
             continue
+        except (Stop, pyautogui.FailSafeException):      # the mouse in the top left corner is how you stop it
+            raise
+        except Exception as error:           # a mistake in this step's script: the others may still work
+            add_time(step.work.take_waited())
+            if not f2.in_game():
+                continue
+            print(traceback.format_exc(), flush=True)
+            path = f2._save_unknown_screen('step_error')
+            tools.held = None
+            step.cannot_go_on(f'error: {error!r} - see {path}')
+            continue
         add_time(step.work.take_waited())
+        if made or not step.work.at_bank:
+            last_made = time.time()
         if made is None:                     # not done yet, or logged out: the top logs back in
             if not step.work.break_places and long_breaks.short_due() and f2.in_game():
                 long_breaks.maybe_short_break()
