@@ -25,7 +25,7 @@ TEXT_WIDTH, TEXT_HEIGHT = 40, 8
 POINTER_AREA = (60, 40, 570, 87)
 
 
-def _digits(ink):
+def digits(ink):
     """The characters in ink, starting exactly at its left edge, or None if any pixel is off."""
     letters = font('stack')
     text, x, width = '', 0, ink.shape[1]
@@ -51,17 +51,17 @@ def read_count(crop):
     green = (r < 20) & (g > 240) & (abs(b - 128) < 20)
     # In the inventory, the top line of the number was once a little paler (255, 255, 60)
     pale = (r > 240) & (g > 240) & (b < 90)
-    if _digits(yellow) is None:
+    if digits(yellow) is None:
         yellow = pale
     for ink, unit, worth in ((yellow, '', 1), (white, 'K', 1000), (green, 'M', 1_000_000)):
-        text = _digits(ink)
+        text = digits(ink)
         if text:
             number = text[:len(text) - len(unit)]
             if text.endswith(unit) and number.isdigit() and (number[0] != '0'):
                 return int(number) * worth, bool(unit)
             return None
     dimmed = (abs(r - g) < 20) & (r > 130) & (r < 200) & (b < 60)
-    return (0, False) if _digits(dimmed) == '0' else None
+    return (0, False) if digits(dimmed) == '0' else None
 
 
 def text_box(spot):

@@ -22,7 +22,7 @@ The working branch is `claude`. `main` is caught up now and then.
 
 **Game settings**
 - Resizable, modern layout. Side panels and chatbox not transparent. Data orbs on, roofs hidden.
-- Inventory on Esc, and F1 and F6 on their default tabs. Shift-click to drop on.
+- Inventory on Esc, and F1, F2 and F6 on their default tabs. Shift-click to drop on.
 
 ## The scripts
 
@@ -62,7 +62,7 @@ While one runs:
 - Nobody is online from 2:30 AM to 10:30 AM Pacific: scripts stop before it and don't start during it. To leave
   an account out on a VM: `python blackout.py exempt NAME`. For one run: `set OSRS_IGNORE_BLACKOUT=1`.
 - `python dashboard.py setup`, then `python dashboard.py`, on the main PC: a page with all accounts,
-  hours, progress, supplies and why a run stopped. It prints a line to paste on each VM.
+  hours, progress, supplies, skill levels and why a run stopped. It prints a line to paste on each VM.
 - After pulling an update of `dashboard.py` or `dashboard.html`, run `python dashboard.py` again.
 - "Share with all VMs" in a settings window keeps that preset the same everywhere.
 - `python bank_pin.py set ACCOUNT` stores a bank PIN in Windows Credential Manager.
@@ -80,7 +80,7 @@ before it as `....bak`.
 |---|---|
 | `python calibrate_gaps.py` | Measure where the inventory and bank slots are |
 | `python camera_test.py 18`, `python wheel_test.py` | Camera zoom, and which mouse wheel method works on this VM |
-| `python name_reader.py`, `bank_counts.py`, `combat_vision.py`, `path_tiles.py` | Show what the scripts read on the screen |
+| `python name_reader.py`, `bank_counts.py`, `skill_levels.py`, `combat_vision.py`, `path_tiles.py` | Show what the scripts read on the screen |
 | `python agility_courses.py` | Agility: list the courses. `tiles COURSE` copies its numbered tiles for RuneLite, `look COURSE` shows what the script sees |
 | `python record_me.py`, `python analyze_recording.py` | Record how you move the mouse and compare |
 | `python run_report.py test` | Can this VM reach the dashboard? |

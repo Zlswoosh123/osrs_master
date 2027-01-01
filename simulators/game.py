@@ -1,6 +1,6 @@
 """A drawn game window with a fake clock and mouse, for running the real scripts without the game.
 A model subclasses Game: spots() says what is highlighted, on_spot/on_slot/on_key react."""
-import sys, os, types, random, runpy, collections, time, json
+import sys, os, threading, types, random, runpy, collections, time, json
 import numpy as np, cv2
 from PIL import Image, ImageGrab
 from setup_paths import REPO as R, ASSETS, ITEMS, work_folder
@@ -48,6 +48,8 @@ class Game:
         s.fonts=json.load(open(R+'/name_fonts.json'))
         s.wiki=im('images/ingame_wiki.png'); s.icon=im('images/empty_all_icon.PNG'); s.xbtn=im('images/bank_close_x.png')
         s.cont=im('images/click_to_continue.png'); s.xq=True; s.xamt=14
+        s.skills=False; s.skills_art=cv2.imread(ASSETS+'skills.png'); s.skills_button=cv2.imread(ASSETS+'skills_tab_button.png')
+        s.levels=[s.rng.choice((1,s.rng.randint(2,99),99)) for _ in range(24)]
         s.spr={}; s.t0=clock[0]; s.kicked_at=None; s.setup()
     # --- to override
     def setup(s): pass
@@ -76,7 +78,7 @@ class Game:
             h,w=g.shape; d[y:y+h,x:x+w][g]=bgr; x+=w+1
     def frame(s):
         sp=tuple(s.spots()) if s.logged else ()
-        key=(sp,tuple(sorted(s.inv.items())),s.bank,s.tab,s.logged,s.hp,s.spec,s.selected,s.dialog,s.paint_key())
+        key=(sp,tuple(sorted(s.inv.items())),s.bank,s.tab,s.logged,s.hp,s.spec,s.selected,s.dialog,s.skills,tuple(s.levels),s.paint_key())
         if key in s.cache: return s.cache[key]
         if len(s.cache)>60: s.cache.clear()
         d=np.full((830,865,3),(70,90,80),np.uint8)
@@ -95,6 +97,7 @@ class Game:
                         d[Y-2:Y+h+2,X-2:X+w+2][o]=255
                     paste(d,q,X,Y)
                     if (k in s.green): cv2.rectangle(d,(X-1,Y-1),(X+w,Y+h),(0,255,0),2)
+            if s.skills and not s.tab and not s.bank: s.draw_skills(d)
             for v,(l,t) in ((s.hp,(616,92)),(s.spec,(650 if s.spec==100 else 652,183))):
                 if v is not None: s.text(d,'orb',str(v),l,t,(0,230,120))
             if s.dialog: paste(d,s.cont,190,740)
@@ -102,11 +105,19 @@ class Game:
                 d[35:640,60:560]=(41,53,62); paste(d,s.icon,480,608); paste(d,s.xbtn,520,36)
                 cv2.rectangle(d,(265,607),(296,633),(20,20,130),-1)
         s.cache[key]=d; return d
+    def draw_skills(s,d):
+        d[470:745,618:824]=s.skills_art; d[745:778,624:656]=s.skills_button
+        for i,v in enumerate(s.levels):
+            x,y=63*(i%3),30*(i//3)
+            s.text(d,'stack',str(max(1,v-s.rng.choice((0,0,3)))),661+x,484+y,(0,255,255)); s.text(d,'stack',str(v),673+x,496+y,(0,255,255))
+        s.text(d,'stack',str(sum(s.levels)),744,725,(0,255,255))
     green=()
     def shot(s,l,t,r,b):
         clock[0]+=0.02; s.tick(); d=s.frame()[t:b,l:r].copy()
         tip=s.logged and not s.bank and s.hover_text()   # RuneLite's text box beside the pointer
         if tip: a,b=int(s.pos[0])+2-l,int(s.pos[1])+5-t; d[max(b,0):max(b+17,0),max(a,0):max(a+tip,0)]=(50,60,75)
+        if s.logged and s.skills and not s.tab and not s.bank and s.inside((618,824,470,745)):     # the box with the xp
+            a,b=int(s.pos[0])-60-l,int(s.pos[1])+20-t; d[max(b,0):max(b+40,0),max(a,0):max(a+120,0)]=(160,225,255)
         x,y=int(s.pos[0])-l,int(s.pos[1])-t             # the pointer shows in a VM's screenshots
         for i in range(16):
             for j in range(max(1,i*10//16)):
@@ -142,10 +153,11 @@ class Game:
     def press(s,k,**_):
         s.tick()
         if not s.logged: return
+        s.skills=k=='f2' and not s.skills
         if k in('escape','esc'):
             if s.bank: s.bank=False
             else: s.tab=not s.tab
-        elif k=='f1': s.tab=False
+        elif k in('f1','f2'): s.tab=False
         else: s.on_key(k)
     def go(s):
         def move(x,y,*a,**k): s.pos[:]=[x,y]; clock[0]+=k.get('duration') or 0.001
@@ -158,11 +170,23 @@ class Game:
         f2.ensure_client_foreground=lambda:None; f2.focus_game=lambda:None; f2.client_window=lambda *a:1
         f2.start_pause_hotkey=lambda:None; f2.x_win,f2.y_win=0,30
         f2.bank_selected_tab=lambda:1; f2._other_screen_point=lambda:(-500,400); f2._move_off_client=lambda:move(-500,400)
-        def login():
+        def login(look_at_skills=True):
+            if s.logged and look_at_skills: f2.check_skills()
             if not s.logged:
                 clock[0]+=60; s.logged=True; s.tab=False
                 if hasattr(f2,'MAKE_MEMORY'): f2.MAKE_MEMORY[0]+=1     # as the real login() does
         f2.ensure_logged_in=login; f2.LOGOUT_WHEN_DONE=False; f2.logout=lambda:(s.on_logout(),setattr(s,'logged',False),True)[-1]
+        # a dashboard that listens, so the script looks at its skills now and then
+        if hasattr(f2,'check_skills'):
+            f2.run_report.start=lambda *a,**k:types.SimpleNamespace(event=lambda *a:0,finish=lambda *a:0,wake=threading.Event())
+            look=f2._look_at_skills
+            def check():
+                f2.SEEN_SKILLS[0]=None; look(); got=f2.SEEN_SKILLS[0]
+                if got and 'levels' in got: s.st['skills read']+=1; s.bad['wrong skill levels']+=list(got['levels'].values())!=s.levels
+                else: s.st['skills not read']+=1
+                if s.logged and not s.tab: s.bad['inventory not back after the skills']+=1
+                s.bad=+s.bad; s.levels[s.rng.randrange(24)]=s.rng.randint(1,99)
+            f2._look_at_skills=check
         f2.enter_amount_prompt=lambda:False
         def setx(slot,n): s.xamt=n; f2.NEED_WITHDRAW_X[0]=False; clock[0]+=4; s.on_bank_slot(slot); return True
         f2.set_withdraw_x=setx

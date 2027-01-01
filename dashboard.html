@@ -111,6 +111,9 @@ dialog { width: min(900px, calc(100vw - 20px)); max-height: calc(100dvh - 20px);
 dialog::backdrop { background: #000000a0; }
 dialog img { display: block; width: 100%; height: auto; border-radius: 4px; margin: 10px 0; }
 dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+#skills td, #skills th { padding-right: 7px; } #skills th abbr { text-decoration: none; }
+#skills small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+#skills td.one { color: var(--muted); } #skills img { display: block; margin: 6px 0; }
 #code { font-size: 26px; font-weight: 600; letter-spacing: 4px; }
 @media (max-width: 700px) {
   main { padding: 12px 10px 40px; }
@@ -138,6 +141,10 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
   .cards button.see { display: block; margin: 4px 0; }
   .cards td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); }
   .cards .meter { width: 100%; margin-top: 4px; }
+  #skills tr { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 14px; }       /* as in the game */
+  #skills td { display: flex; justify-content: space-between; padding: 2px 0; }
+  #skills td.num:not(.all)::before { content: attr(data-label); }
+  #skills td.name, #skills td.all, #skills td.picture { grid-column: 1 / -1; display: block; }
 }
 [hidden] { display: none !important; }
 </style>
@@ -149,6 +156,8 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
   <section><div class="bar"><h2>Now, today and the last 24 hours</h2><span class="muted" id="account-count"></span><div class="legend right" id="legend"></div>
       <select id="status" aria-label="Which accounts to show"><option value="">All accounts</option><option value="online">Online</option><option value="stopped">Not online</option></select></div>
     <div class="scroll" id="accounts"></div></section>
+  <section><div class="bar"><h2>Skills</h2><span class="muted">read in the game about every 45 minutes, and before logging out</span></div>
+    <div class="scroll" id="skills"></div></section>
   <section><div class="bar"><h2>VMs</h2><span class="muted" id="vm-count"></span></div><div id="vms"></div></section>
   <section><h2>Rotation</h2>
     <p class="muted">Save a rotation for each thing you like to do, and switch between them. Each one says which accounts take part, in which order, with which script and preset. Changing an account in the table changes the rotation that is on.</p>
@@ -177,7 +186,7 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
     <div class="bar"><button id="get-code">Get a code</button><span id="code-note" role="status"></span></div>
     <div id="phones"></div></section>
   <section><h2>Start fresh</h2>
-    <p class="muted">Clears all runs and hours. Your account list and bans stay, and a copy of the old history (without the pictures of stopped scripts) is kept next to dashboard.py. Older runs that a VM sends later are ignored.</p>
+    <p class="muted">Clears all runs, hours and skill levels (those come back with an account's next run). Your account list and bans stay, and a copy of the old history (without the pictures of stopped scripts) is kept next to dashboard.py. Older runs that a VM sends later are ignored.</p>
     <div class="bar"><button id="fresh">Clear history</button><button id="fresh-yes" hidden>Yes, clear it</button><button id="fresh-no" hidden>Cancel</button><span class="muted" id="fresh-note"></span></div></section>
 </main>
 <dialog id="stop" aria-labelledby="stop-title"><div class="bar"><h2 id="stop-title"></h2><button class="right" id="stop-close">Close</button></div><div id="stop-body"></div></dialog>
@@ -341,6 +350,25 @@ function drawAccounts() {
     el('thead', {}, el('tr', {}, ...['Account', 'Status', 'Script', 'VM'].map(t => el('th', {}, t)),
       el('th', {className: 'num'}, 'Working today'), el('th', {className: 'num'}, 'Online today'), el('th', {className: 'num'}, 'Last 24 h'), el('th', {}, 'Share of 24 h'))),
     el('tbody', {}, ...body)) : el('p', {className: 'muted'}, data.accounts.length ? (view.status === 'online' ? 'No account is online.' : 'Every account is online.') : 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
+}
+
+// in the order of the skills tab
+const SKILLS = {Attack: 'Att', Hitpoints: 'HP', Mining: 'Min', Strength: 'Str', Agility: 'Agi', Smithing: 'Smi', Defence: 'Def', Herblore: 'Her', Fishing: 'Fis',
+  Ranged: 'Ran', Thieving: 'Thi', Cooking: 'Coo', Prayer: 'Pra', Crafting: 'Cra', Firemaking: 'Fir', Magic: 'Mag', Fletching: 'Fle', Woodcutting: 'Wc',
+  Runecraft: 'Rc', Slayer: 'Sla', Farming: 'Far', Construction: 'Con', Hunter: 'Hun', Sailing: 'Sai'};
+function drawSkills() {
+  const names = Object.keys(SKILLS);
+  const rows = data.accounts.filter(a => a.skills).map(a => {
+    const {at, levels, picture} = a.skills, name = el('td', {className: 'name'}, a.name, el('small', {}, when(at)));
+    if (!levels) return el('tr', {}, name, el('td', {className: 'picture', colSpan: names.length + 1}, "The levels couldn't be read, so here is a picture:",
+      el('img', {src: 'data:image/jpeg;base64,' + picture, alt: `Skills tab of ${a.name}`})));
+    return el('tr', {}, name, el('td', {className: 'num all', 'data-label': 'Total level'}, el('b', {}, count(names.reduce((n, s) => n + levels[s], 0)))),
+      ...names.map(s => el('td', {className: 'num' + (levels[s] === 1 ? ' one' : ''), 'data-label': s, tip: `${a.name}: ${s} ${levels[s]}`}, String(levels[s]))));
+  });
+  $('skills').replaceChildren(rows.length ? el('table', {className: 'cards'},
+    el('thead', {}, el('tr', {}, el('th', {}, 'Account'), el('th', {className: 'num'}, 'Total'),
+      ...names.map(s => el('th', {className: 'num'}, el('abbr', {title: s}, SKILLS[s]))))),
+    el('tbody', {}, ...rows)) : el('p', {className: 'muted'}, 'No levels yet. They show up once a script with the new code has run for a little while on a VM.'));
 }
 
 const setBan = async (name, day) => { if (await send('/api/banned', {account: name, day})) { document.activeElement.blur(); load(); } };
@@ -676,7 +704,7 @@ function draw() {
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
   if (!$('rotations').contains(busy) && !$('everywhere').contains(busy)) drawRotations();              // don't close a list you're using
-  drawVms(); drawTimeline(); drawHistory(); drawPhones();
+  drawVms(); drawSkills(); drawTimeline(); drawHistory(); drawPhones();
   const calls = data.rotations.filter(v => v.running && v.doing.what === 'hold').map(v => v.vm);
   document.title = (calls.length ? `(${calls.join(', ')} waiting) ` : '') + 'Account dashboard';
   if (!listEdited) $('list').value = data.list.join('\n');

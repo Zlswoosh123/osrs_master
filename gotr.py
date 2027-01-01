@@ -1173,7 +1173,7 @@ if __name__ == "__main__":
                 t_end += paused
                 R['inv'] = 'unknown'                     # you may have changed things
                 R['side'] = where_am_i(look(game_check=False)[0])
-            problem = f2.ensure_logged_in()
+            problem = f2.ensure_logged_in(look_at_skills=False)    # may be mid-game; breaks look
             if problem:
                 reason = problem
                 break

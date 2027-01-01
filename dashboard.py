@@ -129,6 +129,10 @@ def create_tables():
                 run_id TEXT PRIMARY KEY, at REAL,
                 lines TEXT,             -- JSON, the script's last status lines
                 picture BLOB);          -- JPEG
+            CREATE TABLE IF NOT EXISTS skills (             -- the skill levels a run saw last
+                run_id TEXT PRIMARY KEY, at REAL,
+                levels TEXT,            -- JSON {skill: level}, NULL if they couldn't be read
+                picture BLOB);          -- JPEG of the skills tab, only if they couldn't be read
             CREATE TABLE IF NOT EXISTS listed_accounts (name TEXT);     -- your master list
             CREATE TABLE IF NOT EXISTS banned (key TEXT PRIMARY KEY, name TEXT, day TEXT);
             CREATE TABLE IF NOT EXISTS shared_presets (     -- shared_presets.py on the VMs
@@ -204,6 +208,35 @@ def drop_old_stops(db):
                (time.time() - STOP_DAYS * 86400, STOP_LIMIT))
 
 
+def save_skills(db, run_id, skills, shift):
+    """Keep what the run's VM last saw on the skills tab: {'at', 'levels'} or {'at', 'picture'}."""
+    try:
+        at, levels, picture = float(skills['at']) + shift, None, None
+        if skills.get('levels'):
+            levels = {skill: int(skills['levels'][skill]) for skill in run_report.SKILLS}
+            if not all(1 <= level <= 99 for level in levels.values()):
+                return
+            levels = json.dumps(levels)
+        else:
+            picture = base64.b64decode(skills['picture'], validate=True)
+            if not picture.startswith(b'\xff\xd8') or len(picture) > MAX_PICTURE:
+                return
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        return                              # the run itself is worth keeping either way
+    db.execute('INSERT OR REPLACE INTO skills VALUES (?, ?, ?, ?)', (run_id, at, levels, picture))
+
+
+def skills_data(db, listed):
+    """{account: its newest skill levels}"""
+    out = {}
+    for row in db.execute('''SELECT s.*, r.account, r.picked_account, r.vm
+                             FROM skills s JOIN runs r ON r.id = s.run_id ORDER BY s.at'''):
+        out[account_of(row, listed)] = row
+    return {name: {'at': row['at'], 'levels': row['levels'] and json.loads(row['levels']),
+                   'picture': base64.b64encode(row['picture']).decode() if row['picture'] else None}
+            for name, row in out.items()}
+
+
 def load_stop(run_id):
     with database() as db:
         row = db.execute('SELECT * FROM stops WHERE run_id = ?', (run_id,)).fetchone()
@@ -262,6 +295,8 @@ def save_run(run, sent_at):
         db.executemany('INSERT INTO stretches VALUES (?, ?, ?, ?)', stretches)
         if run.get('stop'):
             save_stop(db, run_id, ended or as_of, run['stop'])
+        if run.get('skills'):
+            save_skills(db, run_id, run['skills'], shift)
         drop_old_stops(db)
 
 
@@ -523,6 +558,7 @@ def start_fresh():
             backup.execute('VACUUM')        # or the copy keeps the empty room of the pictures
         db.execute('DELETE FROM runs')
         db.execute('DELETE FROM stretches')
+        db.execute('DELETE FROM skills')
         db.execute('INSERT INTO fresh_start VALUES (?)', (time.time(),))
     return os.path.basename(copy)
 
@@ -737,6 +773,7 @@ def page_data(day=None, days=14):
             'SELECT * FROM runs ORDER BY started DESC LIMIT ?', (RUN_LIMIT,))]
         played = {}
         stops = [r['run_id'] for r in db.execute('SELECT run_id FROM stops')]
+        skills = skills_data(db, listed)
         rotations = rotation_data(db, now)
         vms = vm_data(db, now, listed, rotations)
         for row in db.execute('SELECT run_id, state, SUM(end - start) AS secs FROM stretches '
@@ -753,6 +790,7 @@ def page_data(day=None, days=14):
         'accounts': [{'name': n, 'state': states.get(n), 'listed': name_key(n) in listed,
                       'run': describe(latest[n], now, listed) if n in latest else None,
                       'banned': banned[name_key(n)]['day'] if name_key(n) in banned else None,
+                      'skills': skills.get(n),
                       'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
         'timeline': {'start': line_start, 'end': line_end, 'runs': line_runs, 'hours': line_hours,
                      'stretches': {name: simpler(x) for name, x in line.items()}},

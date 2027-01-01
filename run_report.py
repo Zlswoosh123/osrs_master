@@ -54,6 +54,11 @@ EXPECTED_STOPS = ('finished', 'run time reached', 'real-time limit', 'blackout',
                   'ended from the dashboard',
                   'stopped at the manual-banking popup', 'stopped at the walking popup')
 
+# As the skills tab shows them, left to right, top to bottom
+SKILLS = ('Attack', 'Hitpoints', 'Mining', 'Strength', 'Agility', 'Smithing', 'Defence', 'Herblore', 'Fishing',
+          'Ranged', 'Thieving', 'Cooking', 'Prayer', 'Crafting', 'Firemaking', 'Magic', 'Fletching', 'Woodcutting',
+          'Runecraft', 'Slayer', 'Farming', 'Construction', 'Hunter', 'Sailing')
+
 
 # ------------------------------------------------------------------ what the account was doing
 RESTS = ('short_break', 'afk', 'distracted')        # logged as they start, with their length
@@ -266,10 +271,12 @@ def send_kept(config):
 class Reporter:
     """Follows one run. The session log passes its events on; a background thread sends."""
 
-    def __init__(self, config, run_id, script, account, online, progress=lambda: None):
+    def __init__(self, config, run_id, script, account, online, progress=lambda: None,
+                 skills=lambda: None):
         self.config = config
         self.account = account              # function: the account's name, or None if unknown
         self.progress = progress            # function: run_progress.Progress.snapshot, or None
+        self.skills = skills                # function: what functions2.check_skills() last saw, or None
         self.lock = threading.Lock()
         self.timeline = Timeline(time.time(), 'playing' if online else 'offline')
         self.last_tick = time.time()
@@ -303,6 +310,7 @@ class Reporter:
             except Exception as error:      # the run itself matters more
                 progress, problem = None, repr(error)
             return dict(self.run, account=self.account() or None, as_of=now, progress=progress, progress_problem=problem,
+                        skills=self.skills(),
                         stretches=self.timeline.stretches(now))
 
     def _tick(self):
@@ -350,7 +358,7 @@ class Reporter:
         self.thread.join(15)
 
 
-def start(run_id, script, account, online, progress):
+def start(run_id, script, account, online, progress, skills):
     """Called by functions2.start_session_log. Returns a Reporter, or None if this VM isn't
     set up. online: function, is the character in the game right now?"""
     config = load_config()
@@ -361,7 +369,7 @@ def start(run_id, script, account, online, progress):
             in_game = online()
         except Exception:
             in_game = True
-        return Reporter(config, run_id, script, account, in_game, progress)
+        return Reporter(config, run_id, script, account, in_game, progress, skills)
     except Exception as error:
         print(f'Not reporting to the dashboard: {error!r}')
         return None

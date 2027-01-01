@@ -20,7 +20,7 @@ run_report.EVERY_SECONDS=0.3; f2.VERBOSE=False
 state=['login']; f2.game_state=lambda: state[0]
 os.environ['OSRS_ACCOUNT']='main <b>one'; os.environ['OSRS_PRESET']='gems'
 # break with logout, driven through the real BreakScheduler
-f2.human_wait=lambda **k: 1/60; f2._move_off_client=lambda:0
+f2.bank_is_open=lambda: True; f2.human_wait=lambda **k: 1/60; f2._move_off_client=lambda:0
 def lo(): state[0]='login'; f2.log_event('logout'); return True
 def li(): state[0]='in_game'; f2.log_event('login'); return None
 f2.logout=lo
@@ -30,7 +30,9 @@ time.sleep(.6)
 f2.LOGOUT_ON_LONG_BREAK_CHANCE=0
 b=f2.BreakScheduler((1,1),(1/60,1/60)); b.next_break=0; b.maybe_break(); time.sleep(.5)
 log.start_trip(); log.end_trip()
+f2.SEEN_SKILLS[0]={'at':time.time(),'levels':dict.fromkeys(run_report.SKILLS,7)}; time.sleep(.5)
 print('live', q('select id,account,ended,trips from runs'), [x[0] for x in q('select state from stretches order by start')])
+print('skills', [(r[0], sum(json.loads(r[1]).values())) for r in q('select run_id,levels from skills')], '(should be one run, 168)')
 s.kill(); s.wait(); print('--- server off')
 f2.LOGOUT_ON_LONG_BREAK_CHANCE=1; b.next_break=0; b.maybe_break(); time.sleep(.5)
 f2.log_event('logged_out_detected'); state[0]='in_game'; time.sleep(.2); assert real() is None; time.sleep(.3)

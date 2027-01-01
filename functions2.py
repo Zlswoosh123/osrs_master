@@ -19,6 +19,7 @@ import blackout
 import end_run
 import run_report
 import run_progress
+import skill_levels
 
 DEBUG = True  # flip False to quiet logs
 end_run.watch()
@@ -620,6 +621,8 @@ class BreakScheduler:
         start = time.time()
         log_event('long_break_start')
         PROGRESS.breaks(on=True, until=start + mins * 60)
+        if not busy:
+            check_skills()
         ge = _ge_when(GE_LONG_BREAK_CHANCE)
         if ge == 'start' and busy:
             ge = 'end'
@@ -784,8 +787,10 @@ def in_game():
     return game_state() in ('in_game', 'logout_panel')
 
 
-def ensure_logged_in():
+def ensure_logged_in(look_at_skills=True):
     """
+    Call between trips. look_at_skills=False: also called in the middle of something, so don't open
+    the skills tab when it is time for that.
     If the game isn't on screen (logged out, disconnected, timed out), get back in.
     Returns None when in the game, or a reason to stop the run:
       - a login-screen message we don't recognise (e.g. a game update): stop, keep a screenshot
@@ -795,6 +800,8 @@ def ensure_logged_in():
         if LOG is not None and LOG.reporter:
             LOG.reporter.event('seen_in_game')   # e.g. you logged back in by hand
         remember_account_in_game()
+        if look_at_skills:
+            check_skills()
         return None
     # 'unknown' can be a passing thing (a loading screen, something over the minimap)
     if not wait_for(lambda: game_state() != 'unknown', timeout=UNKNOWN_RECHECK_SECS, poll=(0.4, 0.8)):
@@ -885,6 +892,8 @@ def logout():
     for attempt in range(3):
         if game_state() != 'logout_panel':
             _close_interfaces(attempt)
+            if attempt == 0 and state == 'in_game':
+                check_skills(SKILLS_LAST_LOOK_MIN)
             move_mouse(*LOGOUT_X_SPOT, click=True)
             if not wait_for(lambda: game_state() == 'logout_panel', timeout=3, poll=(0.3, 0.5)):
                 if world_switcher_open():
@@ -950,6 +959,70 @@ def open_inventory():
     pyautogui.press('escape')
     time.sleep(human_wait(0.5, 0.3, lo=0.3, hi=1.2, mood=False))
     say('Opened the inventory (F1, then Escape)')
+
+
+# ---------------------------------------------------------------- skill levels, for the dashboard
+SKILLS_EVERY_MIN = 45           # minutes between two looks at the skills tab
+SKILLS_LAST_LOOK_MIN = 5        # before logging out: look again if the last time was longer ago
+SEEN_SKILLS = [None]            # {'at', 'levels': {skill: level}}, or {'at', 'picture'} if they couldn't be read
+_SKILLS_TRIED = [None]          # when it last looked, also if that didn't work
+
+
+def check_skills(every_min=SKILLS_EVERY_MIN):
+    """Open the skills tab (F2), read the levels for the dashboard and go back to the inventory.
+    Does nothing if the last look was less than every_min ago, if this VM isn't linked to a dashboard,
+    with the bank open, or when the run stopped because of a problem (log out first)."""
+    if LOG is None or LOG.reporter is None or LOG.stop:
+        return
+    if _SKILLS_TRIED[0] and time.time() - _SKILLS_TRIED[0] < every_min * 60:
+        return
+    try:
+        if bank_is_open():
+            return                              # at the next opportunity
+        _SKILLS_TRIED[0] = time.time()
+        _look_at_skills()
+    except Exception as error:                  # the run itself matters more
+        say(f'Could not look at the skills: {error!r}')
+
+
+def _look_at_skills():
+    def screen():
+        return np.array(pyautogui.screenshot(region=(0, 0, 865, 830)).convert('RGB'))
+
+    focus_game()
+    left, top, right, bottom = skill_levels.PANEL
+    x, y = pyautogui.position()
+    if x >= left - 20 and y >= top - 20:        # pointing at a skill opens a box over the others
+        human_move(random.uniform(160, 420), random.uniform(200, 460), .25, .6)
+    try:
+        if not skill_levels.tab_open(screen()):
+            pyautogui.press('f2')
+        if not wait_for(lambda: skill_levels.tab_open(screen()), timeout=3, poll=(0.2, 0.4)):
+            say('The skills tab did not open with F2')
+            log_event('skills_failed', detail='tab did not open')
+            return
+        levels = None
+        for _ in range(3):
+            hwait(0.8, 0.35, lo=0.4, hi=2.0)
+            shot = screen()
+            levels = skill_levels.read(shot)
+            if levels:
+                break
+    finally:
+        if in_game() and not inventory_tab_open():
+            pyautogui.press('escape')
+            time.sleep(human_wait(0.5, 0.3, lo=0.3, hi=1.2, mood=False))
+            ensure_inventory()
+    if levels:
+        SEEN_SKILLS[0] = {'at': time.time(), 'levels': levels}
+        say(f'Skills: total level {sum(levels.values())}')
+        log_event('skills', sum(levels.values()))
+    elif skill_levels.tab_open(shot):
+        ok, jpeg = cv2.imencode('.jpg', cv2.cvtColor(shot[top:bottom, left:right], cv2.COLOR_RGB2BGR),
+                                [cv2.IMWRITE_JPEG_QUALITY, 85])
+        SEEN_SKILLS[0] = {'at': time.time(), 'picture': base64.b64encode(jpeg.tobytes()).decode()}
+        say("Couldn't read the skill levels - sending a picture of them instead")
+        log_event('skills_failed', detail='not readable')
 
 
 SWITCH_WORLD_SPOT = (360, 472, 292, 318)     # "Switch World" on the members-world message
@@ -4364,7 +4437,8 @@ def start_session_log(script):
         os.path.splitext(os.path.basename(LOG.path))[0], script,
         account=lambda: os.environ.get('OSRS_ACCOUNT') or SEEN_ACCOUNT[0],
         online=lambda: game_state() in ('in_game', 'logout_panel', 'unknown'),
-        progress=lambda: PROGRESS.snapshot(60 * real_minutes_left()))
+        progress=lambda: PROGRESS.snapshot(60 * real_minutes_left()),
+        skills=lambda: SEEN_SKILLS[0])
     if LOG.reporter:
         PROGRESS.tell = LOG.reporter.wake.set
     if os.environ.get('OSRS_ACCOUNT'):
