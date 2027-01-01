@@ -12,6 +12,7 @@ import random
 import time
 
 import cv2
+import numpy as np
 import pyautogui
 
 import combat_vision as see
@@ -19,8 +20,11 @@ import functions2 as f2
 
 CURSES = ['Confuse', 'Weaken', 'Curse', 'Vulnerability', 'Enfeeble', 'Stun']   # images/curse_<name>.png
 
-TELEPORT_TICKS = (3, 5)     # wait this long after the teleport: to start with, and at most
-PACE = (.08, .24)           # mouse speed: there and back every few seconds, so quicker than usual
+TELEPORT_TICKS = (3, 5)     # the teleport takes at least and at most this long
+ARRIVED = 0.1               # share of the ground that looks different once you are somewhere else
+STILL = 5                   # px a monster may move between two looks for a click: the camera glides after landing
+PACE = (.06, .18)           # mouse speed: there and back every few seconds, so quicker than usual
+CLOSE = 2.5                 # a monster within this many times its height reaches you before you are gone
 BOOK = (760, 540)           # the spells: a monster near them is a short way for the mouse
 LANDS_SECS = 1.2            # the XP comes within this time of the click, or the curse didn't work
 FAILED_SECS = 60            # prefer other monsters for this long: a lowered stat takes a minute to recover
@@ -29,6 +33,24 @@ OFTEN = 4                   # of the last 8 failed: something is wrong
 MAX_WITHOUT = 80            # alchs in a row without a curse that worked: stop (about 5 minutes)
 XP_DIGITS = (478, 34, 604, 50)
 XP_SHOWS = 15               # bright pixels; fewer means there is no number
+
+
+def ground():
+    """The game view in grey, without the middle: that's where you are, and the teleport's light."""
+    left, top, right, bottom = see.CLICKABLE[0]
+    view = cv2.cvtColor(see.look(), cv2.COLOR_RGB2GRAY).astype(np.int16)
+    x, y = see.PLAYER
+    view[y - 120:y + 60, x - 70:x + 70] = 0
+    return view[top:bottom, left:right]
+
+
+def depths(monster):
+    """How far inside its outline every pixel is, and the left and top of that picture. Two monsters
+    that overlap can share an outline whose middle is on neither of them."""
+    x, y, w, h = monster['box']
+    inside = np.zeros((h + 2, w + 2), np.uint8)
+    cv2.drawContours(inside, [monster['shape']], -1, 255, -1, offset=(1 - x, 1 - y))
+    return cv2.distanceTransform(inside, cv2.DIST_L2, 5), x - 1, y - 1
 
 
 def xp_digits():
@@ -50,6 +72,7 @@ class Curser:
         self.without = 0                            # loops since the last curse that worked, and in them:
         self.seen = self.counter_seen = False       # was a monster clicked, was the XP counter there
         self.warned = False
+        self.landings = []                          # seconds each teleport took, None if it wasn't seen
         self.fresh_look()
 
     def fresh_look(self):
@@ -87,12 +110,11 @@ class Curser:
 
     def _cast(self, last_teleport):
         """Click a monster once the teleport is over."""
+        before = ground()
         target = self._pick()
         if target:
-            self._move_to(target)
-        # The teleport ends a few tiles from where it did before, so look again then
-        time.sleep(max(0.0, last_teleport + self.ticks * f2.TICK - time.time())
-                   + f2.human_wait(0.06, 0.4, lo=0.03, hi=0.3))
+            self._move_to(target)                   # only to be near: it will be somewhere else
+        self._arrive(before, last_teleport)
         target = self._aim(self._pick())
         if target is None:
             self._click_icon()                      # puts the spell away: the next click would only do that
@@ -103,6 +125,21 @@ class Curser:
         f2.human_click()
         self.pending = {'at': target['at'], 'xp': before, 'time': time.time(),
                         'since_teleport': time.time() - last_teleport}
+
+    def _arrive(self, before, last_teleport):
+        """Wait until the teleport has landed. It ends a few tiles from where it did before, so the
+        ground looks different then. If it doesn't, the longest time a teleport takes."""
+        soonest, latest = (last_teleport + ticks * f2.TICK for ticks in (self.ticks, TELEPORT_TICKS[1]))
+        time.sleep(max(0.0, soonest - 0.3 - time.time()))
+        saw_it = f2.wait_for(lambda: (np.abs(ground() - before) > 12).mean() > ARRIVED,
+                             timeout=max(0.0, latest - time.time()), poll=(0.03, 0.06))
+        self.landings.append(time.time() - last_teleport if saw_it else None)
+        time.sleep(max(0.0, soonest - time.time()))
+
+    def describe_landings(self):
+        seen = [secs for secs in self.landings if secs]
+        return (f'saw {len(seen)} of {len(self.landings)} teleports land'
+                + (f', after {np.median(seen):.1f}s' if seen else ''))
 
     def landed(self):
         """Wait until the curse gave its XP. Called before the alch is cast."""
@@ -155,35 +192,51 @@ class Curser:
         f2.move_mouse(x1 + 4, x2 - 4, y1 + 4, y2 - 4, True, min_wait=PACE[0], max_wait=PACE[1])
 
     def _move_to(self, monster):
-        f2.human_move(*f2.pick_point_in_contour(monster['shape'], (830, 865)), *PACE)
+        depth, left, top = depths(monster)
+        y, x = random.choice(np.argwhere(depth >= 0.75 * depth.max()))
+        f2.human_move(left + x, top + y, *PACE)
 
     def _pick(self):
         """The tagged monster nearest to you and the spellbook, more or less. One that is in a fight
         or just didn't work only if there is no other, and not at all when curses often fail: trying
-        takes longer than a loop without a curse."""
-        def failed(monster):
-            return any(time.time() - when < FAILED_SECS and math.dist(monster['at'], at) < FAILED_NEAR
+        takes longer than a loop without a curse. One right beside you would hit back before you're gone.
+        With one hitting you already it's that one: the game refuses the others where only one can attack."""
+        shot = see.look()
+        attacked = see.under_attack(shot)
+
+        def failed(monster, secs=FAILED_SECS):
+            return any(time.time() - when < secs and math.dist(monster['at'], at) < FAILED_NEAR
                        for at, when in self.failures)
 
         def cost(monster):
+            if attacked:
+                return monster['far'] + 100 * failed(monster, 8)     # two beside you: try the other one
             way = monster['far'] + math.dist(monster['at'], BOOK)
-            return way * random.uniform(0.9, 1.1) + 400 * monster['busy'] + 800 * failed(monster)
+            close = monster['far'] < CLOSE * monster['box'][3]
+            return way * random.uniform(0.9, 1.1) + 300 * close + 400 * monster['busy'] + 800 * failed(monster)
 
-        found = see.tagged(see.look(), self.bgr)
-        if self.recent.count(False) >= OFTEN:
+        found = see.tagged(shot, self.bgr)
+        if self.recent.count(False) >= OFTEN and not attacked:
             found = [m for m in found if not failed(m)]
         return min(found, key=cost, default=None)
 
     def _aim(self, target):
-        """Move onto the monster and look again, it may have walked on. Where it is now, or None."""
-        for _ in range(4):
+        """Move onto the monster and look again, until the mouse is on it and it stands still. Where
+        it is now, or None."""
+        last = None
+        for _ in range(10):
             if target is None:
                 return None
-            x, y = pyautogui.position()
-            if cv2.pointPolygonTest(target['shape'], (float(x), float(y)), True) >= 2:    # not just on the line
-                return target
-            self._move_to(target)
             at = target['at']
+            x, y = pyautogui.position()
+            inside = cv2.pointPolygonTest(target['shape'], (float(x), float(y)), True)
+            if inside >= 0.4 * depths(target)[0].max():     # well inside: it moves on until the click
+                if last and math.dist(at, last) <= STILL:
+                    return target
+                time.sleep(0.03)
+            else:
+                self._move_to(target)
+            last = at
             near = [m for m in see.tagged(see.look(), self.bgr) if math.dist(m['at'], at) < 80]
             target = min(near, key=lambda m: math.dist(m['at'], at), default=None)
-        return target
+        return None

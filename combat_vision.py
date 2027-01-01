@@ -156,14 +156,27 @@ def read_mark(shot):
     return None
 
 
+def under_attack(shot):
+    """True if there is a health bar over your own head."""
+    return any(_own(x, y) for x, y in _all_bars(shot))
+
+
+def _own(x, y):
+    return abs(x - PLAYER[0]) < 30 and abs(y - PLAYER[1]) < 30
+
+
 def _overhead_bars(shot):
     """The middles of the health bars over heads, without your own."""
+    return [(x, y) for x, y in _all_bars(shot) if not _own(x, y)]
+
+
+def _all_bars(shot):
     mask = np.zeros(shot.shape[:2], np.uint8)
     for color in OVERHEAD:
         mask |= (shot == np.array(color, np.uint8)).all(axis=2).astype(np.uint8)
     _, _, stats, middles = cv2.connectedComponentsWithStats(mask)
     return [(x, y) for (_, _, w, h, _), (x, y) in list(zip(stats, middles))[1:]
-            if w >= 15 and 3 <= h <= 8 and not (abs(x - PLAYER[0]) < 30 and abs(y - PLAYER[1]) < 30)]
+            if w >= 15 and 3 <= h <= 8]
 
 
 def describe(shot, bgr=f2.PINK_BGR):

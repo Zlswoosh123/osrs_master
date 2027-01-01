@@ -23,13 +23,14 @@ overlaps the alch, so both together take about as long as a high alch alone.
 
 Curse + alch + teleport: also curses a tagged monster each time, like the guards by the Falador
 or Varrock teleport. For this:
-  - the guards tagged in the color you pick (RuneLite's NPC Indicators)
+  - the guards tagged in the color you pick (RuneLite's NPC Indicators). Not pink if it starts at the
+    bank: pink is the banker
   - a magic attack bonus of -64 or lower (metal armour, d'hide vambraces...), so the curse always
     misses. That gives the same XP, and a guard whose stats are lowered can't be cursed again
   - runes for the curse, auto retaliate off, the XP counter showing (the XP button by the minimap)
   - combat spells not filtered out of the spellbook
 The curse makes the loop longer, so it has to be worth it: in the simulator Curse (29 XP) comes out
-about even with alch + teleport, Stun (90 XP, level 80, members) about a quarter ahead.
+just below alch + teleport, Stun (90 XP, level 80, members) about a quarter ahead.
 Without a guard in sight (at the bank, say) it goes on with the alch and the teleport, and stops
 after 80 alchs (about 5 minutes) without a curse that worked.
 """
@@ -309,6 +310,7 @@ if __name__ == "__main__":
             log.event('total', caster.teleports, f'{TELEPORT} teleports')
         if curser:
             log.event('total', curser.casts, f"{s['curse']} casts ({curser.failed} gave no XP)")
-            print(f"Curses: {curser.casts}, without XP: {curser.failed}")
+            log.event('landings', detail=curser.describe_landings())
+            print(f"Curses: {curser.casts}, without XP: {curser.failed}; {curser.describe_landings()}")
         print(f"Alchs: {caster.casts}, teleports: {caster.teleports}")
         log.close(reason)

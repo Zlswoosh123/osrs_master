@@ -2,7 +2,9 @@
 scenarios: full runes many logout noalch warn total norunes_tele
 With a curse before each alch (the mode is set by itself): curse, curse_hits (no splash gear: a guard can be
 cursed once a minute), curse_nobody, curse_noxp (no XP counter), curse_runes (they run out), curse_logout,
-curse_hurt (a guard hits back), curse_drops (XP drops float over the counter), curse_Stun (that spell)"""
+curse_hurt (low on health), curse_drops (XP drops float over the counter), curse_Stun (that spell),
+curse_calm (guards lose interest when you teleport), curse_flat (bare ground: can't see the teleport land). A cursed guard comes after you and hits, and while it does the
+game refuses curses on the others. The teleport lands a few tiles off and the camera glides there"""
 import sys, os, types, random, runpy, collections, time
 import numpy as np, cv2
 from PIL import Image, ImageGrab
@@ -40,7 +42,7 @@ inv={0:['rune',10**5 if scen!='runes' else 12]}
 for x in slots: inv[x]=['item',1 if scen=='many' else stock]
 if scen=='wrong': inv[home+1]=['rune',5]
 g=dict(tab='inv',sel=False,curse=False,busy=0,logged=True,warn=0)
-crunes=[40 if scen=='curse_runes' else 10**6]; xp=[15000]; hp=[30.]; drops=[]; pend=[None]; cool=[0.]; ctimes=[]
+crunes=[40 if scen=='curse_runes' else 10**6]; xp=[15000]; hp=[30. if scen=='curse_hurt' else 500.]; hit=[0.,None]; drops=[]; pend=[None]; cool=[0.]; ctimes=[]
 law=[25 if scen=='norunes_tele' else 10**6]; tl=[0.]; tt=[]; lock=[0.]
 st=collections.Counter(); viol=collections.Counter(); pos=[300.,300.]
 book=cv2.imread(ASSETS+'spellbook.png'); invs=cv2.imread(ASSETS+'inventory.png')
@@ -58,27 +60,43 @@ def withtele(b):
     return b
 CP={'Curse':(763,505),'Stun':(710,673)}[CSPELL]
 cicon=cv2.imread(R+f'/images/curse_{CSPELL.lower()}.png')
+cam=[0.,0.,clock[0]]; ground=cv2.resize(np.random.RandomState(1).randint(-16,17,(70,70)).astype(np.float32),(1400,1400),interpolation=cv2.INTER_CUBIC)[...,None]
+if scen=='curse_flat': ground[:]=0
 world=[0,0]; move_at=[None]        # the teleport: when you arrive, somewhere else on its landing place
-guards=[] if scen=='curse_nobody' else [dict(x=rng.uniform(200,420),y=rng.uniform(250,560),weak=0.) for _ in range(3)]
-turn=[clock[0]]
+guards=[] if scen=='curse_nobody' else [dict(x=rng.uniform(200,420),y=rng.uniform(250,560),weak=0.,after=0.,next=0.) for _ in range(3)]
+turn=[clock[0]]; hit_at=[0.]
 def gain(n): xp[0]+=n; drops.append((clock[0],n))
 def tick():
     '''What the game did since the last look.'''
     while turn[0]+.6<=clock[0]:
         turn[0]+=.6; t=turn[0]
-        if move_at[0] and t>=move_at[0]: move_at[0]=None; world[:]=[rng.choice((-50,-25,0,25,50)),rng.choice((-50,-25,0,25,50))]
+        if move_at[0] and t>=move_at[0]: move_at[0]=None; [v.update(after=0) for v in guards if scen=='curse_calm']; world[:]=[rng.choice((-56,-28,0,28,56)),rng.choice((-56,-28,0,28,56))]
         for v in guards:
-            if rng.random()<.15: v['x']=max(150,min(470,v['x']+rng.choice((-25,0,25)))); v['y']=max(220,min(590,v['y']+rng.choice((-25,0,25))))
+            v['from']=(v['x'],v['y'])
+            dx,dy=417+world[0]-v['x'],424+world[1]-v['y']
+            if t<v['after'] and not g['logged']: v['after']=0
+            if t<v['after']:
+                if max(abs(dx),abs(dy))>40: v['x']+=max(-28,min(28,dx)); v['y']+=max(-28,min(28,dy))
+                elif t>=v['next'] and (t-hit[0]>=4.8 or hit[1] is v): v['next']=t+2.4; v['after']=t+10; hit[:]=[t,v]; st['hits taken']+=1; hit_at[0]=t; hp[0]-=rng.random()<.3
+            elif rng.random()<.15: v['x']=max(150,min(470,v['x']+rng.choice((-25,0,25)))); v['y']=max(220,min(590,v['y']+rng.choice((-25,0,25))))
         if scen=='curse_hurt' and rng.random()<.02 and g['logged']: hp[0]-=rng.choice((1,2)); hit_at[0]=t
         if pend[0] and t>=cool[0]:
             v=pend[0]; pend[0]=None
             if v['weak']>t: st['curse refused: weakened']+=1; continue
+            if t-hit[0]<4.8 and hit[1] is not v: st['curse refused: under attack by another']+=1; continue
+            v['after']=t+10
             if scen=='curse_hits' and rng.random()<.6: v['weak']=t+60
             crunes[0]-=1; cool[0]=t+3; st['curses']+=1; ctimes.append(t); gain(90 if CSPELL=='Stun' else 29)
+def at(v):
+    '''Where a guard is drawn: it walks a tile in a tick.'''
+    k=min(1,(clock[0]-turn[0])/.6); a=v.get('from',(v['x'],v['y'])); return a[0]+(v['x']-a[0])*k-cam[0],a[1]+(v['y']-a[1])*k-cam[1]
 def scene(d):
-    d[150:648,14:600]=(70,90,80)
+    k=(15/16)**((clock[0]-cam[2])/.02); cam[2]=clock[0]
+    for i in (0,1): cam[i]=world[i]+(cam[i]-world[i])*k if abs(world[i]-cam[i])<110 else world[i]
+    a,b=int(cam[0])+300,int(cam[1])+300; d[90:648,14:600]=np.clip(ground[b:b+558,a:a+586]+(70,90,80),0,255)
+    if clock[0]-hit[0]<5: cv2.rectangle(d,(402,401),(431,405),(0,255,0),-1)
     for v in guards:
-        x,y=int(v['x']-world[0]),int(v['y']-world[1]); cv2.rectangle(d,(x-11,y-20),(x+11,y+20),(255,0,255),2)
+        x,y=map(int,at(v)); cv2.rectangle(d,(x-11,y-20),(x+11,y+20),(255,0,255),2)
     d[30:66,470:606]=(41,53,62)
     if scen!='curse_noxp': cv2.putText(d,f'{xp[0]:,}',(535,46),cv2.FONT_HERSHEY_PLAIN,.9,(255,255,255),1)
     for t,n in drops[-4:]:
@@ -132,8 +150,11 @@ def click():
         if g['tab']=='magic':
             on_icon=CP[0]<=x<CP[0]+cicon.shape[1] and CP[1]<=y<CP[1]+cicon.shape[0]
             if g['curse']:                                  # a spell is selected: only a target can be clicked
-                g['curse']=False; v=next((v for v in guards if abs(x-v['x']+world[0])<=11 and abs(y-v['y']+world[1])<=20),None)
-                if v is None: st['spell put away' if on_icon else 'curse clicked on nothing']+=1; return
+                g['curse']=False; v=next((v for v in guards if abs(x-at(v)[0])<=11 and abs(y-at(v)[1])<=20),None)
+                if v is None:
+                    st['spell put away' if on_icon else 'curse clicked on nothing']+=1
+                    if not on_icon and os.environ.get('WHY'): print('MISS since tele %.2f, landing in %s, glide left %s, off by %s'%(clock[0]-tt[-1] if tt else 0,round(move_at[0]-clock[0],2) if move_at[0] else '-',[round(world[i]-cam[i]) for i in (0,1)],sorted((round(x-v['x']+cam[0]),round(y-v['y']+cam[1])) for v in guards)),file=sys.stderr)
+                    return
                 if clock[0]<lock[0]: st['curse ignored: teleporting']+=1; return
                 pend[0]=v; return
             if on_icon:
@@ -141,7 +162,7 @@ def click():
                 if rng.random()<.03: st['lost click']+=1; return
                 g['curse']=True; return
         if x<600 and y<648:
-            st['attacked a guard by hand' if any(abs(x-v['x']+world[0])<=11 and abs(y-v['y']+world[1])<=20 for v in guards) else 'clicked the ground']+=1; return
+            st['attacked a guard by hand' if any(abs(x-at(v)[0])<=11 and abs(y-at(v)[1])<=20 for v in guards) else 'clicked the ground']+=1; return
     if g['tab']=='magic':
         if box[0]<=x<box[1] and box[2]<=y<box[3]:
             if inv.get(0,[0,0])[1]<=0: st['click without runes']+=1; return
@@ -192,7 +213,6 @@ f2._move_off_client=lambda:move(-500,400); f2._other_screen_point=lambda:(-500,4
 f2.in_game=lambda:g['logged']
 f2.ensure_logged_in=lambda:(g['logged'] or g.update(logged=True,tab='other',sel=False)) and None
 f2.LOGOUT_WHEN_DONE=CURSE; f2.LOGOUT_ON_LONG_BREAK_CHANCE=1 if CURSE else 0
-hit_at=[0.]
 def logout():
     clock[0]+=8
     if clock[0]-8-hit_at[0]<10: st['logout refused']+=1; return False

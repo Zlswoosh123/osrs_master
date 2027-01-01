@@ -29,7 +29,7 @@ DEFAULTS = {
     "teleport": "Varrock",
     "teleport_ticks": "4",
     "curse": "Curse",
-    "target_color": "PINK",
+    "target_color": "TEAL",        # not the banker's pink
     "stop_hp": "10",
     "item_slots": "",
     "item_warning": False,
@@ -142,6 +142,9 @@ def parse_values(values):
 
     if values["mode"] == CURSE_MODE and values["teleport"] == "House":
         raise ValueError("There's nobody to curse in your house: pick another teleport.")
+    if values["mode"] == CURSE_MODE and values["from_bank"] and values["target_color"] == "PINK":
+        raise ValueError("The banker is highlighted pink, so a pink guard could be clicked instead. Tag the guards in "
+                         "another color and pick it here, or untick \"Take everything out of the bank first\".")
     stop_hp = to_int("stop_hp", "Stop below this HP", 1, 98) if values["stop_hp"].strip() else None
 
     total_text = values["total_casts"].strip()
@@ -241,7 +244,7 @@ def get_user_inputs():
 
     curse_frame = make_section("Curse (only with curse + alch + teleport)", left)
     add_choice(curse_frame, 0, "Curse:", form["curse"], CURSE_OPTIONS, 12)
-    add_choice(curse_frame, 1, "Highlight color of the monsters (guards):", form["target_color"], TARGET_COLORS, 10)
+    add_choice(curse_frame, 1, "Guard highlight color (the banker is pink):", form["target_color"], TARGET_COLORS, 10)
     add_row(curse_frame, 2, "Stop below this HP (blank = never):", form["stop_hp"])
 
     spell_frame = make_section("Alch", left)
