@@ -3,7 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows, parse_breaks,
+from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
                        parse_count, parse_hours, parse_slots, parse_zoom)
 
 # Presets live in their own JSON file so they don't mix with AIO_Crafting's presets.
@@ -91,7 +91,7 @@ def parse_values(values):
         "ticks_per_action": to_int("ticks_per_action", "Ticks per action", 1),
         "use_inv_slot": use_inv_slot,
         "inv_slots": inv_slots,
-        "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
+        "bank_slot": to_int("bank_slot", "Bank slot", 0, LAST_BANK_SLOT),
         "finish_early": values["finish_early"],
         "total_actions": parse_count(values["total_actions"], "Total actions"),
         "run_hours": run_hours,
@@ -176,7 +176,7 @@ def get_user_inputs():
     trip_frame = make_section("Each trip")
     add_row(trip_frame, 0, "Actions per trip:", form["actions_per_trip"])
     add_row(trip_frame, 1, "Ticks per action:", form["ticks_per_action"])
-    add_row(trip_frame, 2, "Bank slot to withdraw (0-3):", form["bank_slot"])
+    add_row(trip_frame, 2, "Bank slot to withdraw (0-47, 8 = second row):", form["bank_slot"])
     ttk.Checkbutton(
         trip_frame, text="Click an inventory item first. Safe slots:",
         variable=form["use_inv_slot"], command=update_enabled_fields,

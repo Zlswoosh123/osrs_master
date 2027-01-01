@@ -21,8 +21,8 @@ from name_reader import font
 TEXT_LEFT, TEXT_TOP = -4, -5
 TEXT_WIDTH, TEXT_HEIGHT = 40, 8
 # The mouse pointer or its tooltip could hide the last digits, which would still leave a
-# number: don't read while it is this close (left, top, right, bottom on the screen).
-POINTER_AREA = (60, 40, 570, 220)
+# number: don't read while it is this close (left, top, right on the screen, and below the slots).
+POINTER_AREA = (60, 40, 570, 87)
 
 
 def _digits(ink):
@@ -74,8 +74,8 @@ def read_slots(slots, spots):
     """{slot: (count, rounded) or None}, bank open. Only looks, never moves the mouse."""
     import pyautogui
     x, y = pyautogui.position()
-    left, top, right, bottom = POINTER_AREA
-    if left <= x <= right and top <= y <= bottom:
+    left, top, right, below = POINTER_AREA
+    if left <= x <= right and top <= y <= max(spots[slot][3] for slot in slots) + below:
         return {slot: None for slot in slots}
     boxes = {slot: text_box(spots[slot]) for slot in slots}
     left, top = min(b[0] for b in boxes.values()), min(b[1] for b in boxes.values())
@@ -91,8 +91,8 @@ def main():
     else:
         import pyautogui
         shot = np.array(pyautogui.screenshot().convert('RGB'))
-    for slot in range(8):                   # the first row; the scripts use slots 0-3
-        spot = (127 + 48 * slot, 152 + 48 * slot, 112, 133)
+    for slot in range(16):                  # the first two rows
+        spot = (127 + 48 * (slot % 8), 152 + 48 * (slot % 8), 112 + 36 * (slot // 8), 133 + 36 * (slot // 8))
         left, top, right, bottom = text_box(spot)
         found = read_count(shot[top:bottom, left:right])
         print(f'Bank slot {slot}:', 'no number' if found is None

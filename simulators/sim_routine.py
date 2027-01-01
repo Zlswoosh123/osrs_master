@@ -13,6 +13,12 @@ stack*: tips on bolts, both stacks taken out once (bank_once). stackheld: starts
   stackout: the tips run out, a placeholder stays; stacknext / stackjunk: other tips / something useless move up.
   routine: stacktool: a step before it swaps its own tool in and out. stackkeep: a step's locked tool stays in slot 0.
   Add kick (logouts), stop (level-ups), slow (3 ticks instead of 2), blind (the numbers can't be read).
+alch*: an alch step between two others. Ten items on two rows of the bank, runes in another tab. Add: low
+  (Low alch), few (small stacks, so all get used up), staff (nature runes and a fire staff; an axe is worn),
+  bare (no weapon worn), worn (the staff is worn already), move (no placeholders: the next item moves up), bad
+  (some can't be alched, ask to confirm, or have no noted form), runes (they run out), switch (the bank's
+  note button is on and its placeholder button off at the start), arc (on Arceuus), nodrag (the game
+  ignores drags), only (no other steps), kick (logouts). Says whether any item got lost.
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process> <scenario> <seed> <hours>"""
 import sys, os, json
@@ -66,6 +72,13 @@ if END:
     if END[1]=='pie': pies=dict(craft,bank_slots='0-3',finish_watch='Highest Slot B slot',steps=[dict(a=f'{7*i}-{7*i+6}',b=f'{7*i+7}-{7*i+13}',actions='7',ticks='2') for i in range(3)])
     json.dump({'presets':{'craft':dict(fletch=fletch,two=craft,pie=pies).get(END[1],craft),'arrows':arrows}},open(R+'/presets.json','w'))
     if END[1]=='cook' and MODE=='routine': json.dump({'presets':{'r':dict(steps=steps[:2],run_hours=H)}},open(R+'/routine_presets.json','w'))
+ALCH=SCEN.startswith('alch')
+if ALCH:
+    json.dump({'presets':{'al':dict(spell='Low alch' if 'low' in SCEN else 'High alch',bank_slots='0' if 'move' in SCEN else '0-9',keep_places='move' not in SCEN,staff='staff' in SCEN)}},open(R+'/alch_presets.json','w'))
+    al=dict(preset='Alch: al',tab='Tab 9',minutes='' if 'few' in SCEN else '8-12',count='',tool_slots='0, 2' if 'staff' in SCEN else '0, 1',tool_tab='Tab 8')
+    json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='4',count=''),al,dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
+    ITEMS_=[f'a{i}' for i in range(10)]; KIND={}
+    if 'bad' in SCEN: KIND={'a1':'junk','a2':'warn','a4':'odd'}
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
@@ -123,6 +136,20 @@ class G(Game):
             s.tabsel=10 if MODE=='craft' else 1; s.kick=0.01 if 'kick' in n else 0; s.q='X'
             if 'held' in n: s.inv={0:'tips',1:'bolts',2:'tipped'}; s.qty={i:s.stock[k] for i,k in s.inv.items()}; s.stock['tips']=s.stock['bolts']=s.stock['tipped']=0
         if STACK and 'keep' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,)
+        s.note,s.keep=('switch' in n,'switch' not in n)     # the bank's two switches: withdraw as note, placeholders
+        if ALCH:
+            TABS[9]=['nature','fire','staff']; TABS[10]=list(ITEMS_); s.tabsel=1; s.q='X'
+            s.spr.update({k:dot(c) for k,c in dict(nature=(60,180,60),fire=(40,60,220),staff=(30,90,250),axe=(170,170,120),coins=(40,200,240)).items()})
+            for i,k in enumerate(ITEMS_):
+                s.spr[k]=dot((25*i,255-20*i,120+12*i)); q=s.spr['n:'+k]=s.spr[k].copy(); q[3:7,6:14,:3]=(190,220,230)
+                s.stock[k]=s.rng.randint(8,25) if 'few' in n else s.rng.randint(60,500)
+            s.stock.update(dict.fromkeys(('nature','fire','staff','axe','coins'),0)); s.stock['a3']=1
+            s.stock['nature']=60 if 'runes' in n else 12345; s.stock['fire']=54321; s.stock['staff']=0 if 'worn' in n else 1
+            s.worn='staff' if 'worn' in n else None if 'bare' in n else 'axe'; s.spell=False; s.busy=0; s.pend=None
+            s.was=(s.note,s.keep); s.book3=cv2.imread(ASSETS+'spellbook.png')
+            s.book3[577:597,789:807]=cv2.imread(ASSETS+'high_alch.png'); s.dim=s.book3.copy()
+            for a in ((577,597,785,809),(526,550,630,654)): q=s.dim[a[0]:a[1],a[2]:a[3]]; q[:]=(q*.2).astype(np.uint8)
+            s.arceuus='arc' in n; s.kick=0.006 if 'kick' in n else 0; s.start=s.owned()
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
@@ -136,6 +163,43 @@ class G(Game):
                 k='junk' if then=='junk' else dict(fletch='oak',two='B2',cook='raw2').get(what,'junk'); t.append(k); s.stock[k]=10**4 if then=='junk' else per+5
                 if then=='next' and (what,at) in(('fletch',0),('two',1),('cook',0)): s.target+=per+5
             if 'kick' in END: s.kick=0.01
+    def owned(s):
+        """Everything of the alch step that exists, in the bank, the inventory or worn."""
+        have=collections.Counter({k:s.stock[k] for k in ITEMS_+['staff','axe','nature']})
+        for i,k in s.inv.items(): have[k.replace('n:','')]+=s.qty.get(i,1)
+        if s.worn: have[s.worn]+=1
+        return {k:have[k] for k in ITEMS_+['staff','axe','nature']}
+    def can_cast(s): return 'nature' in s.inv.values() and (s.worn=='staff' or 'fire' in s.inv.values())
+    def use_up(s,k,n):
+        i=next(i for i in s.inv if s.inv[i]==k); s.qty[i]-=n
+        if s.qty[i]<=0: del s.inv[i],s.qty[i]
+    def alch(s,i):
+        k=s.inv[i].replace('n:',''); s.spell=False
+        if clock[0]<s.busy: s.st['cast too early']+=1; return
+        if k not in ITEMS_: s.bad['alched '+k]+=1; return
+        kind=KIND.get(k)
+        if kind=='warn': s.dialog=True; s.st['asked to confirm']+=1; return
+        s.tab=False; s.magic=True
+        if kind: s.st['cannot alch']+=1; return
+        s.busy=clock[0]+(1.8 if 'low' in SCEN else 3)-.001; s.st['alchs']+=1; s.st['alchs away from the spell']+=i!=(4 if 'low' in SCEN else 11)
+        s.qty.setdefault(i,1); s.use_up(s.inv[i],1); s.use_up('nature',1)
+        if s.worn!='staff': s.use_up('fire',5)
+        c=next((j for j in s.inv if s.inv[j]=='coins'),None)
+        if c is None: c=next(j for j in range(28) if j not in s.inv); s.inv[c]='coins'; s.qty[c]=0
+        s.qty[c]+=30
+    def press_down(s): s.down=(clock[0],*s.pos)
+    def dragged(s):
+        """The mouse button came up somewhere else than where it went down."""
+        at,x,y=s.down
+        if abs(x-s.pos[0])+abs(y-s.pos[1])<12: return False
+        slots=[next((i for i,q in enumerate(f2_spots()) if q[0]-6<=u<=q[1]+6 and q[2]-5<=v<=q[3]+8),None) for u,v in ((x,y),s.pos)]
+        if clock[0]-at<.6 or not s.tab or s.bank or None in slots or 'nodrag' in SCEN or s.rng.random()<.1: s.st['drag failed']+=1; return True
+        a,b=slots; s.st['drags']+=1
+        for m in (s.inv,s.qty):
+            u,v=m.pop(a,None),m.pop(b,None)
+            if u is not None: m[b]=u
+            if v is not None: m[a]=v
+        return True
     def move_up(s):
         """Without placeholders, an emptied bank slot is taken by the next item."""
         for k in s.gone:
@@ -144,13 +208,13 @@ class G(Game):
         s.gone=[]
     def tick(s):
         super().tick()
-        if s.gone and not STACK and (not s.bank or 'now' in END): s.move_up()
-    def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1
+        if s.gone and not STACK and not ALCH and (not s.bank or 'now' in END): s.move_up()
+    def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.busy=0
     def spots(s):
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
-    def paint_key(s): return (tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,s.stock['rune']>0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
+    def paint_key(s): return (tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,s.stock['rune']>0,s.note,s.keep,(s.worn,tuple(TABS[10]),tuple(s.stock.values())) if ALCH else 0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
     def frame(s):
         fresh=(len(s.cache)); d=super().frame()
         if s.magic and s.tab: s.magic=False
@@ -159,7 +223,8 @@ class G(Game):
                 if n>1: x1,_,y1,_=game.f2.inventory_spots[i]; s.stack(d,str(n) if n<10**5 else f'{n//1000}K',x1-4,y1-5,(0,255,255) if n<10**5 else (255,255,255))
         if s.magic and s.logged and not s.bank:
             q=(s.book if s.arceuus else s.book2)
-            d[470:470+q.shape[0],620:620+q.shape[1]]=q
+            if ALCH and not s.arceuus: d[466:745,612:830]=(s.book3 if s.can_cast() else s.dim)[466:745,612:830]
+            else: d[470:470+q.shape[0],620:620+q.shape[1]]=q
             if 'runes' in SCEN and 'rune' not in s.inv.values() and s.arceuus: w=d[602:626,757:782]; w[w.max(2)>75]=(8,8,8)
         if s.menu and s.logged and not s.bank and not NOMENU: h,w=TITLE.shape[:2]; d[652:652+h,150:150+w]=TITLE
         if s.bank and s.logged:
@@ -171,7 +236,14 @@ class G(Game):
             for i in range(1,11):
                 if i!=s.tabsel and i in TABS: x=74+i*40; d[103,x:x+40]=130; d[104,x:x+40]=20
                 elif i!=s.tabsel: d[103,74+i*40:114+i*40]=130; d[104,74+i*40:114+i*40]=20
-            if WATCH or STACK or END and 'num' in END:        # the numbers on the stacks
+            for on,x in ((s.note,111),(s.keep,395)):
+                if on: d[607:634,x:x+33]=(20,20,130)
+            if ALCH:
+                for i,k in enumerate(TABS.get(s.tabsel,[])):
+                    x1,x2,y1,y2=game.f2.bank_spots[i]; q=s.spr[k].copy(); h,w=q.shape[:2]
+                    if not s.stock[k]: q[...,:3]=(q[...,:3]*.35+np.array((41,53,62))*.65).astype(np.uint8)
+                    paste(d,q,x1+13-w//2,y1+11-h//2)
+            if WATCH or STACK or ALCH or END and 'num' in END:        # the numbers on the stacks
                 for i,k in enumerate(TABS.get(s.tabsel,[])):
                     n=s.stock[k]; x1,_,y1,_=game.f2.bank_spots[i]; q=(str(n),(0,255,255)) if n<10**5 else (f'{n//1000}K',(255,255,255)) if n<10**7 else (f'{n//10**6}M',(128,255,0))
                     if n!=1: s.stack(d,q[0],x1-4,y1-5,q[1] if n else (26,160,165))
@@ -183,6 +255,13 @@ class G(Game):
         s.tick()
         if s.logged and s.magic and not s.bank and s.pos[0]>=612 and s.pos[1]>=466:
             x,y=s.pos
+            if ALCH:
+                a=(630,654,526,550) if 'low' in SCEN else (785,809,575,599)
+                if s.arceuus or not(a[0]<=x<a[1] and a[2]<=y<a[3]): s.bad['clicked other spell %d,%d'%(x,y)]+=1; return
+                s.maybe_kick()
+                if not s.logged: return
+                if s.rng.random()<s.lost or not s.can_cast(): s.st['spell click did nothing']+=1; return
+                s.magic,s.tab,s.spell=False,True,True; return
             if not(s.arceuus and 757<=x<=782 and 602<=y<=626): s.bad['clicked other spell']+=1; return
             if 'runes' in SCEN and 'rune' not in s.inv.values(): s.bad['cast without runes']+=1; return
             if s.casting: s.bad['double cast']+=1; return
@@ -215,6 +294,17 @@ class G(Game):
                 if 'xdead' in SCEN and 264<=x<298: return
                 if 'xprompt' in SCEN and 264<=x<298 and not s.xset: s.prompt=''; return
                 s.q='X' if 264<=x<298 else 'All' if x>300 else '1' if x<187 else s.q; return
+            if 606<=y<=635 and (111<=x<=144 or 395<=x<=428):
+                if s.rng.random()<s.lost: s.st['lost switch clicks']+=1; return
+                if x<200: s.note=not s.note
+                else: s.keep=not s.keep
+                s.st['switch clicks']+=1; return
+        if ALCH and s.logged and s.spell and not s.bank:          # the real slots, a little lower than functions2 has them
+            i=next((i for i,q in enumerate(f2_spots()) if q[0]-5<=s.pos[0]<=q[0]+31 and q[2]+3<=s.pos[1]<=q[2]+35),None)
+            s.maybe_kick()
+            if not s.logged: return
+            if i in s.inv: return s.alch(i)
+            s.spell=False; s.st['spell cancelled' if s.pos[0]>612 else 'spell on something in the game']+=1; return
         super().click()
     def on_spot(s,n):
         if n=='clerk': s.st['clerk clicked']+=1; return
@@ -229,6 +319,11 @@ class G(Game):
     def on_slot(s,i):
         k=s.inv.get(i)
         if s.bank or k is None: return
+        if ALCH and k in('staff','axe'):
+            old,s.worn=s.worn,k; s.st['wielded '+k]+=1
+            if old: s.inv[i]=old
+            else: del s.inv[i]
+            return
         if s.dialog and MODE=='craft': s.dialog=False; return      # a level-up message swallows the click
         if k=='grimy' and s.selected is None:            # clean it, then the others by itself
             s.job+=1; j=s.job
@@ -289,6 +384,8 @@ class G(Game):
     def on_deposit(s):
         for i,k in list(s.inv.items()):
             if i in s.locked: continue
+            k=k.replace('n:','')
+            if ALCH and not any(k in x for x in TABS.values()) and k in ITEMS_+['coins','axe','staff','nature','fire']: TABS[s.tabsel].append(k)
             s.stock[k]+=s.qty.pop(i,1); del s.inv[i]
             if STACK and not s.stock['tips'] and 'tips' in TABS[10] and any(x in SCEN for x in('next','junk')) and 'tips' not in s.inv.values(): TABS[10].remove('tips')
             if END and k not in TABS[s.endtab] and s.tabsel==s.endtab: TABS[s.endtab].append(k)
@@ -298,6 +395,20 @@ class G(Game):
         if 'shift' in SCEN and t==['raw'] and s.stock['raw']<28: s.stock['raw']=0; t=['cooked']
         if END and i>=len(t): return
         if i>=len(t): s.bad['empty bank slot %d in tab %d'%(i,s.tabsel)]+=1; return
+        if ALCH and (s.tabsel in(9,10) or s.note):
+            k=t[i]; have=s.stock[k]
+            if not have: s.st['clicked a placeholder']+=1; return
+            if s.tabsel!=10 and s.note: s.bad['noted '+k]+=1
+            free=[x for x in range(28) if x not in s.inv]; noted=s.note and KIND.get(k)!='odd'
+            if s.q!='All' and not (s.q=='1' and k=='staff'): s.bad['took %s of %s'%(s.q,k)]+=1
+            if noted or k in('nature','fire','coins'): n=have; s.inv[free[0]]='n:'+k if noted and k!='coins' else k; s.qty[free[0]]=n
+            else:
+                n=min(have,len(free),1 if s.q=='1' else 99)
+                for x in free[:n]: s.inv[x]=k
+            s.stock[k]-=n; s.st['took '+('notes' if noted else k)]+=1
+            if not s.stock[k] and not s.keep: t.remove(k)
+            if not s.stock[k] and not s.keep and k not in ITEMS_+['coins']: s.bad['no placeholder for '+k]+=1
+            return
         if t[i]=='rune':
             if s.q!='All': s.bad['took one rune']+=1
             elif s.stock['rune']: s.stock['rune']=0; s.fill('rune',1)
@@ -330,7 +441,10 @@ def right():
     for i,q in enumerate(g.f2.inventory_spots):
         if g.inside(q,5) and i in g.inv: g.rmenu=(i,max(0,int(g.pos[0])-61),int(g.pos[1])+7)
 _real=g.f2.bank_selected_tab; _rp=runpy.run_path
-def run_path(*a,**k): g.f2.bank_selected_tab=_real; up=g.f2.pyautogui.mouseUp; g.f2.pyautogui.mouseUp=lambda button='left',**k: right() if button=='right' else up(button=button,**k); return _rp(*a,**k)
+def run_path(*a,**k):
+    g.f2.bank_selected_tab=_real; up=g.f2.pyautogui.mouseUp
+    if ALCH: g.f2.pyautogui.mouseDown=lambda **k: g.press_down()
+    g.f2.pyautogui.mouseUp=lambda button='left',**k: right() if button=='right' else None if ALCH and g.dragged() else up(button=button,**k); return _rp(*a,**k)
 runpy.run_path=run_path
 if 'xprompt' in SCEN:
     _run0=run_path
@@ -353,7 +467,10 @@ if 'fix' in SCEN:
     g.f2.pause_point=pause
 g.go(); print('   ends with',g.inv.get(0),'locked',g.locked,'tools banked',g.stock['chisel'],g.stock['knife'])
 if g.target is not None: print('   END made',sum(n for k,n in g.st.items() if k in('made shaft','made AB','made pie3','made cooked')),'of',g.target,'| still in the inventory:',len(g.inv)-len(g.locked),'| dashboard:',g.f2.PROGRESS.left_out)
-if HERB: print('   dashboard:',g.f2.PROGRESS.left_out)
+if HERB or ALCH: print('   dashboard:',g.f2.PROGRESS.left_out)
+if ALCH:
+    now=g.owned(); gone=sum(g.start[k]-now[k] for k in ITEMS_)
+    print('   ALCH items gone',gone,'nature runes gone',g.start['nature']-now['nature'],'alchs',g.st['alchs'],'left',[now[k] for k in ITEMS_],'| worn',g.worn,'| switches','as before' if (g.note,g.keep)==(False,g.was[1]) else 'CHANGED','| tools lost',[k for k in('staff','axe') if now[k]!=g.start[k]] or 'none','|','OK' if gone==g.st['alchs']==g.start['nature']-now['nature'] else 'ITEMS LOST')
 
 if WATCH:
     end=clock[0]; wrong=0; n=0; errs=[]

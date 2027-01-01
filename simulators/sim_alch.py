@@ -135,7 +135,7 @@ f2._move_off_client=lambda:move(-500,400); f2._other_screen_point=lambda:(-500,4
 f2.in_game=lambda:g['logged']
 f2.ensure_logged_in=lambda:(g['logged'] or g.update(logged=True,tab='other',sel=False)) and None
 f2.LOGOUT_WHEN_DONE=False; f2.LOGOUT_ON_LONG_BREAK_CHANCE=0
-mod('alch_box',settings=dict(mode=MODE,teleport=TELE,teleport_ticks=4,spell=spell,item_slots=slots if scen=='many' else [],item_warning=scen=='warn',ge_color=None,
+mod('alch_box',ask=lambda:dict(mode=MODE,teleport=TELE,teleport_ticks=4,spell=spell,item_slots=slots if scen=='many' else [],item_warning=scen=='warn',ge_color=None,
  total_casts=(300 if MODE=='Teleport' and scen!='total' else None) if scen!='total' else 30 if scen=='total' else None,run_hours=3,short_break_every=(4,12),short_break_length=(20,150),long_break_every=(45,100),long_break_length=(5,13)))
 import io,contextlib; out=io.StringIO()
 try:

@@ -3,7 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows,
+from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows,
                        parse_breaks, parse_count, parse_hours, parse_slots)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,7 +15,7 @@ MIN_WINDOW_WIDTH = 420
 # Names must match the *_BGR constants in functions2.py
 MODE_OPTIONS = ["Alch", "Teleport", "Alch + teleport (max XP)"]
 TELEPORT_OPTIONS = ["Varrock", "Lumbridge", "Falador", "Camelot", "House", "Ardougne"]   # images/tele_<name>.png
-SPELL_OPTIONS = ["High alch", "Low alch"]          # names must match SPELLS in alch.py
+SPELL_OPTIONS = ["High alch", "Low alch"]          # names must match SPELLS in alching.py
 COLOR_OPTIONS = ["GREEN", "PINK", "BLUE", "RED", "YELLOW", "TEAL", "ORANGE", "PURPLE"]
 
 # Raw form values (strings for text fields, bools for checkboxes).
@@ -26,12 +26,76 @@ DEFAULTS = {
     "teleport_ticks": "4",
     "item_slots": "",
     "item_warning": False,
+    # the next three are for routine.py only
+    "bank_slots": "0",
+    "keep_places": True,
+    "staff": False,
     "ge_check": False,
     "ge_color": "BLUE",
     "total_casts": "",
     "run_hours": "1-5.5",
     **BREAK_DEFAULTS,
 }
+
+
+def fill_in(preset):
+    """The raw form values of a preset, with defaults for settings it doesn't have yet."""
+    return {key: preset.get(key, default) for key, default in DEFAULTS.items()}
+
+
+def parse_values(values):
+    """Validate a preset (raw form values) and return the cleaned result dict.
+    Raises ValueError with a user-friendly message."""
+
+    def to_int(key, label, lo=None, hi=None):
+        try:
+            value = int(values[key].strip())
+        except ValueError:
+            raise ValueError(f"{label} must be a whole number.")
+        if lo is not None and value < lo:
+            raise ValueError(f"{label} must be at least {lo}.")
+        if hi is not None and value > hi:
+            raise ValueError(f"{label} must be at most {hi}.")
+        return value
+
+    slots_text = values["item_slots"].strip()
+    try:
+        item_slots = parse_slots(slots_text) if slots_text else []
+    except ValueError:
+        raise ValueError("Item slots must be numbers 0-27, like 11 or 4-9, or blank.")
+
+    try:
+        bank_slots = parse_slots(values["bank_slots"], hi=LAST_BANK_SLOT)
+    except ValueError:
+        raise ValueError(f"Bank slots must be numbers 0-{LAST_BANK_SLOT}, like 0 or 0-5 (8 = first of the second row).")
+
+    try:
+        run_hours = parse_hours(values["run_hours"])
+    except ValueError:
+        raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
+
+    breaks = parse_breaks(values)
+
+    teleport_ticks = to_int("teleport_ticks", "Ticks between teleports", 1, 100)
+    if values["mode"] != "Alch" and values["ge_check"]:
+        raise ValueError("Grand Exchange checks don't work while teleporting: you won't be at the GE.")
+
+    total_text = values["total_casts"].strip()
+    return {
+        "mode": values["mode"],
+        "spell": values["spell"],
+        "teleport": values["teleport"],
+        "teleport_ticks": teleport_ticks,
+        "item_slots": item_slots,
+        "item_warning": values["item_warning"],
+        "bank_slots": bank_slots,
+        "keep_places": values["keep_places"],
+        "staff": values["staff"],
+        "ge_color": values["ge_color"] if values["ge_check"] else None,
+        "total_casts": parse_count(total_text, "Total casts") if total_text else None,
+        "run_hours": run_hours,
+        **breaks,
+    }
 
 
 # ------------------------------------------------------------------------ UI
@@ -55,52 +119,8 @@ def get_user_inputs():
     def snapshot():
         return {key: var.get() for key, var in form.items()}
 
-    # ------------------------------------------------------------ validation
     def parse_form():
-        """Validate the form and return the cleaned result dict.
-        Raises ValueError with a user-friendly message."""
-
-        def to_int(key, label, lo=None, hi=None):
-            try:
-                value = int(form[key].get().strip())
-            except ValueError:
-                raise ValueError(f"{label} must be a whole number.")
-            if lo is not None and value < lo:
-                raise ValueError(f"{label} must be at least {lo}.")
-            if hi is not None and value > hi:
-                raise ValueError(f"{label} must be at most {hi}.")
-            return value
-
-        slots_text = form["item_slots"].get().strip()
-        try:
-            item_slots = parse_slots(slots_text) if slots_text else []
-        except ValueError:
-            raise ValueError("Item slots must be numbers 0-27, like 11 or 4-9, or blank.")
-
-        try:
-            run_hours = parse_hours(form["run_hours"].get())
-        except ValueError:
-            raise ValueError("Run duration must be a number like 3, or a range like 1-5.5.")
-
-        breaks = parse_breaks({key: form[key].get() for key in BREAK_DEFAULTS})
-
-        teleport_ticks = to_int("teleport_ticks", "Ticks between teleports", 1, 100)
-        if form["mode"].get() != "Alch" and form["ge_check"].get():
-            raise ValueError("Grand Exchange checks don't work while teleporting: you won't be at the GE.")
-
-        total_text = form["total_casts"].get().strip()
-        return {
-            "mode": form["mode"].get(),
-            "spell": form["spell"].get(),
-            "teleport": form["teleport"].get(),
-            "teleport_ticks": teleport_ticks,
-            "item_slots": item_slots,
-            "item_warning": form["item_warning"].get(),
-            "ge_color": form["ge_color"].get() if form["ge_check"].get() else None,
-            "total_casts": parse_count(total_text, "Total casts") if total_text else None,
-            "run_hours": run_hours,
-            **breaks,
-        }
+        return parse_values(snapshot())
 
     # --------------------------------------------------------------- actions
     def submit(_event=None):
@@ -151,6 +171,19 @@ def get_user_inputs():
     ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(0, 4))
     ttk.Checkbutton(spell_frame, text="The game asks to confirm this item (valuable items)",
                     variable=form["item_warning"]).grid(row=3, column=0, columnspan=3, sticky="w", pady=2)
+
+    # Only routine.py goes to the bank
+    bank_frame = make_section("From the bank (only as a step of a routine)")
+    add_row(bank_frame, 0, "Bank slots with items to alch, in this order (e.g. 0-5):", form["bank_slots"])
+    ttk.Checkbutton(bank_frame, text="Keep the place of an item that's used up (placeholder)",
+                    variable=form["keep_places"]).grid(row=1, column=0, columnspan=3, sticky="w", pady=2)
+    ttk.Checkbutton(bank_frame, text="Wield a fire staff (the last Tool slot of the step)",
+                    variable=form["staff"]).grid(row=2, column=0, columnspan=3, sticky="w", pady=2)
+    ttk.Label(
+        bank_frame, foreground="#555",
+        text="Placeholder off: the next item moves up into the slot, so everything after\n"
+             "these slots in that tab gets alched too. Slot 8 = first of the second row."
+    ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
     # Grand Exchange checks during breaks
     ge_frame = make_section("Grand Exchange (during breaks)")
@@ -211,7 +244,9 @@ def get_user_inputs():
     return result
 
 
-settings = get_user_inputs()
-
-for key, value in settings.items():
-    print(f"{key}: {value}")
+def ask():
+    """Show the settings window (or use the rotation's preset) and return the settings."""
+    settings = get_user_inputs()
+    for key, value in settings.items():
+        print(f"{key}: {value}")
+    return settings

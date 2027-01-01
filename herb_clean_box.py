@@ -3,7 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows, parse_breaks,
+from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
                        parse_count, parse_hours, parse_slots, parse_zoom)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,7 +84,7 @@ def parse_values(values):
         "by_hand": values["method"] == BY_HAND,
         "safety_color": None if values["safety_color"] == "(none)" else values["safety_color"],
         "ge_color": values["ge_color"] if values["ge_check"] else None,
-        "bank_slot": to_int("bank_slot", "Bank slot", 0, 3),
+        "bank_slot": to_int("bank_slot", "Bank slot", 0, LAST_BANK_SLOT),
         "keep_slots": keep_slots,
         "total_herbs": parse_count(values["total_herbs"], "Total herbs"),
         "run_hours": run_hours,
@@ -164,7 +164,7 @@ def get_user_inputs():
               text="Degrime: 70 Magic, Arceuus spellbook, runes. Clicking: none of that.\n"
                    "Both need the Herblore level for the herb.").grid(
         row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
-    add_row(trip_frame, 2, "Bank slot with the grimy herbs (0-3):", form["bank_slot"])
+    add_row(trip_frame, 2, "Bank slot with the grimy herbs (0-47, 8 = second row):", form["bank_slot"])
     add_row(trip_frame, 3, "Locked slots, never deposited (runes, e.g. 0 or 0-1; blank = none):", form["keep_slots"])
     ttk.Label(trip_frame, text="Safety tile color (stop if it's gone):").grid(
         row=4, column=0, sticky="w", padx=(0, 16), pady=4

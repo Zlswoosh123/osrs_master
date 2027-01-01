@@ -1,6 +1,6 @@
 """Settings window for fruit_basket.py."""
 from settings_form import Choice, Text, ask, count_or_blank, run_section, slots, whole
-from ui_common import parse_minutes_range
+from ui_common import LAST_BANK_SLOT, parse_minutes_range
 
 COLORS = ['(none)', 'GREEN', 'BLUE', 'RED', 'YELLOW', 'TEAL', 'ORANGE', 'PURPLE']      # the banker is PINK
 
@@ -21,8 +21,8 @@ def check(s):
 
 settings = ask('Fruit Basket Settings', 'fruit_basket_presets.json', [
     ('Each trip', [
-        Text('fruit_slot', 'Bank slot with the fruit (0-3):', '0', whole('Bank slot with the fruit', 0, 3)),
-        Text('basket_slot', 'Bank slot with the empty baskets (0-3):', '1', whole('Bank slot with the baskets', 0, 3)),
+        Text('fruit_slot', 'Bank slot with the fruit (0-47):', '0', whole('Bank slot with the fruit', 0, LAST_BANK_SLOT)),
+        Text('basket_slot', 'Bank slot with the empty baskets (0-47):', '1', whole('Bank slot with the baskets', 0, LAST_BANK_SLOT)),
         Text('keep_slots', 'Locked slots, never deposited (blank = none):', '', slots('Locked slots')),
         Choice('safety_color', "Safety tile color (stop if it's gone):", '(none)', COLORS),
         Choice('ge_color', 'Check the Grand Exchange during breaks, highlighted:', '(none)', COLORS),

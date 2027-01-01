@@ -172,9 +172,9 @@ def main():
         return (x1 + INSET, x2 - INSET, y1 + INSET, y2 - INSET)
 
     inv_spots = [inset(c[0], c[1], r[0], r[1]) for r in inv_rows for c in inv_cols] if inv_cols else []
-    bank_spots = [inset(c[0], c[1], bank_top, bank_bottom) for c in bank_cols[:len(f2.bank_spots)]]
+    bank_spots = [inset(c[0], c[1], bank_top, bank_bottom) for c in bank_cols[:4]]
     inv_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(inv_cols, inv_cols[1:])] if inv_cols else []
-    bank_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(bank_cols, bank_cols[1:])][:len(f2.bank_spots)]
+    bank_gaps = [round((a[1] + b[0]) / 2, 1) for a, b in zip(bank_cols, bank_cols[1:])][:1]
 
     # Miss zones for deposit-all: just below the button, and just above it but only in
     # the empty strip right of the last bank column (no item can ever be there).
@@ -196,14 +196,11 @@ def main():
         for i, s in enumerate(inv_spots, start=1):
             print(f'    {s},  # Spot {i}')
         print(']')
-    print('bank_spots = [')
-    for i, s in enumerate(bank_spots, start=1):
-        print(f'    {s},  # Spot {i}')
-    print(']')
+    print(f'BANK_SPOT = {bank_spots[0]}      # the other slots follow from it')
     print(f"# in special_spots:   'empty': {inset(d_left, d_right, d_top, d_bottom)},")
     if inv_gaps:
         print(f'INV_GAP_X = {inv_gaps}')
-    print(f'BANK_GAP_X = {bank_gaps}')
+    print(f'# in BANK_GAP_X, instead of 163.5: {bank_gaps[0]}')
     print(f'DEPOSIT_MISS_ZONES = [{below}, {above}]   # below, above')
     if above_left > d_right - 4:
         print('# (no room for the above zone: the bank grid reaches over the button; use only the first zone)')

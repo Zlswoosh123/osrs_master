@@ -1,8 +1,8 @@
 """
-Go through several crafting, processing, herb cleaning and gathering presets in one run, from
-one bank.
+Go through several crafting, processing, herb cleaning, alching and gathering presets in one run,
+from one bank.
 
-Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean or AIO_Gathering, the
+Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean, alch or AIO_Gathering, the
 bank tab its materials are in, and how long to do it (minutes, an amount, or until the
 materials run out). The steps repeat in order until the run time is up. When a step runs out of materials, or won't start
 3 trips in a row, the next one goes on; if it fails again on its next turn it's left out.
@@ -19,6 +19,9 @@ Herb cleaning with Degrime needs the Arceuus spellbook. On another one those ste
 and the dashboard says so. Changed it during a pause (Ctrl+Shift+P)? Then they're back in. A
 preset set to "Click the herbs" works on any spellbook.
 
+Alching needs the standard spellbook, so it's left out on Arceuus. It takes the items out as notes,
+one after the other, and puts each in the inventory slot under the spell (see alch_activity.py).
+
 Start at the bank with everything highlighted that the presets need.
 """
 import random
@@ -28,6 +31,7 @@ import functions2 as f2
 import routine_box
 import travel
 from activity import NextItemNoGood, Stop, ToolGone, UsedUp, WrongSpellbook
+from alch_activity import Alching
 from crafting_activity import Crafting
 from gathering_activity import Gathering, visible
 from herb_activity import HerbCleaning
@@ -35,7 +39,8 @@ from processing_activity import Processing
 from ui_common import parse_count
 
 
-KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Herb cleaning': HerbCleaning, 'Gathering': Gathering}
+KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Herb cleaning': HerbCleaning, 'Alch': Alching,
+         'Gathering': Gathering}
 
 
 class Step:
@@ -47,6 +52,7 @@ class Step:
         self.tab = settings['tab']
         self.tools = settings['tools']  # {inventory slot: (bank tab, bank slot, quantity)}
         self.work = KINDS[settings['kind']](settings['settings'], keep=keep)
+        self.work.tab = self.tab
         self.there = self.work.at_bank  # at the place where it's done
         self.expected_items = None      # how many slots a withdraw fills, learned on its first trip
         self.failed_turns = 0           # in a row, without anything made in between
@@ -69,7 +75,7 @@ class Step:
         f2.MAKE_MEMORY[0] += 1          # another step may have made something else since
         s = self.work.settings
         f2.set_ge_color(s.get('ge_color'))
-        zoom = s['camera_zoom']
+        zoom = s.get('camera_zoom')
         if zoom is not None and zoom != f2.CAMERA_ZOOM:
             f2.CAMERA_ZOOM = zoom
             if f2.in_game():
@@ -101,7 +107,9 @@ class Step:
 
     def leave(self):
         """Go back to the bank, if it's done elsewhere. False if the game logged out."""
-        if self.work.at_bank or not self.there:
+        if self.work.at_bank:
+            return self.work.give_back()
+        if not self.there:
             return True
         self.work.finish()
         waited = travel.go(lambda: visible(self.work.bank_bgr), 'the bank', self.work.bank_color)
@@ -237,6 +245,11 @@ def run(steps, tools, settings, log):
         """The dashboard shows the current step, and when the whole run ends."""
         f2.PROGRESS.begin(step.target, step_ends_at(), step.work.unit, step.label, run_ends_at=t_end)
 
+    def time_up(reason):
+        if begun and step.work.at_bank and f2.in_game():
+            step.work.give_back()
+        return reason
+
     def add_time(seconds):
         """Breaks and waiting for you don't count."""
         nonlocal t_end
@@ -250,9 +263,9 @@ def run(steps, tools, settings, log):
             step.work.after_pause()
             check_account = True
         if time.time() >= t_end:
-            return 'run time reached'
+            return time_up('run time reached')
         if f2.real_time_up():
-            return f2.time_up_reason()
+            return time_up(f2.time_up_reason())
         problem = f2.ensure_logged_in()      # logged out / disconnected: get back in
         if problem:
             return problem

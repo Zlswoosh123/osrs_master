@@ -3,7 +3,7 @@
 
 Before you press Start:
   - bank open on the tab with the fruit and the empty baskets, both unnoted, in the bank slots you set
-    (first row, 0-3)
+    (0-7 = first row, 8-15 = second...)
   - banker highlighted pink
   - "Fill" is the left-click option of an empty basket (it is, unless you swapped it)
 The script sets Withdraw-X to 20 by itself.

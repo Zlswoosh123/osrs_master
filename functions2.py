@@ -74,12 +74,13 @@ inventory_spots = [  # measured in-game by calibrate_gaps.py, 5px inside each sl
     (772, 797, 699, 720),  # Spot 28
 ]
 
-bank_spots = [  # measured in-game by calibrate_gaps.py, 5px inside each slot
-    (127, 152, 112, 133),  # Spot 1
-    (175, 200, 112, 133),  # Spot 2
-    (223, 248, 112, 133),  # Spot 3
-    (271, 296, 112, 133),  # Spot 4
-]
+# The bank's item grid, scrolled to the top: slot 0 is the first item of the open tab, 8 the first
+# of the second row. Measured in-game by calibrate_gaps.py (5px inside the slot), the rest of the
+# grid on 15 screenshots: the stack numbers of every row are exactly there.
+BANK_SPOT, BANK_COLUMNS, BANK_ROWS, BANK_PITCH = (127, 152, 112, 133), 8, 6, (48, 36)
+bank_spots = [(BANK_SPOT[0] + BANK_PITCH[0] * column, BANK_SPOT[1] + BANK_PITCH[0] * column,
+               BANK_SPOT[2] + BANK_PITCH[1] * row, BANK_SPOT[3] + BANK_PITCH[1] * row)
+              for row in range(BANK_ROWS) for column in range(BANK_COLUMNS)]
 
 shop_spots = {
     'row4_item4':(270, 285, 380, 392)
@@ -1896,7 +1897,7 @@ def _notice_miss():
 # bank_spots / inventory_spots boxes cover the bulk of each item, not its full
 # clickable area. Until these are measured from a screenshot they stay None, and
 # those misclicks are switched off (nothing is clicked that could grab an item).
-BANK_GAP_X = [163.5, 211.5, 259.5, 307.5]   # measured in-game by calibrate_gaps.py
+BANK_GAP_X = [163.5 + BANK_PITCH[0] * i for i in range(BANK_COLUMNS - 1)]   # measured in-game by calibrate_gaps.py
 INV_GAP_X = [679.5, 721.5, 763.5]          # measured in-game by calibrate_gaps.py
 # Safe spots next to deposit-inventory, (x1, x2, y1, y2). A miss that clips the button just
 # deposits anyway. Never beside it: the worn-items button is on the right.
@@ -2016,6 +2017,35 @@ def click_inv_item(slots, label=''):
             _notice_miss()
     move_mouse(*inventory_spots[slot], click=True)
     return slot
+
+
+def drag_inv_item(slot, to, tries=3):
+    """Drag the item in one inventory slot to another (empty) one, inventory showing. Held for about
+    a second, as RuneLite's Anti Drag ignores quick drags. True once it's there."""
+    def there():
+        full = occupied_slots()
+        return to in full and slot not in full
+
+    for attempt in range(tries):
+        if slot not in occupied_slots():
+            break
+        say(f'Dragging the item from inventory slot {slot} to {to}')
+        log_event('drag', to, f'from {slot}')
+        x1, x2, y1, y2 = inventory_spots[to]
+        move_mouse(*inventory_spots[slot])
+        time.sleep(human_wait(0.12, 0.4, lo=0.05, hi=0.4, mood=False))
+        pyautogui.mouseDown(button='left', _pause=False)
+        try:
+            time.sleep(human_wait(0.25, 0.3, lo=0.15, hi=0.5, mood=False))
+            _bezier_move(_gauss_in_range(x1, x2), _gauss_in_range(y1, y2), duration=random.uniform(0.6, 1.0))
+            time.sleep(human_wait(0.2, 0.3, lo=0.12, hi=0.45, mood=False))
+        finally:
+            pyautogui.mouseUp(button='left', _pause=False)
+        time.sleep(human_wait(0.15, 0.4, lo=0.05, hi=0.5, mood=False))
+        human_move(random.uniform(160, 420), random.uniform(200, 460), .25, .6)     # or the pointer hides it
+        if wait_for(there, timeout=1.8, poll=(0.2, 0.35)):
+            return True
+    return there()
 
 
 def select_inv_item(slots, label=''):
@@ -2786,15 +2816,15 @@ def bank_x_mode():
 QUANTITY_TRIES = 4              # clicks on a quantity button before giving up: one can get lost
 
 
-def _choose_quantity(name, spot, selected, on_prompt=None):
+def _choose_quantity(name, spot, selected, on_prompt=None, what='Bank quantity'):
     """Click a quantity button until it's selected. on_prompt: what to do if the game asks for
-    an amount instead."""
+    an amount instead. Also for the other buttons in that row (what: how to call it)."""
     for attempt in range(QUANTITY_TRIES):
         if selected():
             return True
         if not bank_is_open():                       # the button's spot is the game floor then
             return False
-        say(f'Bank quantity is not {name} - clicking {name}' + (' again' if attempt else ''))
+        say(f'{what} is not {name} - clicking it' + (' again' if attempt else ''))
         log_event('bank_quantity', attempt + 1, name)
         move_mouse(*spot, click=True)
         wait_for(lambda: selected() or (on_prompt and enter_amount_prompt()), timeout=2.5, poll=(0.3, 0.5))
@@ -2815,6 +2845,42 @@ def ensure_x_mode(amount):
     """Make sure the bank's quantity is X (1 / 5 / 10 / All would withdraw the wrong amount). If
     the game asks which amount (none set on this account yet, say), type it."""
     return _choose_quantity('X', BANK_X_SPOT, bank_x_mode, on_prompt=lambda: _type_amount(amount))
+
+
+# Two switches in the same row, red while they are on
+NOTE_BUTTON = (111, 144, 606, 635)              # withdraw as notes
+PLACEHOLDER_BUTTON = (395, 428, 606, 635)       # an item that's all taken out leaves a placeholder
+
+
+def _set_switch(box, on, what):
+    x1, x2, y1, y2 = box
+
+    def right():
+        if _quantity_selected(*box) == on:
+            return True
+        x, y = pyautogui.position()
+        if x1 - 20 <= x <= x2 and y1 - 20 <= y <= y2:       # its hover text may cover the red, and
+            human_move(random.uniform(120, 460), random.uniform(680, 760), .25, .6)     # another click
+            return _quantity_selected(*box) == on           # would switch it back
+        return False
+
+    return _choose_quantity('on' if on else 'off', (x1 + 4, x2 - 5, y1 + 4, y2 - 5), right, what=what)
+
+
+def withdraw_notes(on):
+    """Make sure the bank gives items as notes, or not. False if that didn't work. Whatever turns
+    it on turns it off again, and everything else that withdraws checks that it's off."""
+    return _set_switch(NOTE_BUTTON, on, 'Withdraw as note')
+
+
+def placeholders_on():
+    return _quantity_selected(*PLACEHOLDER_BUTTON)
+
+
+def keep_placeholders(on):
+    """Make sure an item that's all taken out leaves a placeholder in the bank, or doesn't (then the
+    next items move up). False if that didn't work."""
+    return _set_switch(PLACEHOLDER_BUTTON, on, 'Always set placeholders')
 
 
 def enter_amount_prompt():
@@ -2920,9 +2986,10 @@ def set_slot_lock(slot, lock):
     return right()
 
 
-def take_tool(tab, bank_slot, slot, quantity='1'):
-    """Withdraw one item ('All': the whole stack, for bait) from this bank tab and slot into the
-    (first free) inventory slot `slot`, and lock it there. The bank must be open. Returns None, or what went wrong."""
+def take_out(tab, bank_slot, slot, quantity='1'):
+    """Withdraw one item ('All': the whole stack) from this bank tab and slot into the (first free)
+    inventory slot `slot`. Its place in the bank stays: the placeholder switch is on meanwhile. The
+    bank must be open. Returns None, or what went wrong."""
     use_bank_tab(tab)
     where = f'{bank_tab_name(tab)}, bank slot {bank_slot}'
     problem = ensure_bank_tab()
@@ -2930,6 +2997,11 @@ def take_tool(tab, bank_slot, slot, quantity='1'):
         return problem
     if not ensure_quantity(quantity):
         return f'could not switch the bank quantity to {quantity}'
+    if not withdraw_notes(False):
+        return 'could not switch off withdrawing as notes'
+    had_placeholders = placeholders_on()
+    if not keep_placeholders(True):
+        return 'could not switch the bank placeholders on'
     for _ in range(3):
         if not bank_is_open():
             return 'the bank closed while taking a tool out'
@@ -2938,6 +3010,16 @@ def take_tool(tab, bank_slot, slot, quantity='1'):
             break
     else:
         return f'the tool did not come out of the bank ({where}) - is it there?'
+    if not had_placeholders:
+        keep_placeholders(False)            # as it was: the other steps may count on it
+    return None
+
+
+def take_tool(tab, bank_slot, slot, quantity='1'):
+    """take_out(), and lock the inventory slot."""
+    problem = take_out(tab, bank_slot, slot, quantity)
+    if problem:
+        return problem
     if not set_slot_lock(slot, True):
         return f'could not lock inventory slot {slot} for the tool'
     return None
@@ -3004,6 +3086,22 @@ def _bank_counts(slots):
     except Exception as error:
         log_event('bank_counts_failed', detail=repr(error))
         return {}
+
+
+def bank_items(slots):
+    """Which of these bank slots hold an item, bank open. Every item has a black outline; a
+    placeholder is see-through and has none. On your screenshots items have 39 or more such pixels,
+    placeholders and empty slots 0."""
+    left, top = bank_spots[0][0] - 5, bank_spots[0][2] - 5
+    right, bottom = bank_spots[-1][1] + 5, bank_spots[-1][3] + 5
+    x, y = pyautogui.position()
+    if left - 40 <= x <= right + 20 and top - 60 <= y <= bottom + 30:       # its hover text could cover some
+        human_move(random.uniform(120, 460), random.uniform(680, 760), .25, .6)
+        time.sleep(random.uniform(0.15, 0.3))
+    shot = np.array(pyautogui.screenshot(region=(left, top, right - left, bottom - top)).convert('RGB'))
+    dark = shot.max(axis=2) < 25
+    return [slot for slot in slots for x1, x2, y1, y2 in [bank_spots[slot]]
+            if dark[y1 - 1 - top:y2 + 2 - top, x1 - 3 - left:x2 + 3 - left].sum() >= 20]
 
 
 def _inventory_ok(keep=()):
@@ -3110,6 +3208,11 @@ def withdraw_and_close(bank_slot_list, bank_bgr=PINK_BGR, habit_rate=0.8, x_amou
     empty = _placeholders(bank_slot_list, stacks)
     if empty:
         return out_of_supplies(0, f'nothing left in bank slot {", ".join(map(str, empty))}')
+    if not withdraw_notes(False):         # notes can't be crafted, cooked or cleaned
+        path = _save_unknown_screen('bank_notes')
+        if bank_is_open():
+            close_bank(habit_rate)
+        return f'could not switch off withdrawing as notes - see {path}'
     if x_amount:                          # quantity X, and X = the amount (first trip / after a pause)
         if not ensure_x_mode(x_amount):
             return _quantity_problem('X', habit_rate)

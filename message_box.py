@@ -3,7 +3,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import (BREAK_DEFAULTS, PresetBar, add_break_rows, parse_breaks,
+from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
                        parse_count, parse_hours, parse_slots, parse_zoom)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
@@ -136,9 +136,9 @@ def parse_values(values):
     bank_slots = []
     if banking:
         try:
-            bank_slots = parse_slots(values["bank_slots"], hi=None)
+            bank_slots = parse_slots(values["bank_slots"], hi=LAST_BANK_SLOT)
         except ValueError:
-            raise ValueError("Bank slots must be numbers like 0, 0-3 or 1,3,4.")
+            raise ValueError(f"Bank slots must be numbers 0-{LAST_BANK_SLOT}, like 0, 0-3 or 1,3,8 (8 = first of the second row).")
 
     keep_text = values["keep_slots"].strip()
     try:

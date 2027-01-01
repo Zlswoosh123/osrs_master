@@ -7,6 +7,9 @@ from tkinter import messagebox, simpledialog, ttk
 import shared_presets
 
 
+LAST_BANK_SLOT = 47         # 6 rows of 8 (functions2.bank_spots), with the bank scrolled to the top
+
+
 # ------------------------------------------------------------------- parsing
 def parse_slots(text, hi=27):
     """'0-3' or '1,2,5' or '0-2,5' -> list of ints, in the order typed, no duplicates.

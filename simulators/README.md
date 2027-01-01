@@ -13,7 +13,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 
 | File | Tests | Arguments |
 |---|---|---|
-| `sim_routine.py` | `AIO_Crafting`, `AIO_Processing`, `routine` | `craft`, `process` or `routine`, scenario, seed, hours |
+| `sim_routine.py` | `AIO_Crafting`, `AIO_Processing`, `routine` (with herb cleaning and alching) | `craft`, `process` or `routine`, scenario, seed, hours |
 | `sim_gather.py` | `AIO_Gathering`, fishing in `routine` | `gather` or `routine`, scenario, seed, hours |
 | `sim_combat.py` | `AIO_Combat` (slow: use 0.25 hours) | scenario, seed, hours |
 | `sim_gem_crab.py` | `gem_crab` | `normal`, `hit`, `food`, `hurt`, `tinyfood`, `blind` or `logout`, seed, hours |
