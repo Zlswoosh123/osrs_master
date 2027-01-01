@@ -27,6 +27,9 @@ tele*: routine only. Alch + teleport between two other steps, with the words of 
   sight where most teleports land), noanswer (nobody answers the popup that asks to walk back), last (it's the
   last step and has no limit), teleonly.
 fruit*: a fruit basket step between two others. fruitout: the fruit runs out. fruitkick: logouts.
+othertab: the bank opens on the main tab, at the start and after every login; the presets say which tab their
+  materials are in, the routine's steps don't. othertabkick: random logouts. othertabblank: nothing says it
+  (craft and process can't work then).
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process|magic> <scenario> <seed> <hours>"""
 import sys, os, json
@@ -100,6 +103,11 @@ if ALCH:
 if FRUIT:
     json.dump({'presets':{'oranges':dict(run_hours=H)}},open(R+'/fruit_basket_presets.json','w'))
     json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='5',count=''),dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9',count=''),dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
+OTHER=SCEN.startswith('othertab')
+if OTHER and 'blank' not in SCEN:
+    json.dump({'presets':{'craft':dict(craft,bank_tab='Tab 1'),'arrows':dict(arrows,bank_tab='Tab 3')}},open(R+'/presets.json','w'))
+    json.dump({'presets':{'cook':dict(cook,bank_tab='Tab 2')}},open(R+'/processing_presets.json','w'))
+    json.dump({'presets':{'r':dict(steps=[dict(x,tab='') for x in steps],run_hours=H)}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook','magic':'al'}[MODE]
 def dot(c):
     q=np.zeros((20,20,4),np.uint8); cv2.circle(q,(10,10),8,(*c,255),-1); cv2.circle(q,(10,10),8,(0,0,1,255),1); return q
@@ -140,6 +148,7 @@ class G(Game):
         if n in('herblogout','herbhandlogout','clerklogout'): s.kick=0.01
         if n=='logout': s.kick=0.01
         s.tabsel=int(dict(craft=2,process=3).get(MODE,1)); s.q='All' if MODE=='process' else 'X'; s.menu=None; s.job=0; s.last=1
+        if OTHER: s.tabsel=1; s.kick=0.01 if 'kick' in n else 0
         if 'one' in n: s.q='1'
         s.prompt=None; s.xset=False; s.pages=1
         if n in('swapxprompt','swapxdead','optionxprompt'): s.q='1'
@@ -236,7 +245,7 @@ class G(Game):
     def tick(s):
         super().tick()
         if s.gone and not STACK and not ALCH and (not s.bank or 'now' in END): s.move_up()
-    def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.equip=False; s.busy=0
+    def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.equip=False; s.busy=0; s.tabsel=1 if OTHER else s.tabsel
     def spots(s):
         if ALCH and s.away: return [('bank','PINK',260,520,310,570)] if s.near else []
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]

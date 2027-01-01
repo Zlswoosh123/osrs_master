@@ -43,6 +43,7 @@ except BaseException:
 
 
 f2.set_ge_color(s['ge_color'])           # GE checks during breaks (None = off)
+f2.use_bank_tab(s['bank_tab'])           # None = the tab that is open at the start
 work = Crafting(s)                       # does the trips
 
 
@@ -54,7 +55,7 @@ if __name__ == "__main__":
         raise SystemExit(1)
 
     if s['banking']:
-        print('Startup: start with the bank OPEN, banker highlighted, items in the bank slots you set.')
+        print('Startup: start with the bank OPEN, banker highlighted, items in the bank tab and slots you set.')
     else:
         print('Startup: banking is off, so start with the bank closed and your inventory loaded.')
     print(f"Running for {s['run_hours']} hours, {s['object_count']} objects this run")

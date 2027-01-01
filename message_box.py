@@ -3,8 +3,8 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
-                       parse_count, parse_hours, parse_slots, parse_zoom)
+from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_bank_tab_row, add_break_rows,
+                       parse_bank_tab, parse_breaks, parse_count, parse_hours, parse_slots, parse_zoom)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
 SCREEN_MARGIN = 40
@@ -27,6 +27,7 @@ FINISH_WATCH_OPTIONS = {
 
 DEFAULTS = {
     "steps": [{"a": "0", "b": "1-27", "actions": "27", "ticks": "3"}],
+    "bank_tab": "",           # blank = the tab that is open at the start
     "bank_slots": "0",
     "keep_slots": "",         # locked slots, e.g. a knife; blank = deposit everything
     "bank_color": "PINK",
@@ -174,6 +175,7 @@ def parse_values(values):
 
     return {
         "steps": steps,
+        "bank_tab": parse_bank_tab(values["bank_tab"]),
         "bank_slots": bank_slots,
         "keep_slots": keep_slots,
         "bank_color": values["bank_color"],
@@ -199,6 +201,7 @@ def get_user_inputs():
     window.resizable(False, False)
 
     form = {
+        "bank_tab": tk.StringVar(),
         "bank_slots": tk.StringVar(),
         "keep_slots": tk.StringVar(),
         "bank_color": tk.StringVar(),
@@ -328,31 +331,29 @@ def get_user_inputs():
     ttk.Combobox(
         bank_frame, textvariable=form["bank_color"], values=COLOR_OPTIONS, state="readonly", width=8
     ).grid(row=0, column=1, sticky="e", pady=3)
-    add_row(bank_frame, 1, "Bank slots to withdraw (e.g. 0-3 or 0,2):", form["bank_slots"])
-    add_row(bank_frame, 2, "Locked slots, never deposited (knife, chisel, e.g. 0):", form["keep_slots"])
+    add_bank_tab_row(bank_frame, 1, form["bank_tab"])
+    add_row(bank_frame, 2, "Bank slots to withdraw (e.g. 0-3 or 0,2):", form["bank_slots"])
+    add_row(bank_frame, 3, "Locked slots, never deposited (knife, chisel, e.g. 0):", form["keep_slots"])
     ttk.Label(bank_frame, text="Safety tile color (stop if it's gone):").grid(
-        row=4, column=0, sticky="w", padx=(0, 16), pady=3
+        row=5, column=0, sticky="w", padx=(0, 16), pady=3
     )
     ttk.Combobox(
         bank_frame, textvariable=form["safety_color"], values=["(none)"] + COLOR_OPTIONS,
         state="readonly", width=8,
-    ).grid(row=4, column=1, sticky="e", pady=3)
+    ).grid(row=5, column=1, sticky="e", pady=3)
     checks = ttk.Frame(bank_frame)
-    checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=2)
+    checks.grid(row=4, column=0, columnspan=2, sticky="w", pady=2)
     ttk.Checkbutton(checks, text="Bank after every batch", variable=form["banking"]).pack(side="left", padx=(0, 16))
     ttk.Checkbutton(checks, text="Take whole stacks out once (bolts, arrows; 1 object = 1 set)",
                     variable=form["bank_once"]).pack(side="left")
 
     # Grand Exchange checks during breaks
     ge_frame = make_section("Grand Exchange (during breaks)")
-    ttk.Checkbutton(ge_frame, text="Check the Grand Exchange during breaks",
-                    variable=form["ge_check"]).grid(row=0, column=0, sticky="w", pady=2)
-    ttk.Label(ge_frame, text="GE booth/clerk highlight color:").grid(
-        row=1, column=0, sticky="w", padx=(0, 16), pady=3
-    )
+    ttk.Checkbutton(ge_frame, text="Check the Grand Exchange during breaks, booth/clerk highlighted:",
+                    variable=form["ge_check"]).grid(row=0, column=0, sticky="w", pady=2)    # one row: the window is tall
     ttk.Combobox(
         ge_frame, textvariable=form["ge_color"], values=COLOR_OPTIONS, state="readonly", width=8
-    ).grid(row=1, column=1, sticky="e", pady=3)
+    ).grid(row=0, column=1, sticky="e", pady=3)
 
     # Run settings
     run_frame = make_section("Run settings")

@@ -66,8 +66,8 @@ def parse_step(number, raw, step_presets):
         needs_tab = bool(raw["tool_slots"])
     else:
         needs_tab = True
-    if kind == "Magic":
-        raw["tab"] = raw["tab"] or values.get("item_tab") or values.get("rune_tab") or ""
+        raw["tab"] = (raw["tab"] or values.get("bank_tab") or values.get("item_tab") or values.get("rune_tab")
+                      or "")
     if raw["tab"] not in TABS and (needs_tab or raw["tab"]):
         raise ValueError(f"{where}: pick the bank tab its {'tools' if kind == 'Gathering' else 'materials'} are in.")
     box = KINDS[kind]
@@ -372,8 +372,9 @@ def get_user_inputs():
         text="A step ends at the minutes or the amount, whichever comes first (ranges like 40-70 are\n"
              "picked anew each time). Both blank = until its materials run out. A step that runs out\n"
              "is tried once more on its next turn, then left out for the rest of the run.\n"
-             "Bank tab: the name in the bank's title bar when that tab is open. The preset's bank slots\n"
-             "are the first items in that tab. Turn on bank placeholders so they stay in place.\n"
+             "Bank tab: the name in the bank's title bar when that tab is open (blank = the preset's own).\n"
+             "The preset's bank slots count from that tab's first item. Turn on bank placeholders so\n"
+             "the items stay in place.\n"
              "Tool slot: only for presets with locked slots (a knife, say), when another step needs that\n"
              "inventory slot. Give the tool's place in the bank, 0-47 like bank slots, and its tab (blank =\n"
              "the step's tab). The script then unlocks and banks the tool, or takes it out and locks it.\n"

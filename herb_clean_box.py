@@ -3,8 +3,8 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, parse_breaks,
-                       parse_count, parse_hours, parse_slots, parse_zoom)
+from ui_common import (BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_bank_tab_row, add_break_rows,
+                       parse_bank_tab, parse_breaks, parse_count, parse_hours, parse_slots, parse_zoom)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(HERE, "herb_clean_presets.json")
@@ -23,6 +23,7 @@ DEFAULTS = {
     "safety_color": "(none)",
     "ge_check": False,
     "ge_color": "BLUE",
+    "bank_tab": "",                 # blank = the tab that is open at the start
     "bank_slot": "0",
     "keep_slots": "0",
     "total_herbs": "",
@@ -84,6 +85,7 @@ def parse_values(values):
         "by_hand": values["method"] == BY_HAND,
         "safety_color": None if values["safety_color"] == "(none)" else values["safety_color"],
         "ge_color": values["ge_color"] if values["ge_check"] else None,
+        "bank_tab": parse_bank_tab(values["bank_tab"]),
         "bank_slot": to_int("bank_slot", "Bank slot", 0, LAST_BANK_SLOT),
         "keep_slots": keep_slots,
         "total_herbs": parse_count(values["total_herbs"], "Total herbs"),
@@ -164,15 +166,16 @@ def get_user_inputs():
               text="Degrime: 70 Magic, Arceuus spellbook, runes. Clicking: none of that.\n"
                    "Both need the Herblore level for the herb.").grid(
         row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
-    add_row(trip_frame, 2, "Bank slot with the grimy herbs (0-47, 8 = second row):", form["bank_slot"])
-    add_row(trip_frame, 3, "Locked slots, never deposited (runes, e.g. 0 or 0-1; blank = none):", form["keep_slots"])
+    add_bank_tab_row(trip_frame, 2, form["bank_tab"])
+    add_row(trip_frame, 3, "Bank slot with the grimy herbs (0-47, 8 = second row):", form["bank_slot"])
+    add_row(trip_frame, 4, "Locked slots, never deposited (runes, e.g. 0 or 0-1; blank = none):", form["keep_slots"])
     ttk.Label(trip_frame, text="Safety tile color (stop if it's gone):").grid(
-        row=4, column=0, sticky="w", padx=(0, 16), pady=4
+        row=5, column=0, sticky="w", padx=(0, 16), pady=4
     )
     ttk.Combobox(
         trip_frame, textvariable=form["safety_color"], values=["(none)"] + COLOR_OPTIONS,
         state="readonly", width=8,
-    ).grid(row=4, column=1, columnspan=2, sticky="e", pady=4)
+    ).grid(row=5, column=1, columnspan=2, sticky="e", pady=4)
 
     # Grand Exchange checks during breaks
     ge_frame = make_section("Grand Exchange (during breaks)")

@@ -2,7 +2,7 @@
 each herb (any spellbook, no runes). Both need the Herblore level for the herb.
 
 Before you press Start:
-  - bank open on the tab with the grimy herbs, herbs in the bank slot you set
+  - bank open, herbs in the bank tab and slot you set (no tab set: bank open on the right one)
   - withdraw quantity set to All, banker highlighted pink
   - Degrime only: runes for the spell where deposit-all can't bank them: worn, or in a
     locked inventory slot listed under "Locked slots"
@@ -41,6 +41,7 @@ except BaseException:
 s = herb_clean_box.ask()                 # the settings window
 f2.CAMERA_ZOOM = s['camera_zoom']
 f2.set_ge_color(s['ge_color'])           # GE checks during breaks (None = off)
+f2.use_bank_tab(s['bank_tab'])           # None = the tab that is open at the start
 work = HerbCleaning(s)                   # does the trips
 
 

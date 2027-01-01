@@ -14,6 +14,12 @@ LAST_BANK_SLOT = 47         # 6 rows of 8 (functions2.bank_spots), with the bank
 BANK_TABS = ["Main tab"] + [f"Tab {n}" for n in range(1, 10)]     # as the bank's title bar says it
 
 
+def parse_bank_tab(text):
+    """A name from BANK_TABS -> what functions2.use_bank_tab takes (1 = main tab). Blank -> None:
+    stay on the tab that is open at the start."""
+    return BANK_TABS.index(text) + 1 if text in BANK_TABS else None
+
+
 def parse_slots(text, hi=27):
     """'0-3' or '1,2,5' or '0-2,5' -> list of ints, in the order typed, no duplicates.
     The first slot listed is the habit slot. hi=None means no upper limit."""
@@ -143,6 +149,14 @@ def add_break_rows(parent, row, form):
             ttk.Label(line, text=text).grid(row=0, column=1 + 2 * column)
             ttk.Entry(line, textvariable=form[key], width=7).grid(row=0, column=2 + 2 * column, padx=4)
         ttk.Label(line, text=unit, width=4).grid(row=0, column=5)
+
+
+def add_bank_tab_row(parent, row, var):
+    """The bank tab line of a settings window, in this grid row."""
+    ttk.Label(parent, text="Bank tab (blank = the one open at the start):").grid(
+        row=row, column=0, sticky="w", padx=(0, 16), pady=3)
+    ttk.Combobox(parent, textvariable=var, values=[""] + BANK_TABS, state="readonly", width=8).grid(
+        row=row, column=1, columnspan=2, sticky="e", pady=3)
 
 
 def with_new_breaks(preset):

@@ -34,6 +34,7 @@ except BaseException:
 s = processing_box.ask()                 # the settings window
 f2.CAMERA_ZOOM = s['camera_zoom']
 f2.set_ge_color(s['ge_color'])           # GE checks during breaks (None = off)
+f2.use_bank_tab(s['bank_tab'])           # None = the tab that is open at the start
 work = Processing(s)                     # does the trips
 
 
