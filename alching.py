@@ -1,5 +1,5 @@
 """Casting high or low alch on what's in the inventory, with or without a teleport after it: what
-alch.py and the alch steps of routine.py (alch_activity.py) share.
+AIO_Magic.py and the alch steps of routine.py (alch_activity.py) share.
 
 With the item in the slot right under the spell (Caster.home) the mouse stays put and clicks the
 spell and the item from the same spot."""
@@ -68,10 +68,10 @@ def on(area):
     return area[0] <= x <= area[1] and area[2] <= y <= area[3]
 
 
-def click_area(area):
+def click_area(area, pace=(.15, .45)):
     """Click inside the area; the mouse only moves if it isn't there already."""
     if not on(area):
-        f2.move_mouse(*area)
+        f2.move_mouse(*area, min_wait=pace[0], max_wait=pace[1])
     f2.human_click()
 
 
@@ -93,6 +93,9 @@ class Caster:
         self.teleport_wait_max = 10 if teleport == 'House' else 6     # the house has to load
         # Teleport icons differ only in the white letter (by 6 pixels or more) or the house (by 41 or more)
         self.letter_pixels = 15 if teleport == 'House' else 3
+
+        self.before_item = None                 # called just before the item is clicked
+        self.pace = (.15, .45)                  # how fast the mouse moves, see f2.human_move
 
         self.casts = self.teleports = 0
         self.items = {}                         # {slot: picture of the item}
@@ -202,7 +205,7 @@ class Caster:
 
     def click_teleport(self):
         x1, x2, y1, y2 = self.tele_box
-        click_area((x1 + 4, x2 - 4, y1 + 4, y2 - 4))
+        click_area((x1 + 4, x2 - 4, y1 + 4, y2 - 4), self.pace)
         self.last_teleport = time.time()
 
     def teleport_once(self):
@@ -241,7 +244,7 @@ class Caster:
 
         slot = next(iter(self.items))
         x1, x2, y1, y2 = self.box
-        click_area(self.shared_spot(slot) or (x1 + 4, x2 - 4, y1 + 4, y2 - 4))
+        click_area(self.shared_spot(slot) or (x1 + 4, x2 - 4, y1 + 4, y2 - 4), self.pace)
         if not f2.wait_for(f2.inventory_tab_open, timeout=1.5, poll=(0.04, 0.09)):
             self.box = None                            # missed, or out of runes: look at the icon
             return 'failed'
@@ -253,13 +256,16 @@ class Caster:
         if slot is None:
             return 'empty'
 
+        if self.before_item:
+            self.before_item()
         # The game ignores the item click until the previous cast is over
         ready = max(self.last_item_click + self.cast_secs, self.last_teleport + self.tele_wait * f2.TICK)
         after_teleport = self.last_teleport > self.last_item_click
-        time.sleep(max(0.0, ready - time.time()) + f2.human_wait(0.12, 0.4, lo=0.05, hi=0.5))
+        if not self.before_item or ready > time.time():      # after a curse there's nothing to wait for
+            time.sleep(max(0.0, ready - time.time()) + f2.human_wait(0.12, 0.4, lo=0.05, hi=0.5))
         area = self.shared_spot(slot)
         x1, x2, y1, y2 = slot_box(slot)
-        click_area(area if area and on(area) else (x1 + 6, x2 - 6, y1 + 6, y2 - 6))
+        click_area(area if area and on(area) else (x1 + 6, x2 - 6, y1 + 6, y2 - 6), self.pace)
         self.last_item_click = time.time()
 
         if self.item_warning:                            # "are you sure" box on valuable items

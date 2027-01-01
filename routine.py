@@ -2,7 +2,7 @@
 Go through several crafting, processing, herb cleaning, alching and gathering presets in one run,
 from one bank.
 
-Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean, alch or AIO_Gathering, the
+Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean, AIO_Magic or AIO_Gathering, the
 bank tab its materials are in, and how long to do it (minutes, an amount, or until the
 materials run out). The steps repeat in order until the run time is up. When a step runs out of materials, or won't start
 3 trips in a row, the next one goes on; if it fails again on its next turn it's left out.

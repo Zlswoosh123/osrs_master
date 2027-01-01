@@ -17,7 +17,7 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_gather.py` | `AIO_Gathering`, fishing in `routine` | `gather` or `routine`, scenario, seed, hours |
 | `sim_combat.py` | `AIO_Combat` (slow: use 0.25 hours) | scenario, seed, hours |
 | `sim_gem_crab.py` | `gem_crab` | `normal`, `hit`, `food`, `hurt`, `tinyfood`, `blind`, `logout`, `trees` or `stuck` (the way out is blocked), seed, hours. `SIM_END_RUN=900` ends it mid-fight |
-| `sim_alch.py` | `alch` | scenario, `"High alch"` or `"Low alch"`, seed, items |
+| `sim_alch.py` | `AIO_Magic` | scenario, `"High alch"` or `"Low alch"`, seed, items |
 | `sim_degrime.py` | `herb_clean`, both ways of cleaning | scenario, seed, hours |
 | `sim_fruit_basket.py` | `fruit_basket` | scenario, seed, hours |
 | `sim_trade.py` | `trade_all` | scenario, seed |

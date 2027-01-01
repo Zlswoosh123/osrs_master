@@ -41,7 +41,7 @@ n=os.path.basename(__file__)[:-3]; f=open(f"logs/{n}_{time.time()}.csv","w"); ti
 why=open("why").read() if os.path.exists("why") else "run time reached"
 f.write("time,elapsed_min,script,trip,event,value,detail\\na,0,x,1,stop,,"+why+"\\n"); f.close()
 '''
-for n in ('AIO_Crafting','salvaging','alch'): w(f'vm/{n}.py',fake)
+for n in ('AIO_Crafting','salvaging','AIO_Magic'): w(f'vm/{n}.py',fake)
 json.dump({'presets':{'gems':{},'bows <b>':{}}},open(T+'/vm/presets.json','w')); json.dump({'presets':{'reef':{}}},open(T+'/vm/salvaging_presets.json','w'))
 json.dump({'accounts':[{'name':'fox','script':'AIO_Crafting.py','preset':'gems'},{'name':'owl','script':'salvaging.py','preset':'reef'}],'daily_hours':8},open(T+'/vm/rotation.json','w'))
 def server():
@@ -80,12 +80,12 @@ order('owl','job',{'script':'AIO_Crafting.py','preset':'bows <b>'}); order('owl'
 ok('released: owl plays right away with the new preset',lambda:out().split('no longer on hold - going on')[1].split('Session: ')[1].startswith('owl - AIO_Crafting.py "bows <b>"'))
 order('fox','hold',True); ok('fox held',lambda:rot()['doing']['what']=='hold'); open(T+'/vm/stubs/enter','w')
 ok('Enter releases',lambda:not cfg('fox')['hold'] and rot()['doing']['what']=='playing' and not acc('fox')['hold'])
-order('fox','job',{'script':'alch.py','preset':'nope'}); ok('missing preset is explained',lambda:'no preset "nope"' in (acc('fox')['note'] or '') and cfg('fox')['script']=='salvaging.py')
+order('fox','job',{'script':'AIO_Magic.py','preset':'nope'}); ok('missing preset is explained',lambda:'no preset "nope"' in (acc('fox')['note'] or '') and cfg('fox')['script']=='salvaging.py')
 import hmac,hashlib
 b=json.dumps({'script':'alch_presets.json','name':'Shared alch','settings':{'x':1},'base':None,'force':False,'vm':'VM2'}).encode()
 urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8765/api/presets/save',b,{'X-Signature':hmac.new(key.encode(),b,hashlib.sha256).hexdigest()}))
-ok('preset shared by another VM is offered',lambda:['alch.py',['Shared alch']] in rot()['jobs'])
-order('fox','job',{'script':'alch.py','preset':'Shared alch'}); ok('...and fetched when picked',lambda:cfg('fox')['script']=='alch.py' and 'Shared alch' in open(T+'/vm/alch_presets.json').read() and not acc('fox')['note'])
+ok('preset shared by another VM is offered',lambda:['AIO_Magic.py',['Shared alch']] in rot()['jobs'])
+order('fox','job',{'script':'alch.py','preset':'Shared alch'}); ok('...and fetched when picked',lambda:cfg('fox')['script']=='AIO_Magic.py' and 'Shared alch' in open(T+'/vm/alch_presets.json').read() and not acc('fox')['note'])
 w('vm/why','no more supplies'); ok('both sit out, rotation idles',lambda:all(acc(n)['benched']=='no more supplies' for n in('fox','owl')) and rot()['doing']['what']=='done_today')
 os.remove(T+'/vm/why'); order('owl','again',True); ok('play again',lambda:rot()['doing']['account']=='owl' and acc('owl')['benched'] is None)
 ok('owl alone is back',lambda:rot()['doing']['what'] in('playing','between') and acc('fox')['benched'],.1)
@@ -124,7 +124,7 @@ finally:
     end_run.stopping(); rest(.7); print('script logged out',flush=True)
     f.write("time,elapsed_min,script,trip,event,value,detail\\na,0,x,1,stop,,"+why+"\\n"); f.close()
 '''
-for n in ('AIO_Crafting','salvaging','alch'): w(f'vm/{n}.py',long)
+for n in ('AIO_Crafting','salvaging','AIO_Magic'): w(f'vm/{n}.py',long)
 w('vm/go2.py',open(T+'/vm/go.py').read().replace('r.MISSING_WAIT=2','r.END_PATIENCE=8'))
 def end(n,rest,run=None): return order(n,'end',{'run':run or rot()['doing']['run'],'rest':rest})
 def plays(n): return lambda:rot()['doing']['what']=='playing' and rot()['doing']['account']==n
@@ -141,8 +141,8 @@ end('elk',False); ok('an interrupt that gets lost is repeated',lambda:'swallowed
 w('vm/deaf',''); end('fox',False); ok('elk is next',plays('elk'),25); end('elk',False)
 ok('a script that will not listen is killed, page says it is ending',lambda:rot()['doing']['what']=='ending'); ok('...and the next one plays',plays('fox'),25); os.remove(T+'/vm/deaf')
 ok('request file is gone',lambda:not os.path.exists(T+'/vm/end_run_request'),.1)
-V.kill(); V.wait(); subprocess.run(['pkill','-f','^'+PY+' (AIO_Crafting|salvaging|alch).py$'])
-for n in ('AIO_Crafting','salvaging','alch'): w(f'vm/{n}.py',fake)
+V.kill(); V.wait(); subprocess.run(['pkill','-f','^'+PY+' (AIO_Crafting|salvaging|AIO_Magic).py$'])
+for n in ('AIO_Crafting','salvaging','AIO_Magic'): w(f'vm/{n}.py',fake)
 os.remove(T+'/vm/rotation_state.json')
 w('vm/missing_owl',''); open(T+'/vm/out.txt','w'); V=vm()
 ok('missing client: the others play on',lambda:'No client found for owl - trying again' in out() and 'Session: elk' in out())

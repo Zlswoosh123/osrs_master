@@ -65,12 +65,13 @@ SCRIPTS = {                             # script -> its presets file
     'AIO_Gathering.py': 'gathering_presets.json',
     'gotr.py': 'gotr_presets.json',
     'herb_clean.py': 'herb_clean_presets.json',
-    'alch.py': 'alch_presets.json',
+    'AIO_Magic.py': 'alch_presets.json',
     'routine.py': 'routine_presets.json',
     'AIO_Combat.py': 'combat_presets.json',
     'gem_crab.py': 'gem_crab_presets.json',
     'fruit_basket.py': 'fruit_basket_presets.json',
 }
+RENAMED = {'alch.py': 'AIO_Magic.py'}    # old names still in a rotation.json or coming from the dashboard
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
 MIN_SESSION = 15                        # minutes: don't log in for less before the blackout
 BLACKOUT_KILL = 5                       # minutes before it: a script still running is stopped
@@ -241,6 +242,8 @@ def read_config():
     try:
         with open(CONFIG, encoding='utf-8-sig') as f:
             config = json.load(f)
+        for a in config['accounts']:
+            a['script'] = RENAMED.get(a['script'], a['script'])
         if config['accounts'] and all(a['name'] and a['script'] and a['preset'] for a in config['accounts']):
             return config
     except (OSError, ValueError, KeyError, TypeError):
@@ -526,7 +529,7 @@ def apply_change(name, action, value):
         ENDING.update(run=value['run'], rest=bool(value['rest']))
         done, what = True, 'end this run' + (', done for today' if value['rest'] else '')
     elif action == 'job':
-        script, preset = value['script'], value['preset']
+        script, preset = RENAMED.get(value['script'], value['script']), value['preset']
         if script not in SCRIPTS:
             return f"{script} can't be run by the rotation on this VM - update the scripts here"
         path = os.path.join(HERE, SCRIPTS[script])
