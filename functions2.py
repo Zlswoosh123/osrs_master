@@ -2821,6 +2821,8 @@ def deposit_all(max_tries=3, keep=(), bank_bgr=PINK_BGR):
     inventory really is empty, clicking again if not (e.g. after a missed click).
     Returns False if it still isn't empty after max_tries. keep: slots that stay put
     (locked inventory slots, which deposit-all skips) - they don't count as "not empty".
+    What is locked in any other slot, like a knife another script left there, gets unlocked and
+    banked too.
     bank_bgr: the banker's highlight, in case the bank has to be opened again.
     Sometimes misclicks first, but only inside DEPOSIT_MISS_ZONES (measured safe spots,
     never the deposit-worn-items button)."""
@@ -2836,9 +2838,8 @@ def deposit_all(max_tries=3, keep=(), bank_bgr=PINK_BGR):
         if wait_for(lambda: not [x for x in occupied_slots() if x not in keep], timeout=2.5, poll=(0.25, 0.45)):
             return True
         left = len([x for x in occupied_slots() if x not in keep])
-        for slot in EMPTY_LOCKS & set(occupied_slots()) - set(keep):    # something landed in one
-            set_slot_lock(slot, False)
-            EMPTY_LOCKS.discard(slot)
+        if bank_is_open() and unlock_others(keep):
+            continue
         if attempt < max_tries - 1:
             say(f'Inventory not empty after deposit-all ({left} items left) - clicking it again')
             log_event('deposit_retry', left)
@@ -3044,6 +3045,7 @@ MENU_UNLOCK_IMAGE = 'menu_unlock_slot.png'        # "Unlock-s"
 
 
 EMPTY_LOCKS = set()      # locked slots whose item got used up (bait): there's no menu to unlock them with
+UNLOCKED = set()         # slots with a locked item no preset mentions, unlocked and banked during this run
 
 
 def locked_slots():
@@ -3089,6 +3091,21 @@ def set_slot_lock(slot, lock):
         if wait_for(right, timeout=2.5, poll=(0.25, 0.45)):
             return True
     return right()
+
+
+def unlock_others(keep=()):
+    """Bank open: unlock the items in locked slots that aren't in keep, because deposit-all skips them.
+    Returns True if there were any and all of them are unlocked now."""
+    slots = sorted(set(locked_slots()) & set(occupied_slots()) - set(keep))
+    for slot in slots:
+        if slot not in EMPTY_LOCKS:         # (one it knows was empty: only a material landed there)
+            say(f"Inventory slot {slot} is locked, but this preset doesn't use a locked item there - banking it")
+            UNLOCKED.add(slot)
+        if not set_slot_lock(slot, False):
+            say(f'Could not unlock inventory slot {slot}')
+            return False
+        EMPTY_LOCKS.discard(slot)
+    return bool(slots)
 
 
 def take_out(tab, bank_slot, slot, quantity='1'):

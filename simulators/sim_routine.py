@@ -30,7 +30,8 @@ dailyherbhand*: fruit, herbs by hand, arrows, alching (Tool slot filled in altho
   crafting in one routine. Add: notab (this account doesn't have the herbs' tab), warnall (the game asks to
   confirm every alch), kick (logouts), boom (an error in the script of the fruit step), loop (logged out again
   within seconds, all the time, after 20 min), bankgone (no banker any more after 20 min).
-fruit*: a fruit basket step between two others. fruitout: the fruit runs out. fruitkick: logouts.
+...oldknife (added to any scenario): another script left a knife in locked slot 0, and slot 5 is locked but empty.
+fruitplain: fruit first, and no step has a tool. fruit*: a fruit basket step between two others. fruitout: the fruit runs out. fruitkick: logouts.
 othertab: the bank opens on the main tab, at the start and after every login; the presets say which tab their
   materials are in, the routine's steps don't. othertabkick: random logouts. othertabblank: nothing says it
   (craft and process can't work then).
@@ -54,7 +55,7 @@ arrows=dict(craft,steps=[dict(a='1-13',b='14-26',actions='13',ticks='2')],finish
 cook=dict(processor_color='GREEN',walk_ticks='4',actions_per_trip='28',ticks_per_action='4',bank_slot='0',total_actions='100000',run_hours=H)
 if 'inv' in SCEN: cook.update(use_inv_slot=True,inv_slots='0',finish_early=True)     # like GE Cooking
 steps=[dict(preset='Processing: cook',tab='Tab 2',minutes='12-20',count=''),dict(preset='Crafting: craft',tab='Tab 1',minutes='',count='150-250'),dict(preset='Crafting: arrows',tab='Tab 3',minutes='10',count='100')]
-if SCEN=='locked': steps=[dict(preset='Crafting: gems',tab='Tab 4',minutes='10-15',count=''),dict(preset='Processing: cook',tab='Tab 2',minutes='10-15',count=''),dict(preset='Crafting: arrows',tab='Tab 3',minutes='',count='100-200')]
+if SCEN.startswith('locked'): steps=[dict(preset='Crafting: gems',tab='Tab 4',minutes='10-15',count=''),dict(preset='Processing: cook',tab='Tab 2',minutes='10-15',count=''),dict(preset='Crafting: arrows',tab='Tab 3',minutes='',count='100-200')]
 if SCEN=='short': steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='1',count='100'),dict(preset='Crafting: arrows',tab='Tab 3',minutes='1',count='100')]
 pies=dict(craft,steps=[dict(a='0-13',b='14-27',actions='14',ticks='2')])
 if SCEN.startswith('swap'):      # a knife step, a step that needs slot 0, and one with another tool or the same one
@@ -112,7 +113,7 @@ if ALCH:
     if 'bad' in SCEN: KIND={'a1':'junk','a2':'warn','a4':'odd'}
 if FRUIT:
     json.dump({'presets':{'oranges':dict(run_hours=H)}},open(R+'/fruit_basket_presets.json','w'))
-    json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='5',count=''),dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9',count=''),dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
+    json.dump({'presets':{'r':dict(steps=[dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9',count=''),dict(preset='Crafting: craft',tab='Tab 1',minutes='5',count='')] if 'plain' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='5',count=''),dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9',count=''),dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
 OTHER=SCEN.startswith('othertab')
 if OTHER and 'blank' not in SCEN:
     json.dump({'presets':{'craft':dict(craft,bank_tab='Tab 1'),'arrows':dict(arrows,bank_tab='Tab 3')}},open(R+'/presets.json','w'))
@@ -202,8 +203,9 @@ class G(Game):
             TABS[6 if DAILY else 10]=['fruit','basket']; s.spr.update(fruit=wiki('Orange'),basket=wiki('Basket'),full=wiki('Oranges_5')); s.stock['fruit']=20*12+7 if 'out' in n else 10**6; s.stock['basket']=10**6; s.tabsel=1; s.kick=0.01 if 'kick' in n else 0
         if 'notab' in n: del TABS[8]
         if 'gem' in n: s.inv={0:'chisel'}; s.stock['chisel']=0; s.locked=(0,); s.tabsel=5
-        if n=='locked': s.inv={0:'chisel'}
+        if n.startswith('locked'): s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
+        if 'oldknife' in n: s.inv={0:'knife'}; s.stock['knife']=0; s.locked=(0,5)
         s.gone=[]; s.target=None
         s.bmenu=None; s.box=False; s.ready=set() if 'nothing' in n else {6,8,14,15}; s.pin='collectpin' in n
         if 'collectbank' in n: s.bank=True

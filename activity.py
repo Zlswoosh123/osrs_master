@@ -120,7 +120,9 @@ class Activity:
         """made: how many this trip made, if not per_trip."""
         self.failed = 0 if ok else self.failed + 1
         if self.failed >= self.MAX_FAILED:
-            raise UsedUp(f'{self.MAX_FAILED} trips in a row where {what} never started')
+            banked = (f' (the locked item in slot(s) {sorted(f2.UNLOCKED)} went into the bank, because the preset has no '
+                      f'Locked slot there - was it the tool for this?)') if f2.UNLOCKED else ''
+            raise UsedUp(f'{self.MAX_FAILED} trips in a row where {what} never started{banked}')
         if ok:
             self.made += self.per_trip if made is None else made
 
