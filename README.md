@@ -41,7 +41,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `AIO_Magic.py` | High or low alch, teleports, or both, also with a curse on a tagged monster before each alch. It takes the runes, a staff and the items out of the bank itself. Also a step of `routine.py` |
 | `salvaging.py` | Sailing salvage: collect, sort, drop |
 | `gotr.py` | Guardians of the Rift |
-| `routine.py` | Several presets of the above in turn, in one run |
+| `routine.py` | Several presets of the above in turn, in one run. First it collects what the Grand Exchange has ready into the bank (`ge_collect.py`) |
 | `trade_all.py` | Offer the whole inventory in a trade. You accept |
 
 What each one needs before Start is at the top of its file.

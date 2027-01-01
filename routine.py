@@ -25,6 +25,9 @@ The modes with a teleport take all runes and items along and leave the bank. Aft
 back by itself if it sees the banker where the teleport lands. Else a popup asks you to walk there, and
 without an answer it goes on with that step (see teleport_activity.py).
 
+Before the first step, what the Grand Exchange has ready goes into the bank (ge_collect.py): once per
+run, and the run goes on without it if that doesn't work.
+
 Start at the bank with everything highlighted that the presets need.
 """
 import random
@@ -34,6 +37,7 @@ import traceback
 import pyautogui
 
 import functions2 as f2
+import ge_collect
 import routine_box
 import travel
 from activity import NextItemNoGood, Stop, ToolGone, UsedUp, WrongSpellbook
@@ -56,6 +60,7 @@ KINDS = {'Crafting': Crafting, 'Processing': Processing, 'Herb cleaning': HerbCl
          'Fruit baskets': FruitBaskets, 'Gathering': Gathering}
 
 
+COLLECT_TRIES = 2                       # a login in the middle of collecting allows another
 NOTHING_MINUTES = 30                    # of playing without anything made: something is wrong, stop
 
 
@@ -256,6 +261,18 @@ def put_away(work):
     raise Stop(problem)
 
 
+def collect_from_ge(bank_bgr):
+    """Supplies bought on the Grand Exchange go into the bank. Only an extra: nothing that goes wrong here
+    stops the run. False if the game logged out."""
+    try:
+        ge_collect.collect_to_bank(bank_bgr)
+    except pyautogui.FailSafeException:      # the mouse in the top left corner is how you stop it
+        raise
+    except Exception:
+        print(traceback.format_exc(), flush=True)
+    return f2.in_game()
+
+
 def run(steps, tools, settings, log):
     """Returns why it stopped."""
     t_end = time.time() + 60 * 60 * settings['run_hours']
@@ -266,6 +283,7 @@ def run(steps, tools, settings, log):
     step = steps[0]
     begun = False
     last_made = time.time()                  # when something got made, not counting breaks and waiting for you
+    collects_left = COLLECT_TRIES
     check_account = True                     # at the start, and when you may have changed something
 
     def none_left():
@@ -311,6 +329,9 @@ def run(steps, tools, settings, log):
             if not all(s.check_ready() for s in steps):
                 continue                     # logged out: the top of the loop logs back in
             check_account = False
+        if collects_left:
+            collects_left = 0 if collect_from_ge(steps[0].work.bank_bgr) else collects_left - 1
+            continue                         # the top of the loop logs back in if needed
         if not begun:
             if step.used_up:
                 step = next_step(steps, step)

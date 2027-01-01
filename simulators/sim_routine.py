@@ -34,6 +34,10 @@ fruit*: a fruit basket step between two others. fruitout: the fruit runs out. fr
 othertab: the bank opens on the main tab, at the start and after every login; the presets say which tab their
   materials are in, the routine's steps don't. othertabkick: random logouts. othertabblank: nothing says it
   (craft and process can't work then).
+Every routine first collects from the Grand Exchange (ge_collect.py): 4 items are waiting. collect*, otherwise
+  like normal: collectnothing (none waiting), collectkick (logged out while collecting), collectfull (the bank
+  is full), collectnomenu (the banker has no Collect), collectnowindow (it never opens), collectpin (it asks for
+  the bank PIN first), collectbank (the bank is open at the start), collecterror (an error in ge_collect.py).
 clerk clerklogout: a clerk beside the banker, whose hover text covers the banker; a login leaves the pointer there. SIM_NOMENU=1: the make menu's title isn't drawn, so the script can't see it.
   xvfb-run -a python3 sim_routine.py <routine|craft|process|magic> <scenario> <seed> <hours>"""
 import sys, os, json
@@ -130,6 +134,8 @@ MENU={True:cv2.imread(A+'unlock.png'),False:cv2.imread(A+'lock.png')}
 FISH=os.environ.get('FISH','salmon'); SPR=ASSETS
 TITLE=cv2.imread(ASSETS+'make_menu_title.png'); NOMENU=bool(os.environ.get('SIM_NOMENU'))
 STACKS=set()
+BANKER_MENU,BOX=cv2.imread(ASSETS+'menu_banker.png'),cv2.imread(ASSETS+'collection_box.png')     # the real ones, 4 places filled
+def box_place(i): return 23+(i%8)//2*110+(i%2)*44,74+i//8*84     # the top left corner of a place in the window
 def f2_spots(): return game.f2.inventory_spots
 class G(Game):
     script={'routine':'routine','craft':'AIO_Crafting','process':'AIO_Processing','magic':'AIO_Magic'}[MODE]; lost=0.03
@@ -199,6 +205,8 @@ class G(Game):
         if n=='locked': s.inv={0:'chisel'}
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
         s.gone=[]; s.target=None
+        s.bmenu=None; s.box=False; s.ready=set() if 'nothing' in n else {6,8,14,15}; s.pin='collectpin' in n
+        if 'collectbank' in n: s.bank=True
         if END:
             what,at,then=END[1],int(END[2]),END[3]; tab,per={'fletch':(5,27),'two':(2,14),'pie':(10,7),'cook':(3,28)}[what]
             if what=='fletch': s.inv={0:'iknife'}; s.locked=(0,); TABS[5]=['logs']
@@ -259,14 +267,14 @@ class G(Game):
             s.since=s.since+1 if s.logged else 0          # looks at the game since the last login
             if s.since>40: s.logged=s.bank=s.tab=s.dialog=False; s.events=[]; s.selected=None; s.on_logout(); s.st['logged out again']+=1
         if s.gone and not STACK and not ALCH and (not s.bank or 'now' in END): s.move_up()
-    def on_logout(s): s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.equip=False; s.busy=0; s.tabsel=1 if OTHER else s.tabsel
+    def on_logout(s): s.bmenu=None; s.box=False; s.menu=None; s.job+=1; s.rmenu=None; s.last=1; s.spell=False; s.magic=False; s.equip=False; s.busy=0; s.tabsel=1 if OTHER else s.tabsel
     def spots(s):
         if 'bankgone' in SCEN and clock[0]-T0>1200: return []
         if ALCH and s.away: return [('bank','PINK',260,520,310,570)] if s.near else []
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
-    def paint_key(s): return (tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,ALCH and s.equip,s.stock['rune']>0,s.note,s.keep,(s.worn,tuple(TABS[10]),tuple(s.stock.values())) if ALCH else 0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
+    def paint_key(s): return (s.bmenu,s.box,len(s.ready),tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,ALCH and s.equip,s.stock['rune']>0,s.note,s.keep,(s.worn,tuple(TABS[10]),tuple(s.stock.values())) if ALCH else 0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
     def frame(s):
         if ALCH and s.tab: s.equip=False
         fresh=(len(s.cache)); d=super().frame()
@@ -305,12 +313,44 @@ class G(Game):
                 for i,k in enumerate(TABS.get(s.tabsel,[])):
                     n=s.stock[k]; x1,_,y1,_=game.f2.bank_spots[i]; q=(str(n),(0,255,255)) if n<10**5 else (f'{n//1000}K',(255,255,255)) if n<10**7 else (f'{n//10**6}M',(128,255,0))
                     if n!=1: s.stack(d,q[0],x1-4,y1-5,q[1] if n else (26,160,165))
+        if s.logged and not s.bank:
+            if s.box:
+                q=BOX.copy(); e=box_place(0); empty=BOX[e[1]:e[1]+34,e[0]:e[0]+38].copy()
+                for i in {6,8,14,15}-s.ready: x,y=box_place(i); q[y:y+34,x:x+38]=empty
+                d[213:213+q.shape[0],80:80+q.shape[1]]=q
+            if s.bmenu: x,y=s.bmenu; d[y:y+BANKER_MENU.shape[0],x:x+BANKER_MENU.shape[1]]=BANKER_MENU
         return d
     def stack(s,d,txt,x,y,bgr):
         for c in txt:
             g=np.array([[p=='#' for p in r] for r in s.fonts['stack'][c]]); h,w=g.shape; d[y+1:y+1+h,x+1:x+1+w][g]=1; d[y:y+h,x:x+w][g]=bgr; x+=w+1+(c in '0789')
+    def collect_click(s):
+        """A click while the banker's menu or the Collection Box is open. True: it did nothing else."""
+        x,y=s.pos
+        if s.bmenu:
+            a,b=s.bmenu; s.bmenu=None
+            if not(a<=x<=a+108 and 48<=y-b<=61): s.bad['wrong line in the banker menu']+=1; return True
+            s.maybe_kick()
+            if not s.logged: return True
+            if s.rng.random()<s.lost: s.st['lost clicks']+=1; return True
+            if 'nowindow' in SCEN: return True
+            s.after(2,lambda:setattr(s,'pinned' if s.pin else 'box',True)); return True
+        if s.box and 80<=x<=539 and 213<=y<=459:
+            if not(315<=x<=398 and 426<=y<=443): s.bad['clicked beside the Bank button']+=1; return True
+            s.maybe_kick()
+            if not s.logged: return True
+            if s.rng.random()<s.lost: s.st['lost clicks']+=1; return True
+            s.st['collect clicks']+=1
+            def done():
+                if s.box: n=len(s.ready); s.ready={14} if 'full' in SCEN else set(); s.st['collected']+=n-len(s.ready)
+            s.after(.6,done); return True
+        if s.box: s.bad['clicked with the Collection Box open']+=1
+    pinned=False
+    def press(s,k,**_):
+        if s.box and k=='escape' and s.logged: s.tick(); s.box=False; return
+        super().press(k)
     def click(s):
         s.tick()
+        if s.logged and (s.bmenu or s.box) and s.collect_click(): return
         if s.logged and s.magic and not s.bank and s.pos[0]>=612 and s.pos[1]>=466:
             x,y=s.pos
             if ALCH:
@@ -372,7 +412,7 @@ class G(Game):
         s.dialog=False; s.job+=1; s.menu=None; j=s.job; sel=s.selected; s.selected=None
         def arrive():
             if s.job!=j: return
-            if n=='bank': s.bank=True; s.st['walked back by itself']+=ALCH and s.away; s.away=False
+            if n=='bank': s.kick=0 if 'collectkick' in SCEN else s.kick; s.bank=True; s.st['walked back by itself']+=ALCH and s.away; s.away=False
             elif 'inv' in SCEN and s.inv.get(sel)!='raw': s.bad['nothing raw used on the fire']+=sel is not None
             elif 'raw' in s.inv.values(): s.menu=('raw',)
             elif 'raw2' in s.inv.values(): s.menu=('raw2',)
@@ -409,6 +449,9 @@ class G(Game):
             if {a,k}=={p,q}: s.menu=(p,q)
         s.selected=None
     def move_off(s):
+        if s.bmenu:
+            x,y=s.bmenu
+            if not(x-10<=s.pos[0]<=x+118 and y-15<=s.pos[1]<=y+120): s.bmenu=None
         if s.rmenu:
             _,x,y=s.rmenu
             if not(x-10<=s.pos[0]<=x+132 and y-15<=s.pos[1]<=y+165): s.rmenu=None
@@ -508,6 +551,11 @@ if WATCH:
             print('STOP',reason,'| picture',stop and len(stop['picture'])*3//4)
     run_report.start=lambda run_id,script,account,online,progress: Rep(progress)
 def right():
+    if MODE=='routine' and g.logged and not g.bank and not g.box and any(n=='bank' and g.inside((a,c,b,d),2) for n,_,a,b,c,d in g.spots()):
+        if g.rng.random()<g.lost: return
+        g.st['banker menus']+=1
+        if 'nomenu' not in SCEN: g.bmenu=(int(g.pos[0])-54,int(g.pos[1])+5)
+        return
     if not (g.bank and g.logged): g.bad['right click elsewhere']+=1; return
     if g.rng.random()<g.lost: return
     for i,q in enumerate(g.f2.inventory_spots):
@@ -541,6 +589,18 @@ if 'tele' in SCEN:
     def run_path(*a,**k): g.f2.pyautogui.confirm=confirm; return _run1(*a,**k)
     runpy.run_path=run_path
 T0=game.clock[0]; g.since=0
+if 'collectpin' in SCEN:
+    def enter_pin(): g.st['pins typed']+=g.pinned; g.pinned=g.pin=False; game.clock[0]+=3; return True
+    g.f2.bank_pin_screen=lambda:g.pinned; g.f2.enter_bank_pin=enter_pin
+if 'collecterror' in SCEN:
+    _run2=runpy.run_path
+    def run_path(*a,**k):
+        import ge_collect
+        def items_waiting(title): raise ValueError('a mistake in the script')
+        ge_collect.items_waiting=items_waiting; return _run2(*a,**k)
+    runpy.run_path=run_path
+if 'collectkick' in SCEN:                       # until the bank opens
+    g.kick=.5
 if 'boom' in SCEN:
     import fruit_activity
     def trip(*a): raise ValueError('a mistake in the script')
