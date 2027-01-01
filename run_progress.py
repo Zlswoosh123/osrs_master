@@ -82,7 +82,7 @@ class Progress:
                 self.supplies[slot][3] += 1
                 if self.supplies[slot][3] > self.MAX_UNREAD:
                     del self.supplies[slot]
-        self.slots = len(counts)
+        self.slots = len(per_slot)                  # not all are looked at every time
         self.ran_out = not taken
 
     def snapshot(self, real_seconds_left=None):

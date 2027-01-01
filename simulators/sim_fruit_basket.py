@@ -5,12 +5,13 @@ placeholders) nobaskets (runs out of those) | total (120 baskets) | locked
 (items in slots 0 and 5) | leftover (items in the inventory at the start) | xwrong (X was on another
 amount and setting it goes wrong once) | elsewhere (a full basket lands in the first free slot, not
 where the empty one was) | nofill (a click does nothing) | swapped (wrong bank slots set: no baskets)
-| laggy (a second click within a tick is lost) | tile (the safety tile is gone after 10 minutes)"""
+| laggy (a second click within a tick is lost) | tile (the safety tile is gone after 10 minutes)
+| tab (fruit in Tab 3, the bank opens on the main tab, also after each of the logouts) | pointer (the hand stays on the basket)"""
 import sys; from game import *
 FRUIT={'apples':('Cooking_apple','Apples_5'),'banana':('Banana','Apples_5'),'strawberry':('Strawberry','Apples_5'),'tomato':('Tomato','Apples_5')}
 class G(Game):
     script='fruit_basket'
-    settings=dict(fruit_slot=0,basket_slot=1,keep_slots=[],safety_color=None,ge_color=None,afk_every=(1,5),afk_length=(8,75),
+    settings=dict(bank_tab=None,fruit_slot=0,basket_slot=1,keep_slots=[],safety_color=None,ge_color=None,afk_every=(1,5),afk_length=(8,75),
         short_break_every=(3,9),short_break_length=(25,180),long_break_every=(30,70),long_break_length=(6,13))
     def setup(s):
         s.settings=dict(s.settings); f,full=FRUIT.get(s.scen,('Orange','Oranges_5'))
@@ -23,13 +24,20 @@ class G(Game):
         if s.scen=='tile': s.settings['safety_color']='GREEN'
         if s.scen=='locked': s.locked=(0,5); s.inv={0:'tool',5:'tool'}; s.settings['keep_slots']=[0,5]
         if s.scen=='leftover': s.inv={0:'fruit',1:'fruit',4:'basket',9:'full'}
-        if s.scen=='logout': s.kick=float(os.environ.get('KICK','0.004'))
+        s.fruit_tab=1; s.tabsel=1
+        if s.scen=='tab': s.settings['bank_tab']=s.fruit_tab=4
+        if s.scen=='pointer': s.f2.drift_toward_color=lambda *a,**k: False
+        if s.scen in('logout','tab'): s.kick=float(os.environ.get('KICK','0.004'))
         s.xamt=14; s.bank=True; s.last=0; s.wrongx=s.scen=='xwrong'
-    def on_logout(s): s.tick()
+    def on_logout(s): s.tick(); s.tabsel=1
+    def click(s):
+        if s.logged and s.bank and 70<=s.pos[1]<=100 and 74<=s.pos[0]<=514: s.tabsel=int(s.pos[0]-74)//40; s.st['tab clicks']+=1; return
+        super().click()
     def spots(s): return [('bank','PINK',250,300,290,350)]+([('tile','GREEN',330,420,370,460)] if s.scen=='tile' and clock[0]-s.t0<600 else [])
     def on_spot(s,n): s.after(s.rng.uniform(.3,1.2),lambda:setattr(s,'bank',True))
     def on_floor(s): s.st['missed the banker']+=1        # on purpose, now and then (open_bank)
     def on_bank_slot(s,i):
+        if s.tabsel!=s.fruit_tab: s.bad['withdrew from the wrong tab']+=1; return
         if i>=len(s.stock): return
         k,n=s.stock[i]
         if s.wrongx and s.xamt==20: s.xamt=10; s.wrongx=False
@@ -39,7 +47,7 @@ class G(Game):
         if not n and s.scen!='fewplace': del s.stock[i]
     took=0
     def on_deposit(s):
-        s.st['deposited full']+=sum(k=='full' for k in s.inv.values()); left=sum(k=='fruit' for k in s.inv.values())
+        s.st['deposits']+=1; s.st['deposited full']+=sum(k=='full' for k in s.inv.values()); left=sum(k=='fruit' for k in s.inv.values())
         if left: s.st['deposits with fruit']+=1
         for k in s.inv.values():
             for x in s.stock:
@@ -63,7 +71,10 @@ class G(Game):
             else: s.inv[i]='full'
             s.st['filled']+=1
         s.after(s.rng.uniform(.05,.65),fill)
-g=G(int(sys.argv[2]),sys.argv[1] if sys.argv[1]!='normal' else '',float(sys.argv[3])); g.go()
+g=G(int(sys.argv[2]),sys.argv[1] if sys.argv[1]!='normal' else '',float(sys.argv[3]))
+_rp=runpy.run_path
+def _run(*a,**k): g.f2.bank_selected_tab=lambda:g.tabsel; return _rp(*a,**k)     # after go() has put in its own
+runpy.run_path=_run; g.go()
 import csv,glob
 rows=list(csv.DictReader(open(glob.glob('logs/fruit_basket_*.csv')[0]))); tot=collections.Counter()
 for r in rows:

@@ -3,7 +3,7 @@ import os
 
 import settings_form
 from settings_form import Choice, Text, count_or_blank, run_section, slots, whole
-from ui_common import LAST_BANK_SLOT, parse_minutes_range
+from ui_common import BANK_TABS, LAST_BANK_SLOT, parse_minutes_range
 
 PRESETS_FILE = os.path.join(settings_form.HERE, 'fruit_basket_presets.json')
 COLORS = ['(none)', 'GREEN', 'BLUE', 'RED', 'YELLOW', 'TEAL', 'ORANGE', 'PURPLE']      # the banker is PINK
@@ -16,6 +16,7 @@ def check(s):
         raise ValueError('At most 4 locked slots: 20 fruit and 4 baskets need the other 24.')
     if (s['afk_every'] is None) != (s['afk_length'] is None):
         raise ValueError('Fill in both AFK boxes, or leave both blank to turn them off.')
+    s['bank_tab'] = BANK_TABS.index(s['bank_tab']) + 1 if s['bank_tab'] in BANK_TABS else None
     for key in ('safety_color', 'ge_color'):
         if s[key] == '(none)':
             s[key] = None
@@ -25,6 +26,7 @@ def check(s):
 
 SECTIONS = [
     ('Each trip', [
+        Choice('bank_tab', 'Bank tab with the fruit and the baskets:', '', BANK_TABS),
         Text('fruit_slot', 'Bank slot with the fruit (0-47):', '0', whole('Bank slot with the fruit', 0, LAST_BANK_SLOT)),
         Text('basket_slot', 'Bank slot with the empty baskets (0-47):', '1', whole('Bank slot with the baskets', 0, LAST_BANK_SLOT)),
         Text('keep_slots', 'Locked slots, never deposited (blank = none):', '', slots('Locked slots')),
@@ -58,6 +60,13 @@ def parse_values(values):
     return settings_form.read_values(SECTIONS, values, check)
 
 
+def check_asked(s):
+    check(s)
+    if s['bank_tab'] is None and not os.environ.get('OSRS_PRESET'):     # presets can be from before this
+        raise ValueError('Pick the bank tab with the fruit and the baskets.')
+
+
 def ask():
     """Show the settings window (or use the rotation's preset) and return the settings."""
-    return settings_form.ask('Fruit Basket Settings', os.path.basename(PRESETS_FILE), SECTIONS, check, OWN_DEFAULTS)
+    return settings_form.ask('Fruit Basket Settings', os.path.basename(PRESETS_FILE), SECTIONS,
+                             check_asked, OWN_DEFAULTS)

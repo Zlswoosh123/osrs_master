@@ -1,15 +1,15 @@
 """Fill baskets with fruit to sell: oranges, cooking apples, bananas, strawberries or tomatoes
-(members, no skill needed). 5 fruit and 1 basket make 1 full basket, 4 of them per trip.
+(members, no skill needed). 5 fruit and 1 basket make 1 full basket, 8 of them per trip.
 
 Before you press Start:
-  - bank open on the tab with the fruit and the empty baskets, both unnoted, in the bank slots you set
-    (0-7 = first row, 8-15 = second...)
+  - next to the bank. The fruit and the empty baskets are in the bank tab and the bank slots you set
+    (0-7 = first row, 8-15 = second...). It opens the bank and that tab by itself
   - banker highlighted pink
   - "Fill" is the left-click option of an empty basket (it is, unless you swapped it)
 The script sets Withdraw-X to 20 by itself.
 
-Each trip: withdraw 20 fruit, then baskets, which fill up the inventory. Click 4 baskets, check that the
-fruit is gone, deposit everything. It ends when the fruit or the baskets run out.
+Each trip: withdraw 20 fruit, then 8 baskets, which fill up the inventory. Click 4 baskets, check that the
+fruit is gone, withdraw 20 more fruit, click the other 4 baskets, deposit everything. It ends when the fruit or the baskets run out.
 
 It is all clicking, so it does nothing more often than the other scripts: AFK moments on their own
 timer, anywhere in a trip, on top of short breaks, long breaks and lapses in attention.
@@ -35,6 +35,11 @@ def step():
         return str(stop)
 
 
+def begin():
+    if s['bank_tab']:               # None: a preset from before this was asked for, stay on the open tab
+        f2.use_bank_tab(s['bank_tab'])
+
+
 def rest(breaks):
     """The trips take the breaks themselves, at different places. The seconds of the long ones."""
     work.breaks = breaks
@@ -42,7 +47,7 @@ def rest(breaks):
 
 
 if __name__ == "__main__":
-    b.run('fruit_basket', s, step, fresh=work.afk.plan, goal=s['total'], rest=rest,
+    b.run('fruit_basket', s, step, begin=begin, fresh=work.afk.plan, goal=s['total'], rest=rest,
           totals=lambda: [(work.made, 'baskets filled')],
           finished=lambda: 'all baskets done' if s['total'] and work.made >= s['total'] else None,
-          about=f"Fruit from bank slot {s['fruit_slot']}, baskets from bank slot {s['basket_slot']}")
+          about=f"Bank tab: {f2.bank_tab_name(s['bank_tab']) if s['bank_tab'] else 'the open one'}. Fruit from bank slot {s['fruit_slot']}, baskets from bank slot {s['basket_slot']}")
