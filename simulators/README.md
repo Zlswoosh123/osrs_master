@@ -16,6 +16,8 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_routine.py` | `AIO_Crafting`, `AIO_Processing`, `AIO_Magic` from the bank, `routine` (with herb cleaning and alching) | `craft`, `process`, `magic` or `routine`, scenario, seed, hours |
 | `sim_gather.py` | `AIO_Gathering`, fishing in `routine` | `gather` or `routine`, scenario, seed, hours |
 | `sim_combat.py` | `AIO_Combat` (slow: use 0.25 hours) | scenario, seed, hours |
+| `sim_agility.py` | `AIO_Agility` on a map of the real courses | course (as in `agility_courses.py`), `normal`, `falls`, `marks`, `far`, `logout` or `notiles`, seed, hours (use 0.05), pixels per tile. `SIM_TRACE=1` prints every click |
+| `sim_agility_views.py` | from where on a course the next obstacle or its path can't be seen | course, pixels per tile |
 | `sim_gem_crab.py` | `gem_crab` | `normal`, `hit`, `food`, `hurt`, `tinyfood`, `blind`, `logout`, `trees` or `stuck` (the way out is blocked), seed, hours. `SIM_END_RUN=900` ends it mid-fight |
 | `sim_alch.py` | `AIO_Magic` without the bank | scenario, `"High alch"` or `"Low alch"`, seed, items |
 | `sim_degrime.py` | `herb_clean`, both ways of cleaning | scenario, seed, hours |

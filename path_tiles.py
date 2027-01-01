@@ -30,6 +30,7 @@ ROUTE_COLORS = {'teal': (120, 255, 255), 'orange': (255, 180, 100)}
 GAME_VIEW = (0, 40, 600, 610)           # left, top, right, bottom on the screen
 MAX_ODD = 3             # pixels around a digit that may be off (a tile's outline crossing it)
 BESIDE = 4              # columns next to a number that must be empty: ink there can be a digit it missed
+TINT = 0.2              # how strongly a highlight's filling covers what is under it
 MIN_TILE = 14           # a marked tile is at least this wide and high
 MAX_PICTURES = 8        # of tiles it couldn't read, per run
 
@@ -37,7 +38,9 @@ Label = collections.namedtuple('Label', 'number x y')      # x, y: the middle of
 
 
 def ink_of(view, color):
-    return (np.abs(view.astype(int) - np.array(color)) <= 3).all(axis=2)
+    color = np.array(color, float)
+    low, high = np.clip(np.ceil(color - 3), 0, 255), np.clip(np.floor(color + 3), 0, 255)
+    return cv2.inRange(np.ascontiguousarray(view), low, high) > 0
 
 
 def _count(mask, pattern):
@@ -46,7 +49,21 @@ def _count(mask, pattern):
 
 
 def _digits(ink, black):
-    """[(x, y, width, digit)] for every digit found, best ones first where two overlap."""
+    """[(x, y, width, digit)] for every digit found. Looks at one marked spot at a time, as most of
+    the screen has no ink at all."""
+    found = []
+    spots = cv2.dilate(ink.astype(np.uint8), np.ones((5, 9), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(spots, connectivity=8)
+    for left, top, w, h, _ in stats[1:n]:
+        if w < 12 or h < 12:                                   # smaller than a digit with that margin
+            continue
+        part = np.s_[top:top + h, left:left + w]
+        found += [(left + x, top + y, width, digit) for x, y, width, digit in _digits_in(ink[part], black[part])]
+    return sorted(set(found))                                  # a tile's outline and the number in it can be two spots
+
+
+def _digits_in(ink, black):
+    """The same for one spot, best ones first where two overlap."""
     found = []
     ink, black = np.pad(ink, 1), np.pad(black, 1)
     for digit in '0123456789':
@@ -62,14 +79,19 @@ def _digits(ink, black):
     return taken
 
 
-def read_numbers(view, color, corner=GAME_VIEW[:2]):
+def read_numbers(view, color, corner=GAME_VIEW[:2], tints=()):
     """The numbers written in this color, [Label], lowest first. view: RGB array of the game view.
-    A number that is partly covered is left out, never guessed."""
-    ink = ink_of(view, color)
+    A number that is partly covered is left out, never guessed. tints: colors of highlights that can
+    lie over a number, filled in for a fifth, as RuneLite's Agility plugin does."""
+    ink, black = ink_of(view, color), cv2.inRange(np.ascontiguousarray(view), (0, 0, 0), (11, 11, 11)) > 0
+    for tint in tints:
+        over = np.array(tint) * TINT
+        ink |= ink_of(view, np.array(color) * (1 - TINT) + over)
+        black |= ink_of(view, over)
     if not ink.any():
         return []
     rows = collections.defaultdict(list)
-    for x, y, width, digit in _digits(ink, (view < 12).all(axis=2)):
+    for x, y, width, digit in _digits(ink, black):
         rows[y].append((x, width, digit))
     labels = []
     for y, digits in rows.items():

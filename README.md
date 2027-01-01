@@ -34,6 +34,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `AIO_Processing.py` | Use a range, furnace, anvil... near a bank |
 | `AIO_Gathering.py` | Woodcutting, mining, fishing. Full inventory: drop, bank or process |
 | `AIO_Combat.py` | Fight tagged monsters, eat, follow their health in RuneLite's box |
+| `AIO_Agility.py` | Agility laps: 16 courses, among them every rooftop, Prifddinas, Ape Atoll and Gnome Stronghold |
 | `gem_crab.py` | Fight the Gemstone Crab through the caves, with a special attack weapon swap |
 | `herb_clean.py` | Clean herbs with the Degrime spell, or by clicking them |
 | `fruit_basket.py` | Fill baskets with oranges, apples or other fruit to sell |
@@ -77,6 +78,7 @@ before it as `....bak`.
 | `python calibrate_gaps.py` | Measure where the inventory and bank slots are |
 | `python camera_test.py 18`, `python wheel_test.py` | Camera zoom, and which mouse wheel method works on this VM |
 | `python name_reader.py`, `bank_counts.py`, `combat_vision.py`, `path_tiles.py` | Show what the scripts read on the screen |
+| `python agility_courses.py` | Agility: list the courses. `tiles COURSE` copies its numbered tiles for RuneLite, `look COURSE` shows what the script sees |
 | `python record_me.py`, `python analyze_recording.py` | Record how you move the mouse and compare |
 | `python run_report.py test` | Can this VM reach the dashboard? |
 

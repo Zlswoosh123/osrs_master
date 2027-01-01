@@ -68,6 +68,7 @@ SCRIPTS = {                             # script -> its presets file
     'AIO_Magic.py': 'alch_presets.json',
     'routine.py': 'routine_presets.json',
     'AIO_Combat.py': 'combat_presets.json',
+    'AIO_Agility.py': 'agility_presets.json',
     'gem_crab.py': 'gem_crab_presets.json',
     'fruit_basket.py': 'fruit_basket_presets.json',
 }
