@@ -5,7 +5,8 @@ somebody else) | changed (your main changes the offer after it accepted) | decli
 the first time) | missing (one item isn't in the bank) | nothing (none of them is) | cancel (Cancel on the
 dashboard while it waits) | never (your main doesn't come) | locked (a tool in a locked slot) | hop |
 blind (the second screen looks like nothing it knows) | crowd (your main's name inside a longer one on
-the second screen)"""
+the second screen) | late (Accept on the second screen also takes a few seconds). Accept on the first screen
+always does, after every change of the offer."""
 import json, os, sys
 scen=sys.argv[1]
 ITEMS_ASKED={'receive':[],'missing':[('Coal',None),('Dragon bones',50)],'nothing':[('Dragon bones',50)]}.get(scen,[('Coal',None),('Coins',1500000),('Raw monkfish',250),('Strawberries(5)',10)])
@@ -25,7 +26,7 @@ class G(Game):
         s.inv={3:'Junk',4:'Junk'}; s.locked=(0,) if scen=='locked' else ()
         if s.locked: s.inv[0]='tool'
         s.search=None; s.note=s.keep=False; s.menu=None; s.ask=None; s.amount=''; s.typed=''; s.chat=[]; s.t=None; s.given={}; s.tries=0; s.said=[]; s.world=301; s.banked=collections.Counter()
-        s.win=cv2.imread(ASSETS+'trade_window.png'); s.second=cv2.imread(ASSETS+'trade_second.png'); s.taken=collections.Counter()
+        s.win=cv2.imread(ASSETS+'trade_window.png'); s.second=cv2.imread(ASSETS+'trade_second.png'); s.check=cv2.imread(ASSETS+'trade_check_offer.png'); s.taken=collections.Counter()
         s.arrive=clock[0]+(1e9 if scen in('never','cancel') else 60)
         s.next_request=s.arrive
     def spots(s):
@@ -42,7 +43,7 @@ class G(Game):
             out+=[(k,127+48*(i%8),y+36*(i//8)) for i,k in enumerate(here)]; y+=36*((len(here)+7)//8)
         return out,lines
     def at_item(s): return next((k for k,x,y in s.layout()[0] if s.inside((x,x+25,y,y+21),5)),None)
-    def paint_key(s): return (s.search,s.note,s.keep,str(s.menu),s.ask,s.typed,tuple(s.chat),str(s.t),tuple(s.stock.items()))
+    def paint_key(s): return (s.search,s.note,s.keep,str(s.menu),s.soon(),s.ask,s.typed,tuple(s.chat),str(s.t),tuple(s.stock.items()))
     def frame(s):
         d=super().frame()
         if not s.logged: return d
@@ -67,8 +68,10 @@ class G(Game):
                 d[184:495,55:560]=s.win[184:495,55:560]; d[192:214,70:525]=d[192:214,69:70]
                 e=ink(d,'Trading with: ','bold',200,196,(31,152,255)); ink(d,t['with'],'bold',e+4,196,(31,152,255))
                 d[745:820,590:822]=s.win[745:820,590:822]
+                if s.soon(): d[334:379,266:352]=s.check
             else:
                 d[184:488,64:554]=s.second
+                if s.soon(): d[457:483,239:306]=(50,60,70)
                 if scen=='blind': d[440:488,200:400]=(50,60,70)
                 name={'switch':'Main-Man 21','crowd':'x'+MAIN}.get(scen,t['with'])
                 ink(d,name,'bold',115,469,(255,255,0)); ink(d,'Waiting for other player...' if t['me'] else 'Other player has accepted.' if t['he'] else 'Are you sure you want to make this trade','plain',232,192,(255,255,0))
@@ -81,6 +84,7 @@ class G(Game):
                 e=ink(d,a,'bold',x+3,y+18+15*i,(0,255,255) if hot else (255,255,255)) if a else x
                 if b: ink(d,b,'bold',e+4,y+18+15*i,(64,144,255))
         return d
+    def soon(s): return bool(s.t and clock[0]<s.t['ready'])
     def tick(s):
         super().tick()
         if s.menu and not (s.menu[0]-10<=s.pos[0]<=s.menu[0]+s.menu[2]+10 and s.menu[1]-10<=s.pos[1]<=s.menu[1]+29+15*len(s.menu[3])): s.menu=None
@@ -89,13 +93,13 @@ class G(Game):
     cancel=False
     def say(s,text,color=(0,0,0)): s.chat.append((text,color))
     def open_trade(s,who):
-        s.bank=False; s.t=dict(screen=1,me=False,he=False,**{'with':who}); s.tries+=1; s.offer=[]; s.st['trades opened']+=1; n=s.tries
+        s.bank=False; s.t=dict(screen=1,ready=0,me=False,he=False,**{'with':who}); s.tries+=1; s.offer=[]; s.st['trades opened']+=1; n=s.tries
         s.after(s.rng.uniform(6,20),lambda:s.main_does(n))
     def main_does(s,n):
         if not s.t or n!=s.tries: return
         if scen=='declined' and n==1: s.t=None; s.give_back(); s.say('Other player declined trade.'); return
         if scen=='changed' and not s.st['changed']:
-            s.st['changed']+=1; s.t['me']=False; s.after(12,lambda:s.main_does(n)); return
+            s.st['changed']+=1; s.t['me']=False; s.t['ready']=clock[0]+s.rng.uniform(3,5); s.after(12,lambda:s.main_does(n)); return
         s.t['he']=True; s.forward()
     def give_back(s):
         for i,k in s.offer: s.inv[i]=k
@@ -104,7 +108,7 @@ class G(Game):
         t=s.t
         if not(t['me'] and t['he']): return
         if t['screen']==1:
-            t.update(screen=2,me=False,he=False); n=s.tries; s.after(s.rng.uniform(5,15),lambda:s.main_does(n)); return
+            t.update(screen=2,ready=clock[0]+s.rng.uniform(3,5) if scen=='late' else 0,me=False,he=False); n=s.tries; s.after(s.rng.uniform(5,15),lambda:s.main_does(n)); return
         s.t=None; s.say('Accepted trade.'); s.st['trades done']+=1
         for i,k in s.offer: s.given[k]=s.taken[k]
         s.offer=[]
@@ -143,7 +147,9 @@ class G(Game):
         if s.t:
             t=s.t; b=(266,348,335,377,408,450) if t['screen']==1 else (241,304,459,481,459,481)
             dx=(b[0],b[1]) if t['screen']==1 else (311,374)
+            if s.pos[1]>650 and s.pos[0]<520: s.bad['clicked the chat during a trade']+=1; s.t=None; s.give_back(); return
             if s.inside((b[0],b[1],b[2],b[3])):
+                if s.soon(): s.bad['accept too early']+=1; return
                 s.st['accept']+=1
                 if t['with']!=MAIN or t['screen']==2 and scen in('switch','crowd'): s.bad['accepted the wrong person']+=1
                 t['me']=True; s.forward()
@@ -151,7 +157,7 @@ class G(Game):
             return
         if not s.bank and s.logged:
             for i,(text,_) in enumerate(s.chat[-7:]):
-                if 655+14*i<=s.pos[1]<669+14*i and 'wishes' in text and s.pos[0]<400: s.chat.pop(len(s.chat)-len(s.chat[-7:])+i); return s.open_trade(text[:-len(' wishes to trade with you.')])
+                if 655+14*i<=s.pos[1]<669+14*i and 'wishes' in text and s.pos[0]<400: return s.open_trade(text[:-len(' wishes to trade with you.')])        # the line stays, as in the game
         super().click()
     def choose(s,option,name):
         kind,what=s.on
@@ -161,7 +167,7 @@ class G(Game):
             def go():
                 if s.t:
                     for i in [i for i in s.inv if s.inv[i]==k]: s.offer.append((i,s.inv.pop(i)))
-                    s.t['me']=s.t['he']=False if s.t['me'] else s.t['he']
+                    s.t['me']=s.t['he']=False if s.t['me'] else s.t['he']; s.t['ready']=clock[0]+s.rng.uniform(3,5)
             s.after(.5,go)
         elif kind=='bank':
             if option=='Withdraw-All': s.out(what,s.stock[what])

@@ -34,6 +34,7 @@ SAME_ITEM = 60                           # mean squared colour difference below 
 CLIENT_AREA = (0, 0, 865, 830)           # screen (left, top, right, bottom)
 DECLINE_IMAGE = 'trade_decline.png'      # the Decline button
 ACCEPT_IMAGE = 'trade_accept.png'        # the Accept button, straight above it
+FRAME = 8                                # rows of its frame at the top and bottom, clear of the text
 ACCEPT_ABOVE = 73                        # how far above, at interface size 1.0
 TABS_IMAGE = 'trade_side_tabs.png'       # the blank tabs under the inventory during a trade
 OFFER_ALL_IMAGE = 'menu_offer_all.png'   # the "Offer-All" menu text, as menu_text() sees it
@@ -74,7 +75,8 @@ def best_match(picture, template, scales):
 
 
 def trade_open():
-    """The first trade screen is showing: the Decline button with Accept straight above it.
+    """The first trade screen is showing: the Decline button with the frame of Accept straight
+    above it. Only its frame, because it reads "Check offer! 3..." for 3 seconds after a change.
     Only the buttons are checked, because the headings change during a trade ("You offer:"
     becomes "Your offer:" once something is offered)."""
     gray = cv2.cvtColor(client_shot(), cv2.COLOR_RGB2GRAY)
@@ -87,9 +89,10 @@ def trade_open():
         return False
     accept = image(ACCEPT_IMAGE)
     h, w = accept.shape
-    there = gray[int(top) - 4:int(top + h * scale) + 6, x - 4:int(x + w * scale) + 6]
-    if best_match(there, accept, [scale])[0] < 0.8:
-        return False
+    for first in (0, h - FRAME):
+        there = gray[int(top + first * scale) - 4:int(top + (first + FRAME) * scale) + 6, x - 4:int(x + w * scale) + 6]
+        if best_match(there, accept[first:first + FRAME], [scale])[0] < 0.85:
+            return False
     screen['scale'] = scale
     return True
 

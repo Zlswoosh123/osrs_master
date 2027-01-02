@@ -322,10 +322,18 @@ def wait_for_trade(job, until):
     f2.clear_view()
     trade_all.screen['scale'] = 1               # the VMs draw the game at its normal size
     clicked = asked = 0
+    closed = time.time()                        # when no trade was open last
     while time.time() < until:
         job.check()
         if trade_all.trade_open():
             return True
+        if second_open():                       # a click in the chat would close it
+            time.sleep(0.5)
+            if time.time() - closed > 15:
+                f2.say('A trade is open that it did not follow - declining')
+                decline()
+            continue
+        closed = time.time()
         if not f2.in_game() and f2.ensure_logged_in(look_at_skills=False):
             raise Failed('logged out while waiting, and could not log in again')
         box = request_from(job.partner)
@@ -366,8 +374,9 @@ def names(ink, name, fonts=('plain', 'bold')):
 
 
 def second_open():
-    """The "are you sure" screen: both buttons, but not where the first screen has them."""
-    return len(buttons()) == 2 and not trade_all.trade_open()
+    """The "are you sure" screen: Decline, but not where the first screen has it. Accept may still be
+    counting down."""
+    return 'Decline' in buttons() and not trade_all.trade_open()
 
 
 def traded_account(partner):
@@ -445,9 +454,9 @@ def first_screen(job, slots, keep):
             offered = True
             continue                            # look at the name again before accepting
         job.tell(f'Trade open with {name}: check it on your main and accept')
-        # a change on either side takes an Accept back, so press it again then
-        if time.time() - accepted > 3 and not says('Waiting for'):
-            press('Accept')
+        # a change on either side takes an Accept back, so press it again then. The button reads
+        # "Check offer! 3..." first, so there is nothing to press for 3 seconds
+        if time.time() - accepted > 3 and not says('Waiting for') and press('Accept'):
             accepted = time.time()
         time.sleep(random.uniform(0.3, 0.5))
     decline()
@@ -466,8 +475,7 @@ def second_screen(job, name):
         ink = game_text.bright(look(TRADE_AREA))
         if names(ink, job.partner) or names(ink, name):
             unread_since = time.time()
-            if time.time() - accepted > 4 and not says('Waiting for'):
-                press('Accept')
+            if time.time() - accepted > 4 and not says('Waiting for') and press('Accept'):
                 accepted = time.time()
         elif time.time() - unread_since > 8:
             path = f2._save_unknown_screen('trade_second')
