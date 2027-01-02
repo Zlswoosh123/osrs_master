@@ -236,6 +236,21 @@ def identify(names):
     return mapping
 
 
+def window_of(name):
+    """The client of an account that `setup` never saw on this VM: reads the name on each Play Now screen.
+    None if it isn't open here. Call it after identify(), which logs every client out."""
+    import functions2 as f2
+    windows = runelite_windows()
+    for h in windows:
+        bring_to_front(h, windows)
+        if to_login_screen(h) != 'login':
+            continue
+        read = f2.read_account_name('login')
+        if read and run_report.name_key(read) == run_report.name_key(name):
+            return h
+    return None
+
+
 # ------------------------------------------------------------------ setup
 def choose(prompt, options):
     for i, option in enumerate(options, 1):
@@ -1007,11 +1022,11 @@ def run():
         rotation_log('trade_start', name, asked['partner'])
         doing('trading', account=name)
         # an account you were moving may be logged in: this logs every client out
-        windows = identify(list(dict.fromkeys(known_accounts(read_config() or config) + [name])))
-        hwnd = windows.get(name)
+        windows = identify(known_accounts(read_config() or config))
+        hwnd = windows.get(name) or window_of(name)  # any account with its client open here will do
         if not hwnd:
             say(f'No client found for {name} - no trade')
-            run_report.trade_over(LINK.config, asked, f'no RuneLite window of {name} found on this VM')
+            run_report.trade_over(LINK.config, asked, f'no RuneLite window of {name} is open on this VM: open it there from the Jagex launcher')
             doing('between')
             return True
         bring_to_front(hwnd, runelite_windows())
@@ -1080,6 +1095,16 @@ def run():
             while blackout.now() < until and not LINK.changed.is_set():
                 time.sleep(1)
             return True
+        elsewhere = [a for a in ready if run_report.name_key(a['name']) in LINK.busy]
+        if elsewhere:                               # a trade on another VM: logging in here would fail
+            say(f"{', '.join(a['name'] for a in elsewhere)}: trading on another VM just now")
+            ready = [a for a in ready if a not in elsewhere]
+            if not ready:
+                doing('between')
+                until = time.time() + 30
+                while time.time() < until and not LINK.changed.is_set():
+                    time.sleep(1)
+                return True
         there = [a for a in ready if looked.get(a['name'], (0, 0))[1] <= time.time()]
         if not there:                               # only accounts without a window are left
             again = min(looked[a['name']][1] for a in ready)

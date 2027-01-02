@@ -202,6 +202,8 @@ def prepare(job):
     """Empty the inventory and take out what was asked for. Returns (slots that stay, problems)."""
     job.tell('Getting the items out of the bank' if job.items else 'Emptying the inventory')
     if not f2.open_bank():
+        if f2.bank_pin_screen():
+            raise Failed(f'the bank asks for a PIN that this VM does not have: run "python bank_pin.py set {job.account}" on it')
         raise Failed('the bank did not open')
     keep = sorted(set(f2.locked_slots()) & set(f2.occupied_slots()))
     if not f2.deposit_all(keep=keep):
@@ -502,7 +504,7 @@ def pick_client(account):
         elif online:
             others.append(name or 'another account')
     if mine is None:
-        raise Failed(f'no RuneLite window of {account} on this VM')
+        raise Failed(f'no RuneLite window of {account} is open on this VM: open it there from the Jagex launcher')
     if others:
         raise Failed(f'{others[0]} is logged in on this VM - log it out first')
     rotate.bring_to_front(mine, windows)

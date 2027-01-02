@@ -1,7 +1,8 @@
 """End-to-end test of the Trades tab: a real dashboard server (port 8768), the real rotate.py on VM1 and
 the real background program of run_report.py on VM2, with supply_trade.py itself faked (that one is in
 sim_supply_trade.py). About half a minute.
-    python3 sim_trades.py [keep]     keep = leave it all running, for looking at the page"""
+    python3 sim_trades.py [keep]     keep = leave it all running, for looking at the page
+Not at the same time as sim_rotation.py or sim_saved_rotations.py: those stop its scripts."""
 import json, os, shutil, subprocess, sys, time, urllib.request, urllib.error
 from setup_paths import REPO as R, TEMP
 T=TEMP+'/trades'; PY=sys.executable; PORT=8768
@@ -28,11 +29,13 @@ w('vm1/go.py','''
 import sys, subprocess; sys.path.insert(0,'stubs')
 import rotate as r, rotation_link
 rotation_link.EVERY_SECONDS=.4; r.GAP_SECONDS=(.3,.3); r.LOGOUT_WAITS=(0,.2)
-r.runelite_windows=lambda:[1,2]
+r.runelite_windows=lambda:[1,2,3]
 r.identify=lambda n:{'fox':1,'owl':2}
 r.to_login_screen=lambda h:'login'
+class F: CLIENT_HWND=None
+FRONT=[0]; F.read_account_name=staticmethod(lambda where:{1:'fox',2:'owl',3:'Gu est'}[FRONT[0]]); sys.modules['functions2']=F
 r.which_account=lambda n:n[0]
-r.bring_to_front=lambda h,o=():None
+r.bring_to_front=lambda h,o=():FRONT.__setitem__(0,h)
 try: r.run()
 finally: r.doing('stopped'); r.LINK.close()
 ''')
@@ -84,10 +87,15 @@ j=new('fox',items=[]); ok('the next one starts',lambda:tr(j)['state']=='running'
 http('/api/trade/cancel',{'id':j}); ok('cancelled while it waits for your main',lambda:tr(j)['state']=='cancelled' and doing()['what']!='trading')
 i=new('fox',partner='Crash'); ok('a crash is told',lambda:tr(i)['state']=='failed' and 'code 3' in tr(i)['text'])
 i=new('cat'); ok('no window of that account',lambda:tr(i)['state']=='failed' and 'no RuneLite window of cat' in tr(i)['text'])
+i=new('gu_est'); ok('an account this VM was never set up for',lambda:tr(i)['state']=='running' and got('vm1')[-1][1:3]==['1','3']); w('vm1/finish',''); ok('...done',lambda:tr(i)['state']=='done')
+w('vm1/length','6'); ok('fox plays again',lambda:doing()['what']=='playing' and doing()['account']=='fox',20)
+i=new('fox','VM2'); j=new('pig','VM2'); ok('fox plays on VM1: VM2 waits with fox, not with pig',lambda:tr(j)['state']=='running' and tr(i)['state']=='waiting' and doing()['account']=='fox'); w('vm2/finish','')
+ok('then fox trades on VM2',lambda:tr(i)['state']=='running'); w('vm1/length','1'); ok('...and VM1 leaves fox out',lambda:'fox: trading on another VM' in open(T+'/vm1/out.txt').read())
+ok('only owl plays meanwhile',lambda:doing()['account']!='fox',.1); w('vm2/finish',''); ok('fox is back',lambda:doing()['what']=='playing' and doing()['account']=='fox',20); w('vm1/length','2')
 for n in('fox','owl'): http('/api/order',{'vm':'VM1','account':n,'action':'hold','value':True})
 ok('hold',lambda:doing()['what']=='hold'); held=doing()['account']
 i=new('owl'); ok('a trade during a hold',lambda:tr(i)['state']=='running'); w('vm1/finish',''); ok('then the hold again',lambda:tr(i)['state']=='done' and doing()['what']=='hold' and doing()['account']==held)
-i=new('pig','VM2'); ok('a VM without rotation does it alone',lambda:tr(i)['state']=='running'); ok('...knowing it is alone',lambda:got('vm2')[0][1:]==[None,None,'pig'],.1)
+time.sleep(1); i=new('pig','VM2'); ok('a VM without rotation does it alone',lambda:tr(i)['state']=='running'); ok('...knowing it is alone',lambda:got('vm2')[-1][1:]==[None,None,'pig'],.1)
 j=new('pig','VM2'); time.sleep(1); ok('one at a time',lambda:tr(j)['state']=='waiting' and tr(i)['state']=='running',.1)
 w('vm2/finish',''); ok('then the other',lambda:tr(i)['state']=='done' and tr(j)['state']=='running')
 http('/api/trade/cancel',{'id':j}); ok('cancel there',lambda:tr(j)['state']=='cancelled')

@@ -30,6 +30,7 @@ class Link:
         self.seen = set()                   # ids carried out since the start, never done twice
         self.notes = {}                     # account ('' = the rotations themselves) -> why the last change wasn't possible
         self.trade = None                   # asked for on the Trades tab and not started yet
+        self.busy = set()                  # accounts that are trading on another VM (name_key)
         self.trades_seen = set()            # ids started since the start, never done twice
         self.problem = None
         self._wake = threading.Event()
@@ -94,6 +95,7 @@ class Link:
         answer = json.loads(text)
         orders, trade = answer['orders'], answer.get('trade')       # an older dashboard has no trades
         self.trade = trade if trade and trade['id'] not in self.trades_seen else None
+        self.busy = {run_report.name_key(name) for name in answer.get('busy', [])}
         if self.trade:
             self.changed.set()
         for account in {order['account'] for order in orders if order['id'] not in self.seen}:

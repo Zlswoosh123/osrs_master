@@ -687,7 +687,9 @@ def next_trade(vm, rotating):
         if db.execute("SELECT 1 FROM trades WHERE vm = ? AND state = 'running' AND updated > ?",
                       (vm, now - TRADE_QUIET)).fetchone():
             return None
-        row = db.execute("SELECT * FROM trades WHERE vm = ? AND state = 'waiting' ORDER BY id", (vm,)).fetchone()
+        rows = db.execute("SELECT * FROM trades WHERE vm = ? AND state = 'waiting' ORDER BY id", (vm,)).fetchall()
+        playing = accounts_elsewhere(db, vm, now) if rows else set()
+        row = next((r for r in rows if name_key(r['account']) not in playing), None)
         if not row:
             return None
         if not rotating:
@@ -697,6 +699,22 @@ def next_trade(vm, rotating):
                 return None
         return {'id': row['id'], 'account': row['account'], 'partner': row['partner'], 'world': row['world'],
                 'items': json.loads(row['items'])}
+
+
+def accounts_elsewhere(db, vm, now):
+    """Accounts (name_key) in use on another VM than this one: logging in here would fail, or throw them out."""
+    out = {name_key(r['picked_account'] or r['account'] or '') for r in db.execute(
+        'SELECT * FROM runs WHERE vm != ? AND ended IS NULL AND as_of > ?', (vm, now - QUIET_AFTER))}
+    for r in db.execute('SELECT info FROM rotations WHERE vm != ? AND seen > ?', (vm, now - ROTATION_QUIET)):
+        doing = json.loads(r['info'])['doing']
+        if doing.get('what') in ('playing', 'ending', 'trading'):
+            out.add(name_key(doing['account']))
+    return (out | {name_key(name) for name in trading_elsewhere(db, vm, now)}) - {''}
+
+
+def trading_elsewhere(db, vm, now):
+    return [r['account'] for r in db.execute("SELECT account FROM trades WHERE vm != ? AND state = 'running' AND updated > ?",
+                                             (vm, now - TRADE_QUIET))]
 
 
 def trades_data(now):
@@ -1143,7 +1161,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     data['script'], data['name'], data['settings'], data['base'], data['force'], data['vm'])})
             if self.path == '/api/rotation':
                 orders = rotation_exchange(data['vm'], data['rotation'], data['done'], data['sent_at'])
-                return self.answer(200, {'orders': orders,
+                with database() as db:
+                    busy = trading_elsewhere(db, str(data['vm']), time.time())
+                return self.answer(200, {'orders': orders, 'busy': busy,
                                          'trade': next_trade(data['vm'], True) if data.get('trades') else None})
             if self.path == '/api/trade/update':
                 return self.answer(200, {'cancel': trade_update(data['vm'], data['id'], data['state'], data['text'])})

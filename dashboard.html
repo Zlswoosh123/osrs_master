@@ -176,9 +176,11 @@ fieldset label { margin-right: 18px; cursor: pointer; }
   <div id="tab-trades" hidden>
   <section><h2>New trade</h2>
     <p class="muted">The account logs in on its VM, takes the items out of its bank as notes, and trades your main. It accepts both screens by itself, but only if they name your main. You check the trade and accept on your main. Stand next to the account, on the same world.</p>
+    <p class="muted">Any VM will do, as long as the account's RuneLite window is open there.</p>
     <form id="trade-form">
       <div class="fields">
-        <label>Account on a VM<select id="trade-account" required></select></label>
+        <label>Account<select id="trade-account" required></select></label>
+        <label>VM<select id="trade-vm" required></select></label>
         <label>Your main<input id="trade-partner" list="account-names" required maxlength="12" autocomplete="off" spellcheck="false"></label>
         <label>World (empty: stays where it is)<input id="trade-world" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" autocomplete="off"></label></div>
       <fieldset><legend>What should happen?</legend>
@@ -809,40 +811,48 @@ function addItem(name = '', amount = '') {
   $('trade-items').append(row);
   return what;
 }
-// every account the VMs have told us about, with its VM: [{account, vm}]
+// every account the page knows, with the VM it was last on ('' = none yet): [{account, vm}]
 function traders() {
   const out = new Map(), banned = new Set(data.accounts.filter(a => a.banned).map(a => key(a.name)));
   const add = (account, vm) => { if (!banned.has(key(account)) && !out.has(key(account))) out.set(key(account), {account, vm}); };
   for (const v of [...data.rotations].sort((a, b) => b.running - a.running)) for (const name of [...v.accounts.map(a => a.name), ...(v.saved ? v.saved.known : [])]) add(name, v.vm);
   for (const a of data.accounts) if (a.run && a.run.known) add(a.name, a.run.vm);
+  for (const name of data.list) add(name, '');
   return [...out.values()].sort((a, b) => a.account.localeCompare(b.account));
 }
-function pickTrader(account, vm) {
-  const pick = $('trade-account'), id = JSON.stringify([account, vm]);
-  if ([...pick.options].some(o => o.value === id)) pick.value = id;
+const choose = (pick, value) => { if ([...pick.options].some(o => o.value === value)) pick.value = value; };
+const VM_STATE = {running: 'busy', rotation: 'rotation on', free: 'free', off: 'off', quiet: 'maybe off'};
+function fillSelect(pick, first, options) {                  // options: [value, text]
+  const drawn = JSON.stringify(options), was = pick.value;
+  if (pick === document.activeElement || drawn === pick.dataset.drawn) return;       // don't close a list you're using
+  pick.replaceChildren(el('option', {value: ''}, first), ...options.map(([value, text]) => el('option', {value}, text)));
+  pick.dataset.drawn = drawn;
+  choose(pick, was);
 }
 // the lists in the form; what you typed or picked stays
 function drawTradeForm() {
-  const pick = $('trade-account'), options = traders().map(t => [JSON.stringify([t.account, t.vm]), `${t.account} (${t.vm})`]);
-  if (pick !== document.activeElement && JSON.stringify(options) !== pick.dataset.drawn) {
-    const was = pick.value;
-    pick.replaceChildren(el('option', {value: ''}, options.length ? 'Pick an account' : 'No accounts yet'), ...options.map(([value, text]) => el('option', {value}, text)));
-    pick.dataset.drawn = JSON.stringify(options);
-    pick.value = options.some(([value]) => value === was) ? was : '';
-  }
+  const accounts = traders();
+  fillSelect($('trade-account'), accounts.length ? 'Pick an account' : 'No accounts yet', accounts.map(t => [t.account, t.account]));
+  fillSelect($('trade-vm'), data.vms.length ? 'Pick a VM' : 'No VMs yet', data.vms.map(v => [v.vm, `${v.vm} (${VM_STATE[v.state]})`]));
   $('account-names').replaceChildren(...data.list.map(value => el('option', {value})));
 }
 function tradeWaits(t) {
   const v = data.vms.find(v => v.vm === t.vm), r = data.rotations.find(r => r.vm === t.vm && r.running), d = r && r.doing;
+  const playing = (r, then) => {
+    const d = r.doing, ending = d.what === 'ending' || (r.waiting[d.account] || {}).end;
+    return ending ? [`Ending ${d.account}'s run on ${r.vm}. ${then}`] : [`Starts when ${d.account}'s run on ${r.vm} is over. `, small('End that run now', async () => {
+      if (await send('/api/order', {vm: r.vm, account: d.account, action: 'end', value: {run: d.run, rest: false}})) load(); })];
+  };
   if (!v || v.state === 'off' || v.state === 'quiet') return [`${t.vm} is not on, or not linked to this page. The trade starts when it is.`];
-  if (r && ['playing', 'ending'].includes(d.what)) {
-    const w = (r.waiting[d.account] || {}).end;
-    return [d.what === 'ending' || w ? `Ending ${d.account}'s run on ${t.vm}. The trade comes next.` : `Starts when ${d.account}'s run on ${t.vm} is over. `,
-      d.what === 'ending' || w ? null : small('End that run now', async () => {
-        if (await send('/api/order', {vm: t.vm, account: d.account, action: 'end', value: {run: d.run, rest: false}})) load(); })];
-  }
+  if (r && ['playing', 'ending'].includes(d.what)) return playing(r, 'The trade comes next.');
+  const other = data.rotations.find(o => o.vm !== t.vm && o.running && ['playing', 'ending'].includes(o.doing.what) && key(o.doing.account) === key(t.account));
+  if (other) return [`${t.account} is playing on ${other.vm}. `, ...playing(other, 'The trade comes next.')];
+  const busy = data.accounts.find(a => key(a.name) === key(t.account) && a.run && a.run.live && a.run.vm !== t.vm);
+  if (busy) return [`${t.account} is playing on ${busy.run.vm}. Starts when ${busy.run.script} there is over.`];
   if (v.state === 'running' && !r) return [`Starts when ${v.run.script} on ${t.vm} is over.`];
   if (!trades.able.includes(t.vm)) return [`${t.vm} can't do trades yet. Pull the new code there, then ${r ? 'start rotate.py again' : 'run: python run_report.py autostart'}`];
+  const first = trades.trades.find(o => o.state === 'running' && (o.vm === t.vm || key(o.account) === key(t.account)));
+  if (first) return [`Starts when the trade of ${first.account} on ${first.vm} is over.`];
   return ['Starts in a few seconds.'];
 }
 const TRADE_STATE = {waiting: ['', 'Waiting'], running: ['playing', 'Going on'], done: ['paused', 'Done'], failed: ['ended', 'Did not work'], cancelled: ['ended', 'Cancelled'], lost: ['ended', 'Lost contact']};
@@ -885,7 +895,7 @@ function setWay(way) {
   $('trade-gives').hidden = way !== 'gives'; $('trade-gets').hidden = way === 'gives';
 }
 function fillTrade(t) {
-  pickTrader(t.account, t.vm); $('trade-partner').value = t.partner; $('trade-world').value = t.world || '';
+  choose($('trade-account'), t.account); choose($('trade-vm'), t.vm); $('trade-partner').value = t.partner; $('trade-world').value = t.world || '';
   setWay(t.items.length ? 'gives' : 'gets');
   $('trade-items').replaceChildren();
   for (const i of t.items.length ? t.items : [{name: '', amount: 0}]) addItem(i.name, i.name ? (i.amount == null ? 'all' : count(i.amount)) : '');
@@ -893,7 +903,7 @@ function fillTrade(t) {
 }
 async function startTrade() {
   const note = text => { $('trade-note').textContent = text; }, items = [];
-  const [account, vm] = JSON.parse($('trade-account').value), partner = $('trade-partner').value.trim();
+  const account = $('trade-account').value, vm = $('trade-vm').value, partner = $('trade-partner').value.trim();
   if (key(account) === key(partner)) return note('The account and your main are the same.');
   if (wayOf() === 'gives') {
     for (const row of $('trade-items').children) {
@@ -913,6 +923,10 @@ async function startTrade() {
   load(); loadTrades();
 }
 $('trade-form').addEventListener('submit', e => { e.preventDefault(); startTrade(); });
+$('trade-account').addEventListener('change', () => {          // its usual VM, unless you picked one already
+  const usual = traders().find(t => t.account === $('trade-account').value);
+  if (usual && !$('trade-vm').value) choose($('trade-vm'), usual.vm);
+});
 $('trade-more').addEventListener('click', () => addItem().focus());
 for (const r of document.getElementsByName('way')) r.addEventListener('change', () => setWay(r.value));
 try { $('trade-partner').value = localStorage.getItem('tradePartner') || ''; } catch (e) { /* type it */ }
