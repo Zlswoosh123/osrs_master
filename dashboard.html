@@ -107,13 +107,16 @@ button.on { border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--play
 .low { display: inline-block; font-weight: 600; color: var(--text); border: 1px solid var(--break); border-radius: 4px; padding: 0 6px; margin-right: 6px; }
 .low::before { content: '!'; color: var(--break); margin-right: 5px; }
 button.see { font-size: 12px; padding: 0 7px; margin-left: 8px; }
+.box .top { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; } .box .top > span:first-child { margin-right: auto; } .box .top .see { margin-left: 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 9px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; font-variant-numeric: tabular-nums; } .facts .low { margin: 0 6px 0 0; font-size: 12px; }
+.levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px 24px; max-width: 480px; margin: 12px 0 0; }
+.levels div { display: flex; justify-content: space-between; } .levels dt { color: var(--muted); } .levels dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+#stop-body img.skills { width: 412px; max-width: 100%; image-rendering: pixelated; }
 dialog { width: min(900px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
 dialog::backdrop { background: #000000a0; }
 dialog img { display: block; width: 100%; height: auto; border-radius: 4px; margin: 10px 0; }
 dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
-#skills td, #skills th { padding-right: 7px; } #skills th abbr { text-decoration: none; }
-#skills small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
-#skills td.one { color: var(--muted); } #skills img { display: block; margin: 6px 0; }
 #log[open] { display: flex; flex-direction: column; height: calc(100dvh - 20px); overflow: hidden; }
 #log pre { flex: 1; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }
 nav { display: flex; gap: 6px; margin-bottom: 14px; }
@@ -157,13 +160,10 @@ fieldset label { margin-right: 18px; cursor: pointer; }
   .cards td { display: block; border: 0; padding: 2px 0; text-align: left; white-space: normal; }
   .cards td:empty { display: none; }
   .cards td.name { font-size: 16px; }
+  .levels { gap: 5px 14px; font-size: 13px; }
   .cards button.see { display: block; margin: 4px 0; }
   .cards td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); }
   .cards .meter { width: 100%; margin-top: 4px; }
-  #skills tr { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 14px; }       /* as in the game */
-  #skills td { display: flex; justify-content: space-between; padding: 2px 0; }
-  #skills td.num:not(.all)::before { content: attr(data-label); }
-  #skills td.name, #skills td.all, #skills td.picture { grid-column: 1 / -1; display: block; }
 }
 [hidden] { display: none !important; }
 </style>
@@ -198,8 +198,6 @@ fieldset label { margin-right: 18px; cursor: pointer; }
   <section><div class="bar"><h2>Now, today and the last 24 hours</h2><span class="muted" id="account-count"></span><div class="legend right" id="legend"></div>
       <select id="status" aria-label="Which accounts to show"><option value="">All accounts</option><option value="online">Online</option><option value="stopped">Not online</option></select></div>
     <div class="scroll" id="accounts"></div></section>
-  <section><div class="bar"><h2>Skills</h2><span class="muted">read in the game about every 45 minutes, and before logging out</span></div>
-    <div class="scroll" id="skills"></div></section>
   <section><div class="bar"><h2>VMs</h2><span class="muted" id="vm-count"></span></div><div id="vms"></div></section>
   <section><h2>Rotation</h2>
     <p class="muted">Save a rotation for each thing you like to do, and switch between them. Each one says which accounts take part, in which order, with which script and preset. Changing an account in the table changes the rotation that is on.</p>
@@ -303,14 +301,15 @@ function bar(r, name, value, share, color) {
     el('div', {className: 'meter', role: 'progressbar', 'aria-label': `${name}, ${r.account}`, 'aria-valuenow': percent, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuetext': value},
       el('span', {className: color, style: {width: percent + '%'}})));
 }
+const noBar = value => el('div', {className: 'through'}, el('div', {}, el('span', {className: 'muted'}, 'Next break'), el('span', {}, value)));
 const ofTime = (done, left) => done / Math.max(1, done + left);
 function breakBar(r) {
   const p = r.progress, b = p.break, left = p.step ? p.run_seconds_left : p.seconds_left;
   if (!b) return el('small', {}, `Pull the new code on ${r.vm} and start the script again to see its next break.`);
-  if (b.off) return el('small', {}, 'This run takes no long breaks.');
+  if (b.off) return noBar('none in this run');
   const share = ofTime(b.seconds_done, b.seconds_left);
   if (b.on) return bar(r, 'On a break', b.seconds_left < 60 ? 'back any moment' : `back in ${about(b.seconds_left)}`, share, 'break');
-  if (left != null && left < b.seconds_left) return el('small', {}, 'No more long breaks before the run ends.');
+  if (left != null && left < b.seconds_left) return noBar('none before the run ends');
   return bar(r, 'Next break', b.seconds_left < 60 ? 'after this trip' : `in ${about(b.seconds_left)}`, share, 'break');
 }
 // the whole run, towards whatever ends it first
@@ -325,25 +324,39 @@ function whyNoProgress(r) {
     : data.now - r.start < NO_PROGRESS_YET ? 'Progress shows up in a moment.'
     : !r.no_progress || r.no_progress === 'not said' ? "This script doesn't say how far it is." : `Progress failed on ${r.vm}: ${r.no_progress}`;
 }
-function progress(r) {
-  const p = r.progress;
-  if (!p) return r.live ? [el('small', {}, whyNoProgress(r))] : [];
-  const ends = {time: p.step ? "until this step's time is up" : 'until the run time is up', supplies: 'until the supplies run out'}[p.limit];
-  const out = r.live ? [breakBar(r), runBar(r)] : [];
-  out.push(el('small', {}, (p.step ? p.step + ': ' : '') + madeText(p) + (r.live && p.step && timeLeft(p) ? `, ${timeLeft(p)}` : '') + (r.live && ends && p.seconds_left != null ? `, ${ends}` : '')));
+// what the run is doing and what is left for it: [name, value, more for the tip]
+function facts(r) {
+  const p = r.progress, out = [], low = text => el('span', {className: 'low'}, text);
+  const step = p.step.match(/^step (\d+), (.*)$/);
+  if (p.step) out.push(step ? [`Step ${step[1]}`, step[2]] : ['Step', p.step]);
+  out.push(['Done', madeText(p)]);
+  const ends = {time: p.step ? "when the step's time is up" : 'when the run time is up', supplies: 'when the supplies run out', goal: 'when the amount is reached'}[p.limit];
+  if (r.live && p.seconds_left != null && ends)
+    out.push([p.step ? 'Step ends' : 'Run ends', p.seconds_left < 60 ? 'any moment' : (p.at_most ? 'within ' : 'in ') + `${about(p.seconds_left)}, ${ends}`]);
   if (p.supplies.length || p.trips_left === 0) {
     const amount = s => s.rounded ? (s.left >= 1e7 ? `${s.left / 1e6}M` : `${s.left / 1e3}K`) : count(s.left);
     const least = p.supplies.reduce((a, b) => !a || b.left < a.left ? b : a, null), many = p.supplies.length > 1;
     const lasts = p.trips_left === 0 ? 'not enough for another trip'
-      : p.trips_left == null ? '' : (p.supply_seconds != null ? `${about(p.supply_seconds)}, ` : '') + `${count(p.trips_left)} more ${p.trips_left === 1 ? 'trip' : 'trips'}`;
-    const line = el('small', {}, isLow(p) ? el('span', {className: 'low'}, 'Low supplies') : null,
-      (r.live ? 'Supplies' : 'Supplies when it stopped') + ': ' + [lasts, least ? (many ? 'least left: ' : '') + amount(least) + (many ? ` (slot\u00a0${least.slot})` : ' left') : ''].filter(Boolean).join('; '));
-    if (many) tip(line, 'In the bank\n' + p.supplies.map(s => `Slot ${s.slot}: ${amount(s)}`).join('\n'));
-    out.push(line);
+      : p.trips_left == null ? '' : [p.supply_seconds != null ? about(p.supply_seconds) : '', `${count(p.trips_left)} ${p.trips_left === 1 ? 'trip' : 'trips'}`].filter(Boolean).join(', ');
+    const all = many ? 'In the bank\n' + p.supplies.map(s => `Slot ${s.slot}: ${amount(s)}`).join('\n') : '';
+    if (lasts || isLow(p)) out.push([r.live ? 'Supplies' : 'Supplies left', [isLow(p) ? low('Low') : null, lasts], all]);
+    if (least) out.push(['In the bank', many ? `${amount(least)} in slot\u00a0${least.slot}, the least` : amount(least), all]);
   }
-  if (p.left_out.length) out.push(el('small', {}, el('span', {className: 'low'}, "Can't go on"), p.left_out.join('; ')));
+  if (p.left_out.length) out.push(["Can't go on", [low('Skipped'), p.left_out.join('; ')]]);
   return out;
 }
+const shown = ([, value]) => [].concat(value).filter(Boolean);
+// while it runs, on the VM's card
+function progress(r) {
+  if (!r.progress) return [el('small', {}, whyNoProgress(r))];
+  return [breakBar(r), runBar(r), el('dl', {className: 'facts'}, ...facts(r).flatMap(f => {
+    const value = el('dd', {}, ...shown(f));
+    if (f[2]) tip(value, f[2]);
+    return [el('dt', {}, f[0]), value];
+  }))];
+}
+// how far it got, once it has stopped
+const gotTo = r => r.progress ? facts(r).map(f => { const line = el('small', {}, f[0] + ': ', ...shown(f)); if (f[2]) tip(line, f[2]); return line; }) : [];
 function seeStop(r) {
   if (!data.stops.includes(r.id)) return null;
   const b = el('button', {className: 'see', 'aria-label': `See the screen when ${r.script} stopped on ${r.account}`}, 'See the screen');
@@ -410,7 +423,7 @@ function drawAccounts() {
         a.banned || (r && !r.known) ? null : banButton(a),
         back ? el('small', {className: 'back'}, rest.seconds_left < 60 ? 'Back any moment' : `Back in ${about(rest.seconds_left)}`) : null),
       el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`),
-        ...(r && !live ? [seeStop(r), ...progress(r)] : []).filter(Boolean)),     // while it runs: on the VM's card
+        ...(r && !live ? [seeStop(r), ...gotTo(r)] : []).filter(Boolean)),     // while it runs: on the VM's card
       el('td', {'data-label': 'VM'}, r ? r.vm : ''),
       el('td', {className: 'num', 'data-label': 'Working today', tip: total(a.today) ? worked(a.today) : 'Nothing ran today'},
         ...(total(a.today) ? [`${hm(a.today.playing)} of ${hm(total(a.today))}`, el('small', {className: 'share'}, percent(a.today))] : ['0m'])),
@@ -427,27 +440,21 @@ function drawAccounts() {
 }
 
 // in the order of the skills tab
-const SKILLS = {Attack: 'Att', Hitpoints: 'HP', Mining: 'Min', Strength: 'Str', Agility: 'Agi', Smithing: 'Smi', Defence: 'Def', Herblore: 'Her', Fishing: 'Fis',
-  Ranged: 'Ran', Thieving: 'Thi', Cooking: 'Coo', Prayer: 'Pra', Crafting: 'Cra', Firemaking: 'Fir', Magic: 'Mag', Fletching: 'Fle', Woodcutting: 'Wc',
-  Runecraft: 'Rc', Slayer: 'Sla', Farming: 'Far', Construction: 'Con', Hunter: 'Hun', Sailing: 'Sai'};
-const skillPictures = new Set();                     // the accounts whose picture is open
-function drawSkills() {
-  const names = Object.keys(SKILLS);
-  const rows = data.accounts.filter(a => a.skills).map(a => {
-    const {at, levels, picture} = a.skills, name = el('td', {className: 'name'}, a.name, el('small', {}, when(at)));
-    if (!levels) {
-      const shown = skillPictures.has(a.name), button = el('button', {className: 'see', 'aria-expanded': String(shown), 'aria-label': `${shown ? 'Hide' : 'Show'} the skills picture of ${a.name}`}, shown ? 'Hide picture' : 'Show picture');
-      button.addEventListener('click', () => { if (!skillPictures.delete(a.name)) skillPictures.add(a.name); drawSkills(); });
-      return el('tr', {}, name, el('td', {className: 'picture', colSpan: names.length + 1}, el('span', {className: 'muted'}, "The levels couldn't be read."), button,
-        shown ? el('img', {src: 'data:image/jpeg;base64,' + picture, alt: `Skills tab of ${a.name}`}) : null));
-    }
-    return el('tr', {}, name, el('td', {className: 'num all', 'data-label': 'Total level'}, el('b', {}, count(names.reduce((n, s) => n + levels[s], 0)))),
-      ...names.map(s => el('td', {className: 'num' + (levels[s] === 1 ? ' one' : ''), 'data-label': s, tip: `${a.name}: ${s} ${levels[s]}`}, String(levels[s]))));
-  });
-  $('skills').replaceChildren(rows.length ? el('table', {className: 'cards'},
-    el('thead', {}, el('tr', {}, el('th', {}, 'Account'), el('th', {className: 'num'}, 'Total'),
-      ...names.map(s => el('th', {className: 'num'}, el('abbr', {title: s}, SKILLS[s]))))),
-    el('tbody', {}, ...rows)) : el('p', {className: 'muted'}, 'No levels yet. They show up once a script with the new code has run for a little while on a VM.'));
+const SKILLS = ['Attack', 'Hitpoints', 'Mining', 'Strength', 'Agility', 'Smithing', 'Defence', 'Herblore', 'Fishing', 'Ranged', 'Thieving', 'Cooking',
+  'Prayer', 'Crafting', 'Firemaking', 'Magic', 'Fletching', 'Woodcutting', 'Runecraft', 'Slayer', 'Farming', 'Construction', 'Hunter', 'Sailing'];
+function seeSkills(name) {
+  const a = data.accounts.find(a => a.name === name);
+  if (!a || !a.skills) return null;
+  const {at, levels, picture} = a.skills, text = levels ? 'Show skills' : 'Show picture';
+  return small(text, () => {
+    $('stop-title').textContent = `${name}: skills at ${when(at)}`;
+    $('stop-body').replaceChildren(...(levels
+      ? [el('div', {}, 'Total level ', el('b', {}, count(SKILLS.reduce((n, s) => n + levels[s], 0)))),
+         el('dl', {className: 'levels'}, ...SKILLS.map(s => el('div', {}, el('dt', {}, s), el('dd', {}, String(levels[s])))))]
+      : [el('div', {className: 'muted'}, "The levels couldn't be read, so this is a picture of them."),
+         el('img', {className: 'skills', src: 'data:image/jpeg;base64,' + picture, alt: `Skills tab of ${name}`})]));
+    if (!$('stop').open) $('stop').showModal();
+  }, {className: 'see', 'aria-label': `${text}: ${name}`});
 }
 
 const setBan = async (name, day) => { if (await send('/api/banned', {account: name, day})) { document.activeElement.blur(); load(); } };
@@ -481,7 +488,7 @@ function drawVms() {
       : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
       : ['No script running', "Can't tell if it's on. Run once on it: python run_report.py autostart"];
     return el('div', {className: 'box ' + v.state},
-      el('div', {}, el('span', {className: 'dot ' + (live ? a && a.state || 'playing' : '')}), el('b', {}, v.vm), ' ', title, v.state === 'rotation' ? seeLog(v.vm + '/rotation', `Rotation on ${v.vm}`) : r ? seeLog(r.id, `${r.script} on ${v.vm}`) : null), el('small', {}, note), ...(live ? progress(r) : []).filter(Boolean));
+      el('div', {className: 'top'}, el('span', {}, el('span', {className: 'dot ' + (live ? a && a.state || 'playing' : '')}), el('b', {}, v.vm), ' ', title), v.state === 'rotation' ? seeLog(v.vm + '/rotation', `Rotation on ${v.vm}`) : r ? seeLog(r.id, `${r.script} on ${v.vm}`) : null, r ? seeSkills(r.account) : null), el('small', {}, note), ...(live ? progress(r) : []));
   }) : [el('p', {className: 'muted'}, 'No VMs yet. Set one up with the line dashboard.py prints.')]));
 }
 
@@ -928,7 +935,7 @@ function draw() {
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
   if (!$('rotations').contains(busy) && !$('everywhere').contains(busy)) drawRotations();              // don't close a list you're using
   if (onTrades()) drawTrades();
-  drawVms(); drawSkills(); drawTimeline(); drawHistory(); drawPhones();
+  drawVms(); drawTimeline(); drawHistory(); drawPhones();
   const calls = data.rotations.filter(v => v.running && v.doing.what === 'hold').map(v => v.vm);
   document.title = (calls.length ? `(${calls.join(', ')} waiting) ` : '') + 'Account dashboard';
   if (!listEdited) $('list').value = data.list.join('\n');
