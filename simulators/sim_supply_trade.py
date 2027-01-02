@@ -1,5 +1,4 @@
-"""supply_trade.py: the bank with its search, the right-click menus, both trade screens and your main. The
-second trade screen is drawn from memory, not from a screenshot. args: scenario seed. Scenarios:
+"""supply_trade.py: the bank with its search, the right-click menus, both trade screens and your main. args: scenario seed. Scenarios:
 normal (your main answers its request) | request (no highlight: your main sends the request) | receive
 (your main gives three items) | stranger (somebody else gets in first) | switch (the second screen names
 somebody else) | changed (your main changes the offer after it accepted) | declined (your main declines
@@ -26,7 +25,7 @@ class G(Game):
         s.inv={3:'Junk',4:'Junk'}; s.locked=(0,) if scen=='locked' else ()
         if s.locked: s.inv[0]='tool'
         s.search=None; s.note=s.keep=False; s.menu=None; s.ask=None; s.amount=''; s.typed=''; s.chat=[]; s.t=None; s.given={}; s.tries=0; s.said=[]; s.world=301; s.banked=collections.Counter()
-        s.win=cv2.imread(ASSETS+'trade_window.png'); s.taken=collections.Counter()
+        s.win=cv2.imread(ASSETS+'trade_window.png'); s.second=cv2.imread(ASSETS+'trade_second.png'); s.taken=collections.Counter()
         s.arrive=clock[0]+(1e9 if scen in('never','cancel') else 60)
         s.next_request=s.arrive
     def spots(s):
@@ -58,11 +57,11 @@ class G(Game):
                 e=ink(d,'Trading with: ','bold',200,196,(31,152,255)); ink(d,t['with'],'bold',e+4,196,(31,152,255))
                 d[745:820,590:822]=s.win[745:820,590:822]
             else:
-                d[184:495,55:560]=(50,60,70)
-                if scen!='blind': ink(d,'Accept','plain',200,440,(0,190,0)); ink(d,'Decline','plain',350,440,(0,0,190))
+                d[184:488,64:554]=s.second
+                if scen=='blind': d[440:488,200:400]=(50,60,70)
                 name={'switch':'Main-Man 21','crowd':'x'+MAIN}.get(scen,t['with'])
-                ink(d,'Trading with:','plain',260,200,(0,255,255)); ink(d,name,'plain',270,216,(0,255,255)); ink(d,'Are you sure you want to make this trade','plain',170,410,(255,255,0))
-            if t['me'] or t['he']: ink(d,'Waiting for other player...' if t['me'] else 'Other player has accepted.','plain',230,470,(255,255,255))
+                ink(d,name,'bold',115,469,(255,255,0)); ink(d,'Waiting for other player...' if t['me'] else 'Other player has accepted.' if t['he'] else 'Are you sure you want to make this trade','plain',232,192,(255,255,0))
+            if t['screen']==1 and (t['me'] or t['he']): ink(d,'Waiting for other player...' if t['me'] else 'Other player has accepted.','plain',230,470,(255,255,255))
         if s.menu:
             x,y,w,lines=s.menu; h=19+15*len(lines)
             d[y:y+h,x:x+w]=(71,84,93); d[y+1:y+17,x+1:x+w-1]=0; ink(d,'Choose','bold',x+3,y+1,(71,84,93))
@@ -131,8 +130,8 @@ class G(Game):
             if s.inside(f2.NOTE_BUTTON): s.note=not s.note; return
             if s.inside(f2.PLACEHOLDER_BUTTON): s.keep=not s.keep; return
         if s.t:
-            t=s.t; b=(266,348,335,377,408,450) if t['screen']==1 else (185,250,435,455,435,455)
-            dx=(b[0],b[1]) if t['screen']==1 else (335,410)
+            t=s.t; b=(266,348,335,377,408,450) if t['screen']==1 else (241,304,459,481,459,481)
+            dx=(b[0],b[1]) if t['screen']==1 else (311,374)
             if s.inside((b[0],b[1],b[2],b[3])):
                 s.st['accept']+=1
                 if t['with']!=MAIN or t['screen']==2 and scen in('switch','crowd'): s.bad['accepted the wrong person']+=1
