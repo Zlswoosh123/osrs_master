@@ -54,21 +54,21 @@ gems=dict(steps=[dict(a='0',b='1-27',actions='27',ticks='2')],bank_slots='0',kee
 arrows=dict(craft,steps=[dict(a='1-13',b='14-26',actions='13',ticks='2')],finish_watch='Highest Slot B slot')
 cook=dict(processor_color='GREEN',walk_ticks='4',actions_per_trip='28',ticks_per_action='4',bank_slot='0',total_actions='100000',run_hours=H)
 if 'inv' in SCEN: cook.update(use_inv_slot=True,inv_slots='0',finish_early=True)     # like GE Cooking
-steps=[dict(preset='Processing: cook',tab='Tab 2',minutes='12-20',count=''),dict(preset='Crafting: craft',tab='Tab 1',minutes='',count='150-250'),dict(preset='Crafting: arrows',tab='Tab 3',minutes='10',count='100')]
-if SCEN.startswith('locked'): steps=[dict(preset='Crafting: gems',tab='Tab 4',minutes='10-15',count=''),dict(preset='Processing: cook',tab='Tab 2',minutes='10-15',count=''),dict(preset='Crafting: arrows',tab='Tab 3',minutes='',count='100-200')]
-if SCEN=='short': steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='1',count='100'),dict(preset='Crafting: arrows',tab='Tab 3',minutes='1',count='100')]
+steps=[dict(preset='Processing: cook',tab='Tab 2',minutes='12-20'),dict(preset='Crafting: craft',tab='Tab 1',minutes='6-9'),dict(preset='Crafting: arrows',tab='Tab 3',minutes='10')]
+if SCEN.startswith('locked'): steps=[dict(preset='Crafting: gems',tab='Tab 4',minutes='10-15'),dict(preset='Processing: cook',tab='Tab 2',minutes='10-15'),dict(preset='Crafting: arrows',tab='Tab 3',minutes='6-9')]
+if SCEN=='short': steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='1'),dict(preset='Crafting: arrows',tab='Tab 3',minutes='1')]
 pies=dict(craft,steps=[dict(a='0-13',b='14-27',actions='14',ticks='2')])
 if SCEN.startswith('swap'):      # a knife step, a step that needs slot 0, and one with another tool or the same one
-    steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='8-12',count=''),dict(preset='Crafting: gems2',tab='Tab 4',minutes='',count='100-150',tool_slots='1'),
-           dict(preset='Crafting: gems2',tab='Tab 5',minutes='6',count='',tool_slots='1',tool_tab='Tab 4') if 'same' in SCEN else dict(preset='Crafting: gems2',tab='Tab 6',minutes='6',count='',tool_slots='2'),
-           dict(preset='Processing: cook',tab='Tab 2',minutes='6',count='')]
+    steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='8-12'),dict(preset='Crafting: gems2',tab='Tab 4',minutes='6-9',tool_slots='1'),
+           dict(preset='Crafting: gems2',tab='Tab 5',minutes='6',tool_slots='1',tool_tab='Tab 4') if 'same' in SCEN else dict(preset='Crafting: gems2',tab='Tab 6',minutes='6',tool_slots='2'),
+           dict(preset='Processing: cook',tab='Tab 2',minutes='6')]
 gems2=dict(gems)
 # herb*: a herb cleaning step (Degrime). herbrunes: its runes come out of the bank. herbwrong: not on
 # Arceuus. herbfix: not on Arceuus until a pause after 20 min. herblogout: random logouts.
 # herbhand*: click the herbs instead, not on Arceuus. herbhandlogout: with random logouts.
 HERB='herb' in SCEN
 if HERB:
-    steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='6-9',count=''),dict(preset='Herb cleaning: herbs',tab='Tab 7',minutes='6-9',count=''),dict(preset='Processing: cook',tab='Tab 2',minutes='6',count='')]
+    steps=[dict(preset='Crafting: craft',tab='Tab 1',minutes='6-9'),dict(preset='Herb cleaning: herbs',tab='Tab 7',minutes='6-9'),dict(preset='Processing: cook',tab='Tab 2',minutes='6')]
     if 'first' in SCEN: steps=steps[1:]+steps[:1]
     if 'runes' in SCEN: next(x for x in steps if 'herbs' in x['preset']).update(tool_slots='0 all',tool_tab='Tab 8')
 json.dump({'presets':{'herbs':dict(**(dict(method='Click the herbs') if 'hand' in SCEN else {}),bank_slot='0',keep_slots='0' if 'runes' in SCEN else '',total_herbs='100000',run_hours=H)}},open(R+'/herb_clean_presets.json','w'))
@@ -83,8 +83,8 @@ STACK=SCEN.startswith('stack')
 if STACK:
     tip=dict(craft,steps=[dict(a='0',b='1',actions='10',ticks='2')],bank_once=True,banking=False,keep_slots='0')      # as Zac filled it in
     json.dump({'presets':{'craft':tip,'arrows':arrows,'gems':gems,'gems2':gems2}},open(R+'/presets.json','w'))
-    if MODE=='routine': json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 9',minutes='5-8',count=''),
-        *([dict(preset='Crafting: gems2',tab='Tab 4',minutes='5',count='',tool_slots='1')] if 'tool' in SCEN else [dict(preset='Crafting: gems',tab='Tab 4',minutes='5',count='')] if 'keep' in SCEN else []),steps[0]],run_hours=H)}},open(R+'/routine_presets.json','w'))
+    if MODE=='routine': json.dump({'presets':{'r':dict(steps=[dict(preset='Crafting: craft',tab='Tab 9',minutes='5-8'),
+        *([dict(preset='Crafting: gems2',tab='Tab 4',minutes='5',tool_slots='1')] if 'tool' in SCEN else [dict(preset='Crafting: gems',tab='Tab 4',minutes='5')] if 'keep' in SCEN else []),steps[0]],run_hours=H)}},open(R+'/routine_presets.json','w'))
 if 'gem' in SCEN: json.dump({'presets':{'craft':gems}},open(R+'/presets.json','w'))      # one tool on 27 items
 END=SCEN.split('-') if SCEN.startswith('end-') else None
 if END:
@@ -102,26 +102,26 @@ if ALCH:
         new=dict(from_bank=True,rune_slots=rs+(', 3' if 'tele' in SCEN else ''),staff_slot=st,rune_tab='Tab 8',item_tab='Tab 9',staff=False,run_hours=H,total_casts='200' if 'total' in SCEN else '',
             mode='Teleport' if 'teleonly' in SCEN else 'Alch + teleport (max XP)' if 'tele' in SCEN else 'Alch')
         d=json.load(open(R+'/alch_presets.json')); d['presets']['al'].update(new); json.dump(d,open(R+'/alch_presets.json','w'))
-    al=dict(preset='Alch: al',tab='Tab 9',minutes='' if 'few' in SCEN else '8-12',count='',tool_slots='' if 'places' in SCEN else '2, 0' if 'swapped' in SCEN else '0, 2' if 'staff' in SCEN else '0, 1',tool_tab='' if 'places' in SCEN else 'Tab 8')
-    json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='4',count=''),al,dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
+    al=dict(preset='Alch: al',tab='Tab 9',minutes='' if 'few' in SCEN else '8-12',tool_slots='' if 'places' in SCEN else '2, 0' if 'swapped' in SCEN else '0, 2' if 'staff' in SCEN else '0, 1',tool_tab='' if 'places' in SCEN else 'Tab 8')
+    json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='4'),al,dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
     if MODE=='routine' and 'tele' in SCEN:
         al.update(tool_slots='',tool_tab='',preset='Magic: al',minutes='' if 'last' in SCEN or 'few' in SCEN else '8-12')
-        other=dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1'); first=dict(preset='Crafting: craft',tab='Tab 1',minutes='4',count='')
+        other=dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',tool_slots='1'); first=dict(preset='Crafting: craft',tab='Tab 1',minutes='4')
         json.dump({'presets':{'r':dict(steps=[al] if 'only' in SCEN and 'teleonly' not in SCEN else [first,other,al] if 'last' in SCEN else [first,al,other],run_hours=H)}},open(R+'/routine_presets.json','w'))
     ITEMS_=[f'a{i}' for i in range(10)]; KIND={}
     if 'warnall' in SCEN: KIND=dict.fromkeys(ITEMS_,'warn')
     if 'bad' in SCEN: KIND={'a1':'junk','a2':'warn','a4':'odd'}
 if FRUIT:
     json.dump({'presets':{'oranges':dict(run_hours=H)}},open(R+'/fruit_basket_presets.json','w'))
-    json.dump({'presets':{'r':dict(steps=[dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9',count=''),dict(preset='Crafting: craft',tab='Tab 1',minutes='5',count='')] if 'plain' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='5',count=''),dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9',count=''),dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',count='',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
+    json.dump({'presets':{'r':dict(steps=[dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9'),dict(preset='Crafting: craft',tab='Tab 1',minutes='5')] if 'plain' in SCEN else [dict(preset='Crafting: craft',tab='Tab 1',minutes='5'),dict(preset='Fruit baskets: oranges',tab='Tab 9',minutes='6-9'),dict(preset='Crafting: gems2',tab='Tab 4',minutes='4',tool_slots='1')],run_hours=H)}},open(R+'/routine_presets.json','w'))
 OTHER=SCEN.startswith('othertab')
 if OTHER and 'blank' not in SCEN:
     json.dump({'presets':{'craft':dict(craft,bank_tab='Tab 1'),'arrows':dict(arrows,bank_tab='Tab 3')}},open(R+'/presets.json','w'))
     json.dump({'presets':{'cook':dict(cook,bank_tab='Tab 2')}},open(R+'/processing_presets.json','w'))
     json.dump({'presets':{'r':dict(steps=[dict(x,tab='') for x in steps],run_hours=H)}},open(R+'/routine_presets.json','w'))
 if DAILY:
-    daily=dict(minutes='5-9',count='100-400')
-    json.dump({'presets':{'r':dict(steps=[dict(daily,preset='Fruit baskets: oranges',tab='Tab 5',count='40-90'),dict(daily,preset='Herb cleaning: herbs',tab='Tab 7'),dict(daily,preset='Crafting: arrows',tab='Tab 3'),
+    daily=dict(minutes='5-9')
+    json.dump({'presets':{'r':dict(steps=[dict(daily,preset='Fruit baskets: oranges',tab='Tab 5'),dict(daily,preset='Herb cleaning: herbs',tab='Tab 7'),dict(daily,preset='Crafting: arrows',tab='Tab 3'),
         dict(daily,preset='Alch: al',tab='Tab 9',tool_slots='0,1',tool_tab='Tab 1'),dict(daily,preset='Crafting: craft',tab='Tab 1',tool_tab='Tab 7')],run_hours=H,long_break_every='25-45',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']={'routine':'r','craft':'craft','process':'cook','magic':'al'}[MODE]
 def dot(c):

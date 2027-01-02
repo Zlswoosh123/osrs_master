@@ -11,7 +11,7 @@ import message_box
 import processing_box
 import shared_presets
 from ui_common import (BANK_TABS as TABS, BREAK_DEFAULTS, LAST_BANK_SLOT, PresetBar, add_break_rows, cannot_start, parse_breaks,
-                       parse_count, parse_hours, parse_minutes_range, parse_slots)
+                       parse_hours, parse_minutes_range, parse_slots)
 
 PRESETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routine_presets.json")
 SCREEN_MARGIN = 40
@@ -25,7 +25,8 @@ OLD_NAMES = {"Alch: ": "Magic: "}       # what presets were called in routines s
 # preset: "Crafting: NAME", "Herb cleaning: NAME"... tool_slots, tool_tab: where in the bank the tools
 # are that the preset keeps in its locked slots (no tab = the step's tab). "0, 1 all" takes one
 # item from slot 0 and the whole stack from slot 1 (bait, feathers)
-STEP_FIELDS = ("preset", "tab", "minutes", "count", "tool_slots", "tool_tab")
+STEP_FIELDS = ("preset", "tab", "minutes", "tool_slots", "tool_tab")
+OLD_AMOUNT = "count"      # steps saved earlier could also end at an amount made. Not used any more
 DEFAULTS = {
     "steps": [],
     "run_hours": "1-5.5",
@@ -92,10 +93,11 @@ def parse_step(number, raw, step_presets):
         settings["staff"] = staff[:2] if staff else None
         tools = {slot: (tab, place, "All") for slot, (tab, place, _) in tools.items()}
     minutes = parse_minutes_range(raw["minutes"], f"{where} minutes")
-    if raw["count"]:
-        parse_count(raw["count"], f"{where} how many")      # the number is picked when the step starts
+    if raw[OLD_AMOUNT] and not minutes:                 # it would suddenly go on until it runs out
+        raise ValueError(f'{where} ({raw["preset"]}) was saved with an amount ({raw[OLD_AMOUNT]}) and no minutes. '
+                         "Routines don't use amounts any more, so fill in its minutes.")
     return {"preset": raw["preset"], "kind": kind, "settings": settings,
-            "tab": TABS.index(raw["tab"]) + 1 if raw["tab"] else None, "minutes": minutes, "count": raw["count"],
+            "tab": TABS.index(raw["tab"]) + 1 if raw["tab"] else None, "minutes": minutes,
             "tools": tools}
 
 
@@ -264,6 +266,7 @@ def parse_values(values, step_presets):
     for i, row in enumerate(values["steps"], start=1):
         raw = {key: str(row.get(key, "")).strip() for key in STEP_FIELDS}
         if any(raw.values()):
+            raw[OLD_AMOUNT] = str(row.get(OLD_AMOUNT, "")).strip()
             steps.append(parse_step(i, raw, step_presets))
     if not steps:
         raise ValueError("Fill in at least one step.")
@@ -302,21 +305,20 @@ def get_user_inputs():
     window.title("Routine Settings")
     window.resizable(False, False)
     form = {key: tk.StringVar() for key in DEFAULTS if key != "steps"}
-    step_rows = []  # each row: {"preset": StringVar, "tab": ..., "minutes": ..., "count": ...}
+    step_rows = []  # each row: {"preset": StringVar, "tab": ..., "minutes": ...}, and the amount it was saved with
 
     def add_step_row():
         grid_row = len(step_rows) + 1       # row 0 is the header
-        row = {key: tk.StringVar() for key in STEP_FIELDS}
+        row = {key: tk.StringVar() for key in (*STEP_FIELDS, OLD_AMOUNT)}
         ttk.Label(table, text=f"Step {grid_row}").grid(row=grid_row, column=0, sticky="w", padx=(0, 8), pady=2)
         ttk.Combobox(table, textvariable=row["preset"], state="readonly", width=34,
                      values=[""] + sorted(step_presets, key=str.lower)).grid(row=grid_row, column=1, padx=3)
         ttk.Combobox(table, textvariable=row["tab"], state="readonly", width=8,
                      values=[""] + TABS).grid(row=grid_row, column=2, padx=3)
         ttk.Entry(table, textvariable=row["minutes"], width=9).grid(row=grid_row, column=3, padx=3)
-        ttk.Entry(table, textvariable=row["count"], width=9).grid(row=grid_row, column=4, padx=3)
-        ttk.Entry(table, textvariable=row["tool_slots"], width=9).grid(row=grid_row, column=5, padx=3)
+        ttk.Entry(table, textvariable=row["tool_slots"], width=9).grid(row=grid_row, column=4, padx=3)
         ttk.Combobox(table, textvariable=row["tool_tab"], state="readonly", width=8,
-                     values=[""] + TABS).grid(row=grid_row, column=6, padx=3)
+                     values=[""] + TABS).grid(row=grid_row, column=5, padx=3)
         step_rows.append(row)
 
     def apply_values(values):
@@ -324,7 +326,7 @@ def get_user_inputs():
         while len(step_rows) < max(START_ROWS, len(steps)):
             add_step_row()
         for i, row in enumerate(step_rows):
-            for key in STEP_FIELDS:
+            for key in row:
                 row[key].set(steps[i].get(key, "") if i < len(steps) else "")
             row["preset"].set(preset_name(row["preset"].get()))
         for key, var in form.items():
@@ -336,6 +338,15 @@ def get_user_inputs():
                 "steps": [row for row in rows if any(row.values())]}
 
     def parse_form():
+        for i, row in enumerate(step_rows, start=1):
+            amount = row[OLD_AMOUNT].get().strip()
+            if amount and row["preset"].get() and not row["minutes"].get().strip():
+                if not messagebox.askyesno(
+                        "No minutes", f"Step {i} was saved with an amount ({amount}) and no minutes. Routines don't "
+                        "use amounts any more, so it would go on until its materials run out.\n\nIs that what you "
+                        "want?", parent=window):
+                    raise ValueError(f"Fill in the minutes of step {i}.")
+                row[OLD_AMOUNT].set("")
         return parse_values(snapshot(), step_presets)
 
     def submit(_event=None):
@@ -362,14 +373,14 @@ def get_user_inputs():
     steps_frame = make_section("Steps (in this order, then from the top again until the run time is up)")
     table = ttk.Frame(steps_frame)
     table.grid(row=0, column=0, sticky="w")
-    for col, header in enumerate(["", "Preset", "Bank tab", "Minutes", "How many", "Tool slot", "Tool tab"]):
+    for col, header in enumerate(["", "Preset", "Bank tab", "Minutes", "Tool slot", "Tool tab"]):
         ttk.Label(table, text=header, font=("TkDefaultFont", 9, "bold")).grid(row=0, column=col, padx=3, pady=(0, 2))
     ttk.Button(steps_frame, text="+ Add step", command=add_step_row).grid(row=1, column=0, sticky="w", pady=(6, 0))
     ttk.Label(
         steps_frame, foreground="#555",
-        text="A step ends at the minutes or the amount, whichever comes first (ranges like 40-70 are\n"
-             "picked anew each time). Both blank = until its materials run out. A step that runs out\n"
-             "is tried once more on its next turn, then left out for the rest of the run.\n"
+        text="A step ends after its minutes (a range like 40-70 is picked anew each time). Blank = until\n"
+             "its materials run out. A step that runs out is tried once more on its next turn, then left\n"
+             "out for the rest of the run.\n"
              "Bank tab: the name in the bank's title bar when that tab is open (blank = the preset's own).\n"
              "The preset's bank slots count from that tab's first item. Turn on bank placeholders so\n"
              "the items stay in place.\n"
@@ -414,6 +425,6 @@ def ask():
     """Show the settings window (or use the rotation's preset) and return the settings."""
     settings = get_user_inputs()
     for i, step in enumerate(settings["steps"], start=1):
-        print(f"Step {i}: {step['preset']}, {TABS[step['tab'] - 1] if step['tab'] else 'no tab'}, minutes {step['minutes'] or '-'}, "
-              f"how many {step['count'] or '-'}")
+        print(f"Step {i}: {step['preset']}, {TABS[step['tab'] - 1] if step['tab'] else 'no tab'}, "
+              f"minutes {step['minutes'] or '-'}")
     return settings

@@ -15,9 +15,9 @@ if 'bank' in SCEN: fish.update(full_action='Bank nearby',banker_color='PINK')
 if SCEN=='total': fish['total_items']='100'
 if SCEN=='clash': fish['resource_color']='PINK'
 json.dump({'presets':{'fly':fish}},open(R+'/gathering_presets.json','w'))
-steps=[dict(preset='Processing: cook',tab='Tab 1',minutes='10',count=''),
-       dict(preset='Gathering: fly',tab='',minutes='20-30',count='',tool_slots='0, 1 all',tool_tab='Tab 7'),
-       dict(preset='Crafting: craft',tab='Main tab',minutes='',count='100')]
+steps=[dict(preset='Processing: cook',tab='Tab 1',minutes='10'),
+       dict(preset='Gathering: fly',tab='',minutes='20-30',tool_slots='0, 1 all',tool_tab='Tab 7'),
+       dict(preset='Crafting: craft',tab='Main tab',minutes='6-9')]
 TABS.clear(); TABS.update({1:['A','B'],2:['raw'],8:['rod','feather']})
 json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-18',short_break_length='20-90',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']='r' if MODE=='routine' else 'fly'

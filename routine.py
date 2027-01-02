@@ -3,8 +3,8 @@ Go through several crafting, processing, herb cleaning, magic, fruit basket and 
 one run, from one bank.
 
 Each step is a preset saved in AIO_Crafting, AIO_Processing, herb_clean, AIO_Magic, fruit_basket or
-AIO_Gathering, the bank tab its materials are in, and how long to do it (minutes, an amount, or until the
-materials run out). The steps repeat in order until the run time is up. When a step runs out of materials, or won't start
+AIO_Gathering, the bank tab its materials are in, and how long to do it (minutes, or until the materials
+run out). The steps repeat in order until the run time is up. When a step runs out of materials, or won't start
 3 trips in a row, the next one goes on; if it fails again on its next turn it's left out.
 
 Tools: a step whose preset has locked slots (a knife, say) can name the place of its tool in
@@ -48,7 +48,6 @@ from gathering_activity import Gathering, visible
 from herb_activity import HerbCleaning
 from processing_activity import Processing
 from teleport_activity import Teleporting
-from ui_common import parse_count
 
 
 def magic(settings, keep):
@@ -83,10 +82,9 @@ class Step:
 
     def new_limits(self):
         self.turn_failed = False
-        minutes, count = self.settings['minutes'], self.settings['count']
+        minutes = self.settings['minutes']
         self.ends_at = time.time() + 60 * random.uniform(*minutes) if minutes else None
         self.made_before = self.work.made
-        self.target = parse_count(count, self.label) if count else None
 
     def begin(self):
         """Its turn starts: from here on the bank and the settings are this step's."""
@@ -101,11 +99,10 @@ class Step:
             f2.CAMERA_ZOOM = zoom
             if f2.in_game():
                 f2.reset_camera()
-        ends = [f'{(self.ends_at - time.time()) / 60:.0f} min'] if self.ends_at else []
-        ends += [f'{self.target} made'] if self.target else []
+        ends = f'{(self.ends_at - time.time()) / 60:.0f} min' if self.ends_at else None
         where = f', {f2.bank_tab_name(self.tab)}' if self.tab else ''
-        f2.say(f"=== Now {self.label}{where}, until {' or '.join(ends) or 'it runs out'} ===")
-        f2.log_event('routine_step', self.label, f"{where[2:]} until {' or '.join(ends) or 'used up'}".strip())
+        f2.say(f"=== Now {self.label}{where}, until {ends or 'it runs out'} ===")
+        f2.log_event('routine_step', self.label, f"{where[2:]} until {ends or 'used up'}".strip())
 
     def use_bank_tab(self):
         if self.tab:                    # gathering doesn't need one
@@ -145,7 +142,7 @@ class Step:
         self.end()
         self.new_limits()
         if for_good:
-            self.ends_at = self.target = None
+            self.ends_at = None
 
     def end(self):
         # it never started: maybe only half the materials came along, so learn that anew
@@ -182,9 +179,7 @@ class Step:
         f2.log_event('routine_step_failed', self.label, why)
 
     def over(self):
-        return bool(self.turn_failed
-                    or (self.ends_at and time.time() >= self.ends_at)
-                    or (self.target and self.work.made - self.made_before >= self.target))
+        return bool(self.turn_failed or (self.ends_at and time.time() >= self.ends_at))
 
     def add_time(self, seconds):
         """Breaks and pauses don't count."""
@@ -294,7 +289,7 @@ def run(steps, tools, settings, log):
 
     def show_step():
         """The dashboard shows the current step, and when the whole run ends."""
-        f2.PROGRESS.begin(step.target, step_ends_at(), step.work.unit, step.label, run_ends_at=t_end)
+        f2.PROGRESS.begin(None, step_ends_at(), step.work.unit, step.label, run_ends_at=t_end)
 
     def time_up(reason):
         if begun and step.work.at_bank and not step.work.away and f2.in_game():
@@ -401,8 +396,7 @@ def run(steps, tools, settings, log):
             step.failed_turns = 0
         log.end_trip()
         f2.PROGRESS.update(step.work.made - step.made_before, step_ends_at(), t_end)
-        f2.say(f'{step.label}: {step.work.made - step.made_before}'
-               + (f'/{step.target}' if step.target else '') + f' {step.work.unit}')
+        f2.say(f'{step.label}: {step.work.made - step.made_before} {step.work.unit}')
 
         # Natural stopping point: end of a trip. Trips to the bank take their breaks themselves.
         if not step.work.break_places:
