@@ -8,7 +8,7 @@ blind (the second screen looks like nothing it knows) | crowd (your main's name 
 the second screen)"""
 import json, os, sys
 scen=sys.argv[1]
-ITEMS_ASKED={'receive':[],'missing':[('Coal',None),('Dragon bones',50)],'nothing':[('Dragon bones',50)]}.get(scen,[('Coal',None),('Coins',1500000),('Raw monkfish',250)])
+ITEMS_ASKED={'receive':[],'missing':[('Coal',None),('Dragon bones',50)],'nothing':[('Dragon bones',50)]}.get(scen,[('Coal',None),('Coins',1500000),('Raw monkfish',250),('Strawberries(5)',10)])
 os.environ.update(OSRS_TRADE=json.dumps(dict(id=7,account='Test Acc1',partner='Main-Man 20',world=330 if scen=='hop' else None,items=[dict(name=n,amount=a) for n,a in ITEMS_ASKED])),OSRS_ROTATION='1',OSRS_ACCOUNT='Test Acc1')
 from game import *
 import cv2, numpy as np
@@ -20,8 +20,8 @@ class G(Game):
     script='supply_trade'; lost=0.03
     def setup(s):
         global f2; f2=s.f2
-        s.spr={'Coal':wiki('Coal'),'Coal bag':wiki('Coal_bag'),'Coins':wiki('Apples_5'),'Raw monkfish':wiki('Banana'),'gift':wiki('Tomato'),'tool':wiki('Basket'),'Junk':wiki('Orange')}
-        s.stock={'Junk':900,'Coal bag':1,'Coal':12000,'Coins':9000000,'Raw monkfish':4000}
+        s.spr={'Coal':wiki('Coal'),'Coal bag':wiki('Coal_bag'),'Coins':wiki('Apples_5'),'Raw monkfish':wiki('Banana'),'gift':wiki('Tomato'),'tool':wiki('Basket'),'Junk':wiki('Orange'),'Strawberries(5)':wiki('Apples_5')}
+        s.stock={'Junk':900,'Coal bag':1,'Coal':12000,'Coins':9000000,'Raw monkfish':4000,'Strawberries(5)':821}; s.tab_of={'Coal':3,'Raw monkfish':6,'Strawberries(5)':6}
         s.inv={3:'Junk',4:'Junk'}; s.locked=(0,) if scen=='locked' else ()
         if s.locked: s.inv[0]='tool'
         s.search=None; s.note=s.keep=False; s.menu=None; s.ask=None; s.amount=''; s.typed=''; s.chat=[]; s.t=None; s.given={}; s.tries=0; s.said=[]; s.world=301; s.banked=collections.Counter()
@@ -33,6 +33,15 @@ class G(Game):
         if scen!='request' and clock[0]>s.arrive: out.append(('main',(255,0,128),400,380,440,410))
         return out
     def shown(s): return [k for k in s.stock if (s.stock[k] or s.keep) and (not s.search or s.search.lower() in k.lower())]
+    def layout(s):                      # ([(item, x, y)], [(y of the line, heading or '')]): on a search every tab has a heading
+        if s.search is None: return [(k,127+48*(i%8),112+36*(i//8)) for i,k in enumerate(s.shown())],[]
+        out,lines,y=[],[],112
+        for tab in range(8):
+            if tab: lines.append((y,f'Tab {tab}')); y+=27
+            here=[k for k in s.shown() if s.tab_of.get(k,0)==tab]
+            out+=[(k,127+48*(i%8),y+36*(i//8)) for i,k in enumerate(here)]; y+=36*((len(here)+7)//8)
+        return out,lines
+    def at_item(s): return next((k for k,x,y in s.layout()[0] if s.inside((x,x+25,y,y+21),5)),None)
     def paint_key(s): return (s.search,s.note,s.keep,str(s.menu),s.ask,s.typed,tuple(s.chat),str(s.t),tuple(s.stock.items()))
     def frame(s):
         d=super().frame()
@@ -45,9 +54,11 @@ class G(Game):
             for i,(text,color) in enumerate(s.chat[-7:]): ink(d,text,'plain',14,655+14*i,color)
         if s.bank:
             for on,(x1,x2,y1,y2) in ((s.note,f2.NOTE_BUTTON),(s.keep,f2.PLACEHOLDER_BUTTON),(s.ask=='search',(345,388,606,635))): cv2.rectangle(d,(x1+2,y1+2),(x2-2,y2-2),(20,20,130) if on else (60,70,80),-1)
-            for i,k in enumerate(s.shown()):
-                x1,x2,y1,y2=f2.bank_spots[i]
-                if s.stock[k]: paste(d,s.spr[k],int(x1),int(y1))
+            b=d[35:606,60:560]; b[(b==(41,53,62)).all(axis=2)]=(52,64,73)        # the real colour: the lines are only a little darker
+            items,lines=s.layout()
+            for y,title in lines: d[y:y+2,122:497]=(44,52,60); ink(d,title,'plain',123,y+9,(0,0,0)); ink(d,title,'plain',122,y+8,(162,216,228))
+            for k,x,y in items:
+                if s.stock[k]: paste(d,s.spr[k],x,y)
         for i in s.locked:
             if s.bank: x1,x2,y1,y2=map(int,f2.inventory_spots[i]); cv2.rectangle(d,(x1-7,y1-6),(x2+3,y2+5),(0,0,230),2)
         if s.t:
@@ -108,8 +119,8 @@ class G(Game):
             i=next((i for i,q in enumerate(f2.inventory_spots) if s.inside(q,5) and i in s.inv),None)
             if i is not None: n=s.inv[i]; s.on=('offer',i); lines=[(o,n) for o in('Offer','Offer-5','Offer-10','Offer-All','Offer-X','Examine')]
         elif s.bank:
-            i=next((i for i,q in enumerate(f2.bank_spots) if s.inside(q,5) and i<len(s.shown())),None)
-            if i is not None: n=s.shown()[i]; s.on=('bank',n); lines=[(o,n) for o in('Withdraw-14','Withdraw-1','Withdraw-5','Withdraw-10','Withdraw-X','Withdraw-All','Withdraw-All-but-1','Examine')]
+            n=s.at_item()
+            if n: s.on=('bank',n); lines=[(o,n) for o in('Withdraw-14','Withdraw-1','Withdraw-5','Withdraw-10','Withdraw-X','Withdraw-All','Withdraw-All-but-1','Examine')]
         elif s.logged and s.inside((400,440,380,410)) and scen!='request' and clock[0]>s.arrive:
             s.on=('main',None); lines=[('Follow','Some Guy  (level-3)'),('Trade with','Some Guy  (level-3)'),('Follow',MAIN+'  (level-126)'),('Trade with',MAIN+'  (level-126)'),('Walk here',None)]
         if lines:

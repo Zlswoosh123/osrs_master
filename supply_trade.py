@@ -41,6 +41,11 @@ REPORT_EVERY = 4                        # seconds between two words to the dashb
 SEARCH_BUTTON = (348, 380, 610, 630)    # the magnifying glass in the bank (x1, x2, y1, y2)
 SEARCH_PROMPT = 'contain the following text'
 SEARCH_LOOKS = 24                       # how many of the found items it checks
+# What the search finds is listed per bank tab: a thin line across the bank, a heading ("Tab 1"), then
+# its items. Measured on screenshots; the numbers are from a line to the first item spot under it.
+LINES_AREA = (160, 105, 496, 600)       # where such a line shows (left, top, right, bottom)
+LINE_GREY, HEADING_RGB = 52, (228, 218, 162)
+UNDER_HEADING, UNDER_LINE = 27, 12      # with and without a heading
 CHAT_AREA = (12, 650, 512, 776)         # the chat lines (left, top, right, bottom)
 TRADE_AREA = (55, 180, 562, 500)        # both trade screens
 WISHES = 'wishes to trade with you.'
@@ -167,14 +172,45 @@ def search_bank(name):
     f2.hwait(1.0, 0.3, lo=0.7, hi=1.8)          # the bank shows what fits
 
 
+def found_spots(shot):
+    """Spots like f2.bank_spots, for every place where the bank can show an item now: on a search the
+    headings of the tabs push the items down. shot: the whole game as an RGB array."""
+    left, top, right, bottom = LINES_AREA
+    grey = shot[top:bottom, left:right].mean(axis=2)
+    line = (np.abs(grey - LINE_GREY) < 4).mean(axis=1) > 0.8
+    lines = [top + y for y in np.flatnonzero(line[1:] & ~line[:-1]) + 1]
+    first = f2.bank_spots[0][2]
+    starts = [(first, 0)]
+    for y in lines:
+        below = shot[y + 5:y + 18, 118:152].astype(int)
+        heading = (np.abs(below - HEADING_RGB).max(axis=2) < 25).sum() >= 15
+        starts.append((y + (UNDER_HEADING if heading else UNDER_LINE), y))
+    height, pitch = f2.bank_spots[0][3] - first, f2.BANK_PITCH[1]
+    out = []
+    for (y, _), end in zip(starts, [line for _, line in starts[1:]] + [bottom]):
+        while y + height <= end:
+            out += [(x1, x2, y, y + height) for x1, x2, _, _ in f2.bank_spots[:f2.BANK_COLUMNS]]
+            y += pitch
+    return out
+
+
+def found_items():
+    """The spots that hold an item: one that is in the bank has a black outline, a placeholder hasn't."""
+    f2.human_move(random.uniform(120, 460), random.uniform(680, 760), .15, .35)     # hover text could cover some
+    time.sleep(random.uniform(0.15, 0.3))
+    shot = look((0, 0, 865, 830))
+    dark = shot.max(axis=2) < 25
+    return [(x1, x2, y1, y2) for x1, x2, y1, y2 in found_spots(shot) if dark[y1 - 1:y2 + 2, x1 - 3:x2 + 3].sum() >= 20]
+
+
 def take_out(item, used):
     """Search, find the item by its name in the right-click menu and take it out. used: how many inventory
     slots are full. Returns None, or why not."""
     name, amount = item['name'], item['amount']
     search_bank(name)
-    for slot in f2.bank_items(range(SEARCH_LOOKS)):
+    for spot in found_items()[:SEARCH_LOOKS]:
         for _ in range(2):
-            f2._right_click(*f2.bank_spots[slot])
+            f2._right_click(*spot)
             lines = open_menu()
             if lines:
                 break
