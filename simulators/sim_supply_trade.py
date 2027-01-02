@@ -6,10 +6,12 @@ the first time) | missing (one item isn't in the bank) | nothing (none of them i
 dashboard while it waits) | never (your main doesn't come) | locked (a tool in a locked slot) | hop |
 blind (the second screen looks like nothing it knows) | crowd (your main's name inside a longer one on
 the second screen) | late (Accept on the second screen also takes a few seconds). Accept on the first screen
-always does, after every change of the offer."""
+always does, after every change of the offer. part ("strawb" is enough for Strawberries(5)) | plural
+("Strawberries(5)s") | twofit ("coal" in two other names) | lostkey (a typed letter gets lost the first time) |
+shut (the search closes while typing)."""
 import json, os, sys
 scen=sys.argv[1]
-ITEMS_ASKED={'receive':[],'missing':[('Coal',None),('Dragon bones',50)],'nothing':[('Dragon bones',50)]}.get(scen,[('Coal',None),('Coins',1500000),('Raw monkfish',250),('Strawberries(5)',10)])
+ITEMS_ASKED={'receive':[],'missing':[('Coal',None),('Dragon bones',50)],'nothing':[('Dragon bones',50)],'part':[('Coal',None),('strawb',10)],'plural':[('raw monkfishs',None)],'twofit':[('Coins',1500000),('coal b',None)]}.get(scen,[('Coal',None),('Coins',1500000),('Raw monkfish',250),('Strawberries(5)',10)])
 os.environ.update(OSRS_TRADE=json.dumps(dict(id=7,account='Test Acc1',partner='Main-Man 20',world=330 if scen=='hop' else None,items=[dict(name=n,amount=a) for n,a in ITEMS_ASKED])),OSRS_ROTATION='1',OSRS_ACCOUNT='Test Acc1')
 from game import *
 import cv2, numpy as np
@@ -22,7 +24,7 @@ class G(Game):
     def setup(s):
         global f2; f2=s.f2
         s.spr={'Coal':wiki('Coal'),'Coal bag':wiki('Coal_bag'),'Coins':wiki('Apples_5'),'Raw monkfish':wiki('Banana'),'gift':wiki('Tomato'),'tool':wiki('Basket'),'Junk':wiki('Orange'),'Strawberries(5)':wiki('Apples_5')}
-        s.stock={'Junk':900,'Coal bag':1,'Coal':12000,'Coins':9000000,'Raw monkfish':4000,'Strawberries(5)':821}; s.tab_of={'Coal':3,'Raw monkfish':6,'Strawberries(5)':6}
+        s.stock={'Junk':900,'Coal bag':1,'Coal':12000,'Coins':9000000,'Raw monkfish':4000,'Strawberries(5)':821}; s.stock.update({'Coal bar':5} if scen=='twofit' else {}); s.spr['Coal bar']=wiki('Coal'); s.tab_of={'Coal':3,'Raw monkfish':6,'Strawberries(5)':6}
         s.inv={3:'Junk',4:'Junk'}; s.locked=(0,) if scen=='locked' else ()
         if s.locked: s.inv[0]='tool'
         s.search=None; s.note=s.keep=False; s.menu=None; s.ask=None; s.amount=''; s.typed=''; s.chat=[]; s.t=None; s.given={}; s.tries=0; s.said=[]; s.world=301; s.banked=collections.Counter()
@@ -188,7 +190,10 @@ class G(Game):
     def on_spot(s,name):
         if name=='banker' and not s.t: s.bank=True; s.search=None; s.ask=None
     def on_key(s,k):
-        if s.ask=='search' and len(k)==1: s.typed+=k; s.search=s.typed
+        if s.ask=='search' and len(k)==1:
+            if scen=='lostkey' and s.typed=='Co' and not s.st['key lost']: s.st['key lost']+=1; return
+            if scen=='shut' and len(s.typed)==3 and not s.st['shut']: s.st['shut']+=1; s.ask=s.search=None; return
+            s.typed+=k; s.search=s.typed
         elif s.ask=='amount' and k.isdigit(): s.typed+=k
         elif s.ask=='amount' and k=='enter': s.ask=None; s.out(s.want,int(s.typed))
         elif len(k)==1 or k=='enter': s.hop=getattr(s,'hop','')+k
@@ -215,7 +220,8 @@ if left: wrong.append(f'inventory {left}')
 if g.note: wrong.append('notes left on')
 if g.logged: wrong.append('still logged in')
 if scen=='hop' and '::hop 330' not in g.hop: wrong.append('no hop')
-want={k:min(g.taken[k],a or 10**9) for k,a in ITEMS_ASKED if k!='Dragon bones'} if scen not in('switch','crowd','nothing','cancel','never','blind') else {}
+FULL={'strawb':'Strawberries(5)','raw monkfishs':'Raw monkfish'}
+want={FULL.get(k,k):min(g.taken[FULL.get(k,k)],a or 10**9) for k,a in ITEMS_ASKED if k not in('Dragon bones','coal b')} if scen not in('switch','crowd','nothing','cancel','never','blind') else {}
 if g.given!=want: wrong.append(f'gave {g.given} not {want}')
 if scen not in('switch','crowd','nothing','cancel','never','blind') and dict(ITEMS_ASKED).get('Coins') and g.given.get('Coins')!=1500000: wrong.append('wrong amount')
 print('  ',g.said[-1],'| PROBLEM: '+'; '.join(wrong) if wrong else '| ok')

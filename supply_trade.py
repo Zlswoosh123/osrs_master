@@ -151,8 +151,8 @@ def search_open():
     return f2._quantity_selected(SEARCH_BUTTON[0] - 4, SEARCH_BUTTON[1] + 4, 606, 635) and not chat_line_showing()
 
 
-def search_bank(name):
-    for attempt in range(4):                    # the first click may only end the search before this one
+def open_search():
+    for _ in range(4):                          # the first click may only end the search before this one
         if not f2.bank_is_open():
             raise Failed('the bank closed while looking for the items')
         f2.move_mouse(*SEARCH_BUTTON, click=True)
@@ -160,16 +160,29 @@ def search_bank(name):
         f2.hwait(0.3, 0.3, lo=0.2, hi=0.7)
         f2.human_move(x, y, .15, .35)           # its hover text could cover the button
         if f2.wait_for(search_open, timeout=2.0, poll=(0.25, 0.4)):
-            break
-    else:
-        raise Failed(f"the bank's search did not open - see {f2._save_unknown_screen('bank_search')}")
-    for c in name:
+            return
+    raise Failed(f"the bank's search did not open - see {f2._save_unknown_screen('bank_search')}")
+
+
+def type_search(text):
+    """False if the search closed on the way."""
+    for c in text:
         f2.focus_game()
-        if not f2._game_has_keyboard() or not search_open():
-            raise Failed('the bank search closed while typing')
+        if not f2._game_has_keyboard() or not f2.wait_for(search_open, timeout=1.0, poll=(0.1, 0.2)):
+            return False
         pyautogui.write(c, _pause=False)
         time.sleep(f2.human_wait(0.11, 0.35, lo=0.05, hi=0.35, mood=False))
-    f2.hwait(1.0, 0.3, lo=0.7, hi=1.8)          # the bank shows what fits
+    return True
+
+
+def search_bank(text):
+    for _ in range(3):
+        open_search()
+        if type_search(text):
+            f2.hwait(1.0, 0.3, lo=0.7, hi=1.8)      # the bank shows what fits
+            return
+        f2.say('The bank search closed while typing - once more')
+    raise Failed(f"the bank search closed while typing - see {f2._save_unknown_screen('bank_search')}")
 
 
 def found_spots(shot):
@@ -203,35 +216,69 @@ def found_items():
     return [(x1, x2, y1, y2) for x1, x2, y1, y2 in found_spots(shot) if dark[y1 - 1:y2 + 2, x1 - 3:x2 + 3].sum() >= 20]
 
 
+def item_at(spot):
+    """Right-click it: (its name, {'Withdraw-All': box, 'Withdraw-X': box}), and the menu stays open. The
+    name is None if the menu did not show or could not be read."""
+    for _ in range(2):
+        f2._right_click(*spot)
+        lines = open_menu()
+        if lines:
+            break
+    name, options = None, {}
+    for text, box in lines:
+        found = re.match(r'(Withdraw-All|Withdraw-X) ?(.+)$', text, re.IGNORECASE)
+        if found and not found[2].startswith('-'):      # "Withdraw-All-but-1" is another option
+            name, options[found[1].lower()] = found[2], box
+    return name, options
+
+
+def find_item(asked):
+    """Search for it and right-click what was found until the menu has that name. A part of the name will
+    do if only one item has it. Returns (name, options) with the menu open, or (None, why not)."""
+    spots, singular = [], asked[:-1] if len(asked) > 3 and asked.lower().endswith('s') else asked
+    for text in (asked, singular, asked):       # again: a key can get lost, or the game says "arrow", not "arrows"
+        search_bank(text)
+        spots = found_items()
+        if spots:
+            break
+    if not spots:
+        return None, f'no {asked} in the bank: the search found nothing - see {f2._save_unknown_screen("bank_item")}'
+    seen = {}
+    for spot in spots[:SEARCH_LOOKS]:
+        name, options = item_at(spot)
+        if name and game_text.same(name, asked):
+            return name, options
+        leave_menu()
+        if name:
+            seen.setdefault(name, spot)
+    if len(seen) == 1 and len(spots) == 1 and singular.lower() in next(iter(seen)).lower():
+        name, options = item_at(spots[0])
+        if name in seen:
+            f2.say(f'"{asked}" is {name} in the bank')
+            return name, options
+        leave_menu()
+    if not seen:
+        return None, f"no {asked} in the bank: could not read what the search found - see {f2._save_unknown_screen('bank_item')}"
+    return None, f"no {asked} in the bank, but {', '.join(list(seen)[:5])}{' and more' if len(seen) > 5 else ''}: type the full name"
+
+
 def take_out(item, used):
-    """Search, find the item by its name in the right-click menu and take it out. used: how many inventory
-    slots are full. Returns None, or why not."""
-    name, amount = item['name'], item['amount']
-    search_bank(name)
-    for spot in found_items()[:SEARCH_LOOKS]:
-        for _ in range(2):
-            f2._right_click(*spot)
-            lines = open_menu()
-            if lines:
-                break
-        named = [(text, box) for text, box in lines
-                 if game_text.same(text, f'Withdraw-All {name}') or game_text.same(text, f'Withdraw-X {name}')]
-        if not named:
-            leave_menu()
-            continue
-        option = 'Withdraw-All' if amount is None else 'Withdraw-X'
-        box = next((box for text, box in named if text.startswith(option)), None)
-        if box is None:
-            leave_menu()
-            return f'no "{option}" in the menu of {name}'
-        click_line(box)
-        if amount is not None:
-            if not f2.wait_for(f2.enter_amount_prompt, timeout=3, poll=(0.25, 0.4)) or not f2._type_amount(amount):
-                return f'could not type the amount of {name}'
-        if f2.wait_for(lambda: len(f2.occupied_slots()) > used, timeout=3.5, poll=(0.25, 0.45)):
-            return None
-        return f'{name} did not come out of the bank'
-    return f'no {name} in the bank'
+    """Find it in the bank and take it out. used: how many inventory slots are full. Returns None, or why not."""
+    name, options = find_item(item['name'])
+    if name is None:
+        return options
+    amount, item['name'] = item['amount'], name     # from here on as the game writes it
+    option = 'Withdraw-All' if amount is None else 'Withdraw-X'
+    if option.lower() not in options:
+        leave_menu()
+        return f'no "{option}" in the menu of {name}'
+    click_line(options[option.lower()])
+    if amount is not None:
+        if not f2.wait_for(f2.enter_amount_prompt, timeout=3, poll=(0.25, 0.4)) or not f2._type_amount(amount):
+            return f'could not type the amount of {name}'
+    if f2.wait_for(lambda: len(f2.occupied_slots()) > used, timeout=3.5, poll=(0.25, 0.45)):
+        return None
+    return f'{name} did not come out of the bank'
 
 
 def prepare(job):
@@ -255,12 +302,14 @@ def prepare(job):
                 used = len(f2.occupied_slots())
                 if used >= f2.INVENT_CAPACITY:
                     problems.append(f'no room for {item["name"]}')
+                    item['missed'] = True
                     continue
                 job.tell(f'Getting {amount_text(item)} out of the bank')
                 problem = take_out(item, used)
                 if problem:
                     f2.say(problem)
                     problems.append(problem)
+                    item['missed'] = True
         finally:
             if f2.bank_is_open():
                 f2.withdraw_notes(False)
@@ -578,7 +627,7 @@ def run(job):
         decline()
         if keep is not None and f2.in_game():
             put_away(keep)
-    gave = [amount_text(item) for item in job.items if not any(item['name'] in p for p in problems)]
+    gave = [amount_text(item) for item in job.items if not item.get('missed')]
     done = ([f"gave {', '.join(gave)}"] if gave else []) + ([f'got {got} inventory slot(s) of items'] if got > 0 else [])
     return '; '.join(done + problems) or 'nothing changed hands'
 
