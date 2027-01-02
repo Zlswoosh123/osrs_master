@@ -13,7 +13,7 @@ FRUIT={'apples':('Cooking_apple','Apples_5'),'banana':('Banana','Apples_5'),'str
 class G(Game):
     script='fruit_basket'
     settings=dict(bank_tab=None,fruit_slot=0,basket_slot=1,keep_slots=[],safety_color=None,ge_color=None,afk_every=(1,5),afk_length=(8,75),
-        short_break_every=(3,9),short_break_length=(25,180),long_break_every=(30,70),long_break_length=(6,13))
+        short_break_every=(4,18),short_break_length=(20,90),long_break_every=(45,100),long_break_length=(6,13))
     def setup(s):
         s.settings=dict(s.settings); f,full=FRUIT.get(s.scen,('Orange','Oranges_5'))
         s.spr={'fruit':wiki(f),'basket':wiki('Basket'),'full':wiki(full),'tool':wiki('Coal_bag'),'other':wiki('Coal')}

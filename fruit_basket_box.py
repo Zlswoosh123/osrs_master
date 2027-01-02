@@ -42,11 +42,7 @@ SECTIONS = [
     run_section(Text('total', 'Baskets to fill (number, or range 800-1200; blank = no limit):', '',
                      count_or_blank('Baskets to fill'))),
 ]
-OWN_DEFAULTS = {                # more time off than the other scripts: this one is all clicking
-    'run_hours': '1-3',
-    'short_break_every': '3-9', 'short_break_length': '25-180',
-    'long_break_every': '30-70', 'long_break_length': '6-13',
-}
+OWN_DEFAULTS = {'run_hours': '1-3', 'long_break_length': '6-13'}     # a bit more time off: this one is all clicking
 DEFAULTS = settings_form.default_values(SECTIONS, OWN_DEFAULTS)
 
 

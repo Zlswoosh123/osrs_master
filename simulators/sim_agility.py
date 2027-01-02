@@ -19,7 +19,7 @@ class G(Game):
             import combat_vision; combat_vision.click_mark = lambda at: (s.mark, setattr(s, 'mark', None))[0]
         s.after(0, cross)
         # the module name of the settings window isn't script + '_box' here
-        mod('agility_box', settings=dict(run_hours=s.hours, camera_zoom=None, short_break_every=(4, 12), short_break_length=(20, 90),
+        mod('agility_box', settings=dict(run_hours=s.hours, camera_zoom=None, short_break_every=(4, 18), short_break_length=(20, 90),
             long_break_every=(45, 100), long_break_length=(5, 13), total=None, course=C.name, marks=True, portals=True, eat_below=None))
         s.px = int(sys.argv[5]) if len(sys.argv) > 5 else 30
         s.obs = W['obstacles']; s.i = 0; s.busy = False; s.xp = 1000; s.path = []; s.goal = None; s.marks = []; s.portal = None; s.used = False

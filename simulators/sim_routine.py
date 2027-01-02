@@ -74,7 +74,7 @@ if HERB:
 json.dump({'presets':{'herbs':dict(**(dict(method='Click the herbs') if 'hand' in SCEN else {}),bank_slot='0',keep_slots='0' if 'runes' in SCEN else '',total_herbs='100000',run_hours=H)}},open(R+'/herb_clean_presets.json','w'))
 json.dump({'presets':{'gems2':gems2,'craft':craft,'gems':gems,'arrows':arrows}},open(R+'/presets.json','w'))
 json.dump({'presets':{'cook':cook}},open(R+'/processing_presets.json','w'))
-json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-90',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
+json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-18',short_break_length='20-90',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
 PIE='pie' in SCEN
 if PIE:                                                   # four ingredients, three steps
     pie=dict(craft,bank_slots='0-3',steps=[dict(a='0-6',b='7-13',actions='7',ticks='2'),dict(a='7-13',b='14-20',actions='7',ticks='2'),dict(a='14-20',b='21-27',actions='7',ticks='2')])

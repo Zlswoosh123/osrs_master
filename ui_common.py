@@ -130,20 +130,24 @@ def cannot_start(why):
 # ------------------------------------------------------------------- breaks
 MAX_BREAK_MIN = 14        # in-game logout timer is 15 min; breaks stay under it
 BREAK_DEFAULTS = {
-    "short_break_every": "4-12",        # minutes
+    "short_break_every": "4-18",        # minutes
     "short_break_length": "20-90",      # seconds
     "long_break_every": "45-100",       # minutes
     "long_break_length": "5-13",        # minutes
 }
-OLD_LONG_BREAKS = ("10-35", "25-70")    # what "long break every" was filled in with before
-OLD_SHORT_LENGTH = "20-150"             # the same for "short break length"
-SAVED_SINCE = "break_defaults"          # in presets saved since the short breaks got shorter
+OLD_DEFAULTS = {                        # what these boxes were filled in with before (the last of each: fruit baskets)
+    "short_break_every": ("4-12", "3-9"),
+    "short_break_length": ("20-150", "25-180"),
+    "long_break_every": ("10-35", "25-70", "30-70"),
+}
+SAVED_WITH = "break_defaults"           # in a preset: the defaults there were when it was saved
+DEFAULTS_NOW = " ".join(BREAK_DEFAULTS.values())
 
 
 def parse_breaks(values):
     """The break boxes of a settings window -> the settings functions2.BreakScheduler takes."""
     breaks = {
-        "short_break_every": parse_minutes_range(values["short_break_every"], "Short break every", example="4-12"),
+        "short_break_every": parse_minutes_range(values["short_break_every"], "Short break every", example="4-18"),
         "short_break_length": parse_minutes_range(values["short_break_length"], "Short break length",
                                                   MAX_BREAK_MIN * 60, "seconds", "20-90"),
         "long_break_every": parse_minutes_range(values["long_break_every"], "Long break every", example="45-100"),
@@ -177,17 +181,12 @@ def add_bank_tab_row(parent, row, var):
 
 
 def with_new_breaks(preset):
-    """An older preset: break times that were at an old default go to today's default. A range
-    you picked yourself stays."""
-    def was(key, *old):
-        return str(preset.get(key)).replace(" ", "") in old
-
-    new = {}
-    if "short_break_every" not in preset and was("long_break_every", *OLD_LONG_BREAKS):
-        new["long_break_every"] = BREAK_DEFAULTS["long_break_every"]
-    if SAVED_SINCE not in preset and was("short_break_length", OLD_SHORT_LENGTH):
-        new["short_break_length"] = BREAK_DEFAULTS["short_break_length"]
-    return {**preset, **new}
+    """A preset from before today's defaults: break times at an old default go to today's.
+    Any other range was typed in, and stays."""
+    if preset.get(SAVED_WITH) == DEFAULTS_NOW:
+        return preset
+    return {**preset, **{key: BREAK_DEFAULTS[key] for key, old in OLD_DEFAULTS.items()
+                         if str(preset.get(key)).replace(" ", "") in old}}
 
 
 # ------------------------------------------------------------------- presets
@@ -282,7 +281,7 @@ class PresetBar:
                 "Overwrite preset", f'A preset named "{name}" already exists. Overwrite it?{where}',
                 parent=self.window):
             return
-        done, problem = self._try(lambda: shared_presets.save(self.path, name, {**self.snapshot(), SAVED_SINCE: "20-90"}))
+        done, problem = self._try(lambda: shared_presets.save(self.path, name, {**self.snapshot(), SAVED_WITH: DEFAULTS_NOW}))
         if not done:
             return
         self._refresh(name)
