@@ -3522,7 +3522,7 @@ class _Attention:
     next target while waiting) and 'distracted' (watching something else: a few seconds
     late, mouse mostly left alone). Each phase lasts a few minutes, varied.
     """
-    PHASE_MIN = {'focused': (2, 12, 4), 'distracted': (3, 25, 10)}   # (shortest, longest, typical) minutes
+    PHASE_MIN = {'focused': (2, 12, 4), 'distracted': (3, 18, 7)}   # (shortest, longest, typical) minutes
 
     def __init__(self):
         self.mode = random.choice(['focused', 'distracted'])

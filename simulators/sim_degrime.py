@@ -186,7 +186,7 @@ f2.bank_selected_tab=lambda:1; f2._other_screen_point=lambda:(-500,400); f2._mov
 if scen=='logout':
     f2.ensure_logged_in=lambda:(g['logged'] or g.update(logged=True,tab='inv',bank=False)) and None
 f2.LOGOUT_WHEN_DONE=False; f2.LOGOUT_ON_LONG_BREAK_CHANCE=0
-_set=dict(by_hand=HAND,safety_color=None,ge_color=None,bank_tab=None,bank_slot=0,keep_slots=[0] if not HAND or scen=='locked' else [],total_herbs=10**6,run_hours=hours,camera_zoom=None,short_break_every=(4,12),short_break_length=(20,150),long_break_every=(45,100),long_break_length=(5,13))
+_set=dict(by_hand=HAND,safety_color=None,ge_color=None,bank_tab=None,bank_slot=0,keep_slots=[0] if not HAND or scen=='locked' else [],total_herbs=10**6,run_hours=hours,camera_zoom=None,short_break_every=(4,12),short_break_length=(20,90),long_break_every=(45,100),long_break_length=(5,13))
 mod('herb_clean_box',ask=lambda:_set)
 t0=clock[0]; real=_pc()
 try: runpy.run_path(R+'/herb_clean.py',run_name='__main__')

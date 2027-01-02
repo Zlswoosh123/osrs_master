@@ -221,7 +221,7 @@ if CURSE: f2.logout=logout
 import bot_run; bot_run.hitpoints=lambda:int(hp[0])
 T0=clock[0]
 mod('alch_box',CURSE_MODE='Curse + alch + teleport',ask=lambda:dict(mode=MODE,from_bank=False,curse=CSPELL,target_color='PINK',stop_hp=10,teleport=TELE,teleport_ticks=4,spell=spell,item_slots=slots if scen=='many' else [],item_warning=scen=='warn',ge_color=None,
- total_casts=(300 if MODE=='Teleport' and scen!='total' else None) if scen!='total' else 30 if scen=='total' else None,run_hours=float(os.environ.get('HOURS') or 3),short_break_every=(4,12),short_break_length=(20,150),long_break_every=(2,4) if scen=='curse_logout' else (45,100),long_break_length=(5,13)))
+ total_casts=(300 if MODE=='Teleport' and scen!='total' else None) if scen!='total' else 30 if scen=='total' else None,run_hours=float(os.environ.get('HOURS') or 3),short_break_every=(4,12),short_break_length=(20,90),long_break_every=(2,4) if scen=='curse_logout' else (45,100),long_break_length=(5,13)))
 if os.environ.get('SIM_ROUTINE'):       # the same as the only step of routine.py, with everything in the inventory already
     step=dict(sys.modules['alch_box'].ask(),keep_slots=[],staff=None,tools={},bank_slots=[0]); import teleport_activity as ta
     def load(self): self.caster.slots=list(slots); self.caster.items={}; self.fresh_look(); self.loaded=self.away=True

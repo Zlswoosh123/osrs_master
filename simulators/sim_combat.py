@@ -13,7 +13,7 @@ class G(Game):
         eat=None if sc in('normal','onehit','ammo','others','empty','kills','logout','nomiddle','restless','nomark','walks','big') else (20,25)
         mod('combat_box',settings=dict(monster_color='PINK',kills=40 if sc=='kills' else None,eat_below=eat,
             tile_color='TEAL' if sc in('nofood','aggressive') else '(none)',middle_color='(none)' if sc=='nomiddle' else 'YELLOW',run_hours=s.hours,camera_zoom=None,
-            short_break_every=(4,12),short_break_length=(20,150),long_break_every=(45,100),long_break_length=(5,13)))
+            short_break_every=(4,12),short_break_length=(20,90),long_break_every=(45,100),long_break_length=(5,13)))
         COL['TEAL']=(255,255,0)
         s.spr={'food':wiki('Jug_of_wine')}; s.inv={i:'food' for i in range({'food':28,'aggressive':28,'nofood':5}.get(sc,0))}
         if sc=='logout': s.kick=0.03

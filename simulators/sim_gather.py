@@ -19,7 +19,7 @@ steps=[dict(preset='Processing: cook',tab='Tab 1',minutes='10',count=''),
        dict(preset='Gathering: fly',tab='',minutes='20-30',count='',tool_slots='0, 1 all',tool_tab='Tab 7'),
        dict(preset='Crafting: craft',tab='Main tab',minutes='',count='100')]
 TABS.clear(); TABS.update({1:['A','B'],2:['raw'],8:['rod','feather']})
-json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-150',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
+json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-90',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
 os.environ['OSRS_PRESET']='r' if MODE=='routine' else 'fly'
 class F(G):
     script='routine' if MODE=='routine' else 'AIO_Gathering'

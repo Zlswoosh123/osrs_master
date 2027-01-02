@@ -74,7 +74,7 @@ if HERB:
 json.dump({'presets':{'herbs':dict(**(dict(method='Click the herbs') if 'hand' in SCEN else {}),bank_slot='0',keep_slots='0' if 'runes' in SCEN else '',total_herbs='100000',run_hours=H)}},open(R+'/herb_clean_presets.json','w'))
 json.dump({'presets':{'gems2':gems2,'craft':craft,'gems':gems,'arrows':arrows}},open(R+'/presets.json','w'))
 json.dump({'presets':{'cook':cook}},open(R+'/processing_presets.json','w'))
-json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-150',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
+json.dump({'presets':{'r':dict(steps=steps,run_hours=H,short_break_every='4-12',short_break_length='20-90',long_break_every='45-100',long_break_length='5-13')}},open(R+'/routine_presets.json','w'))
 PIE='pie' in SCEN
 if PIE:                                                   # four ingredients, three steps
     pie=dict(craft,bank_slots='0-3',steps=[dict(a='0-6',b='7-13',actions='7',ticks='2'),dict(a='7-13',b='14-20',actions='7',ticks='2'),dict(a='14-20',b='21-27',actions='7',ticks='2')])
@@ -207,7 +207,7 @@ class G(Game):
         if n=='leftover': s.inv={i:'cooked' for i in range(20)}
         if 'oldknife' in n: s.inv={0:'knife'}; s.stock['knife']=0; s.locked=(0,5)
         s.gone=[]; s.target=None
-        s.bmenu=None; s.box=False; s.ready=set() if 'nothing' in n else {6,8,14,15}; s.pin='collectpin' in n
+        s.bmenu=None; s.box=False; s.offers=set() if 'nothing' in n else {6,8,14,15}; s.pin='collectpin' in n
         if 'collectbank' in n: s.bank=True
         if END:
             what,at,then=END[1],int(END[2]),END[3]; tab,per={'fletch':(5,27),'two':(2,14),'pie':(10,7),'cook':(3,28)}[what]
@@ -276,7 +276,7 @@ class G(Game):
         if 'clerk' in SCEN: return [('bank','PINK',386,382,394,390),('clerk','BLUE',374,366,384,379),('fire','GREEN',300,500,350,550)]
         return [('bank','PINK',120,450,170,500),('fire','GREEN',400,300,450,350)]
     def hover_text(s): return 160 if 'clerk' in SCEN and s.inside((372,386,364,381)) else 0
-    def paint_key(s): return (s.bmenu,s.box,len(s.ready),tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,ALCH and s.equip,s.stock['rune']>0,s.note,s.keep,(s.worn,tuple(TABS[10]),tuple(s.stock.values())) if ALCH else 0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
+    def paint_key(s): return (s.bmenu,s.box,len(s.offers),tuple(s.qty.items()),tuple(s.stock.values()) if STACK else 0,bool(s.menu),(tuple(s.stock.values()),str(TABS)) if WATCH or END else 0,s.magic,s.arceuus,ALCH and s.equip,s.stock['rune']>0,s.note,s.keep,(s.worn,tuple(TABS[10]),tuple(s.stock.values())) if ALCH else 0,s.tabsel,s.q,tuple(s.locked),s.rmenu)
     def frame(s):
         if ALCH and s.tab: s.equip=False
         fresh=(len(s.cache)); d=super().frame()
@@ -318,7 +318,7 @@ class G(Game):
         if s.logged and not s.bank:
             if s.box:
                 q=BOX.copy(); e=box_place(0); empty=BOX[e[1]:e[1]+34,e[0]:e[0]+38].copy()
-                for i in {6,8,14,15}-s.ready: x,y=box_place(i); q[y:y+34,x:x+38]=empty
+                for i in {6,8,14,15}-s.offers: x,y=box_place(i); q[y:y+34,x:x+38]=empty
                 d[213:213+q.shape[0],80:80+q.shape[1]]=q
             if s.bmenu: x,y=s.bmenu; d[y:y+BANKER_MENU.shape[0],x:x+BANKER_MENU.shape[1]]=BANKER_MENU
         return d
@@ -343,7 +343,7 @@ class G(Game):
             if s.rng.random()<s.lost: s.st['lost clicks']+=1; return True
             s.st['collect clicks']+=1
             def done():
-                if s.box: n=len(s.ready); s.ready={14} if 'full' in SCEN else set(); s.st['collected']+=n-len(s.ready)
+                if s.box: n=len(s.offers); s.offers={14} if 'full' in SCEN else set(); s.st['collected']+=n-len(s.offers)
             s.after(.6,done); return True
         if s.box: s.bad['clicked with the Collection Box open']+=1
     pinned=False
