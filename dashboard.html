@@ -197,7 +197,7 @@ fieldset label { margin-right: 18px; cursor: pointer; }
     <p class="muted">Without this, send the trade request from your main, and the account accepts it. To let the account ask you: on each account, add your main as a friend. In RuneLite's Player Indicators, highlight friends in colour #8000FF and turn on "Draw tiles under players".</p></section>
   </div>
   <div id="tab-accounts">
-  <section><div class="bar"><h2>Now, today and the last 24 hours</h2><span class="muted" id="account-count"></span><div class="legend right" id="legend"></div>
+  <section><div class="bar"><h2>Now and this period</h2><span class="muted" id="period-note"></span><span class="muted" id="account-count"></span><div class="legend right" id="legend"></div>
       <select id="status" aria-label="Which accounts to show"><option value="">All accounts</option><option value="online">Online</option><option value="stopped">Not online</option></select></div>
     <div class="scroll" id="accounts"></div></section>
   <section><div class="bar"><h2>VMs</h2><span class="muted" id="vm-count"></span></div><div id="vms"></div></section>
@@ -208,12 +208,12 @@ fieldset label { margin-right: 18px; cursor: pointer; }
     <div class="scroll" id="rotations"></div></section>
   <section><div class="bar"><h2 id="line-title">Timeline</h2>
       <span class="right"></span>
-      <button id="rolling">Last 24 hours</button><button id="back" aria-label="Previous day">&#8249;</button>
-      <input type="date" id="day" aria-label="Day on the timeline"><button id="forward" aria-label="Next day">&#8250;</button></div>
+      <button id="rolling">This period</button><button id="back" aria-label="Previous period">&#8249;</button>
+      <input type="date" id="day" aria-label="Day the period on the timeline starts"><button id="forward" aria-label="Next period">&#8250;</button></div>
     <div class="scroll" id="timeline"></div></section>
   <section><div class="bar"><h2 id="history-title"></h2><span class="muted" id="history-note"></span><span class="right"></span>
-      <select id="per-day" aria-label="What to show per day"><option value="working">Working</option><option value="online">Online</option></select>
-      <select id="days" aria-label="How many days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option><option value="90">90 days</option></select></div>
+      <select id="per-day" aria-label="What to show per period"><option value="working">Working</option><option value="online">Online</option></select>
+      <select id="days" aria-label="How many periods"><option value="7">7 periods</option><option value="14" selected>14 periods</option><option value="30">30 periods</option><option value="90">90 periods</option></select></div>
     <div class="scroll" id="history"></div></section>
   <section><div class="bar"><h2>Runs</h2><span class="muted" id="run-count"></span><span class="right"></span>
       <select id="who" aria-label="Account"></select>
@@ -265,7 +265,7 @@ function tip(e, text) {
   e.addEventListener('mouseleave', () => { $('tip').hidden = true; });
 }
 const date = s => new Date(s * 1000);
-// every time and day on the page is Pacific, whatever the device is set to (dashboard.py's days are too)
+// every time and day on the page is Pacific, whatever the device is set to. Hours are counted per period, which goes by the day it starts on (dashboard.py)
 const timeZone = 'America/Los_Angeles';
 const clock = (s, o = {hour: 'numeric', minute: '2-digit'}) => date(s).toLocaleTimeString([], {...o, timeZone});
 const dayName = (s, o = {month: 'short', day: 'numeric'}) => date(s).toLocaleDateString([], {...o, timeZone});
@@ -414,6 +414,8 @@ function drawAccounts() {
   const shown = data.accounts.filter(a => !view.status || (view.status === 'online') === Boolean(a.run && a.run.live));
   $('account-count').textContent = view.status ? `showing ${shown.length} of ${data.accounts.length}` : '';
   $('status').value = view.status;
+  const length = (data.period.end - data.period.start) / 3600;
+  $('period-note').textContent = `since ${dayName(data.period.start, {weekday: 'short'})} ${clock(data.period.start)}, when the blackout ended`;
   const body = shown.map(a => {
     const r = a.run, live = r && r.live;
     const rest = live && r.progress && r.progress.break, back = rest && rest.on && a.state !== 'playing' && a.state !== 'paused';
@@ -427,17 +429,16 @@ function drawAccounts() {
       el('td', {}, !r ? '' : live ? `${r.script} since ${when(r.start)}` : el('span', {className: 'muted'}, `${r.script}: ${r.reason}`),
         ...(r && !live ? [seeStop(r), ...gotTo(r)] : []).filter(Boolean)),     // while it runs: on the VM's card
       el('td', {'data-label': 'VM'}, r ? r.vm : ''),
-      el('td', {className: 'num', 'data-label': 'Working today', tip: total(a.today) ? worked(a.today) : 'Nothing ran today'},
-        ...(total(a.today) ? [`${hm(a.today.playing)} of ${hm(total(a.today))}`, el('small', {className: 'share'}, percent(a.today))] : ['0m'])),
-      el('td', {className: 'num', 'data-label': 'Online today', tip: split(a.today) || 'Not online today'}, hm(online(a.today))),
-      el('td', {className: 'num', 'data-label': 'Last 24 h', tip: split(a.last24) || 'Not online'}, hm(online(a.last24))),
-      el('td', {tip: `${hm(online(a.last24))} of the last 24 hours\n${split(a.last24)}`},
-        el('div', {className: 'meter', role: 'img', 'aria-label': `${hm(online(a.last24))} of 24 hours`},
-          ...STATES.filter(s => a.last24[s]).map(s => el('span', {className: s, style: {width: a.last24[s] / 24 * 100 + '%'}})))));
+      el('td', {className: 'num', 'data-label': 'Working this period', tip: total(a.period) ? worked(a.period) : 'Nothing ran this period'},
+        ...(total(a.period) ? [`${hm(a.period.playing)} of ${hm(total(a.period))}`, el('small', {className: 'share'}, percent(a.period))] : ['0m'])),
+      el('td', {className: 'num', 'data-label': 'Online this period', tip: split(a.period) || 'Not online this period'}, hm(online(a.period))),
+      el('td', {tip: `${hm(online(a.period))} of the period's ${hm(length)}\n${split(a.period)}`},
+        el('div', {className: 'meter', role: 'img', 'aria-label': `${hm(online(a.period))} of ${hm(length)}`},
+          ...STATES.filter(s => a.period[s]).map(s => el('span', {className: s, style: {width: a.period[s] / length * 100 + '%'}})))));
   });
   $('accounts').replaceChildren(body.length ? el('table', {className: 'cards'},
     el('thead', {}, el('tr', {}, ...['Account', 'Status', 'Script', 'VM'].map(t => el('th', {}, t)),
-      el('th', {className: 'num'}, 'Working today'), el('th', {className: 'num'}, 'Online today'), el('th', {className: 'num'}, 'Last 24 h'), el('th', {}, 'Share of 24 h'))),
+      el('th', {className: 'num'}, 'Working this period'), el('th', {className: 'num'}, 'Online this period'), el('th', {}, 'Share of the period'))),
     el('tbody', {}, ...body)) : el('p', {className: 'muted'}, data.accounts.length ? (view.status === 'online' ? 'No account is online.' : 'Every account is online.') : 'No runs yet. Set up a VM with the line dashboard.py prints, then start a script there.'));
 }
 
@@ -485,7 +486,7 @@ function drawVms() {
   $('vms').replaceChildren(...(data.vms.length ? data.vms.map(v => {
     const r = v.run, d = v.doing, live = v.state === 'running', a = live && data.accounts.find(a => a.run && a.run.id === r.id);
     const [title, note] = live ? [r.script, `${r.account}, since ${when(r.start)}` + (a && a.state === 'offline' ? ', logged out for now' : '')]
-      : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'trading' ? `${d.account} is trading` : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions']
+      : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for this period' : d.what === 'trading' ? `${d.account} is trading` : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions']
       : v.state === 'free' ? ['Free', r ? `On, nothing running. Last: ${r.script}, until ${when(r.end)}` : 'On, nothing running']
       : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
       : ['No script running', "Can't tell if it's on. Run once on it: python run_report.py autostart"];
@@ -606,7 +607,7 @@ function drawRotation(v) {
   const now = !v.running ? `rotate.py is not running (last seen ${when(v.seen)}). Changes are applied when it starts.`
     : d.what === 'playing' ? `${d.account} is playing since ${when(d.since)}`
     : d.what === 'ending' ? `Ending ${d.account}'s run and logging it out`
-    : held ? '' : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'trading' ? `${d.account} is trading` : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions';
+    : held ? '' : d.what === 'done_today' ? 'Every account is done for this period' : d.what === 'trading' ? `${d.account} is trading` : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions';
   const order = async (a, action, value) => {
     if (await send('/api/order', {vm: v.vm, account: a.name, action, value})) { document.activeElement.blur(); load(); }
     else drawRotations();
@@ -617,7 +618,7 @@ function drawRotation(v) {
       v.saved ? small('New rotation', () => editRotation(v, null), {'aria-label': `New rotation on ${v.vm}`}) : null),
     ...savedRotations(v),
     held ? el('div', {className: 'call'}, `Waiting for you since ${when(d.since)}: it's ${d.account}'s turn. Untick Hold when you're done.`) : null,
-    v.saved && v.saved.changing ? null : el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'Since ' + data.blackout_end].map(t => el('th', {}, t)))),
+    v.saved && v.saved.changing ? null : el('table', {className: 'cards'}, el('thead', {}, el('tr', {}, ...['Account', 'Script and preset', 'Hold', 'This period'].map(t => el('th', {}, t)))),
       el('tbody', {}, ...v.accounts.map(a => rotationRow(v, a, order)))));
 }
 function endRun(v, order) {
@@ -628,7 +629,7 @@ function endRun(v, order) {
   if (view.end !== d.run) return [button('End run', () => { view.end = d.run; drawRotations(); })];
   const end = rest => { view.end = ''; order(a, 'end', {run: d.run, rest}); };
   return [el('div', {className: 'call'}, `End ${a.name}'s run now? `, button('End, play again at its next turn', () => end(false)),
-    button('End, done for today', () => end(true)), button('Cancel', () => { view.end = ''; drawRotations(); }))];
+    button('End, done for this period', () => end(true)), button('Cancel', () => { view.end = ''; drawRotations(); }))];
 }
 function rotationRow(v, a, order) {
   const w = a.waiting, job = w.job || a, d = v.doing;
@@ -638,7 +639,7 @@ function rotationRow(v, a, order) {
   const hold = el('input', {type: 'checkbox', checked: 'hold' in w ? w.hold : a.hold, 'aria-label': `Hold ${a.name} at its next turn`});
   hold.addEventListener('change', () => order(a, 'hold', hold.checked));
   const sent = v.running ? `Sent, waiting for ${v.vm}` : `Applied when rotate.py starts on ${v.vm}`;
-  const again = el('button', {className: 'ban', disabled: 'again' in w}, 'Play again today');
+  const again = el('button', {className: 'ban', disabled: 'again' in w}, 'Play again this period');
   again.addEventListener('click', () => order(a, 'again', true));
   const left = v.daily_hours - a.hours;
   return el('tr', {}, el('td', {className: 'name'}, a.name),
@@ -646,13 +647,14 @@ function rotationRow(v, a, order) {
         ? el('small', {}, `From its next turn. Now running ${d.script.replace(/\.py$/, '')}: ${d.preset}`) : null,
       a.note ? el('small', {}, `Not changed: ${a.note}`) : null),
     el('td', {}, el('label', {}, hold, v.running && d.what === 'hold' && d.account === a.name ? 'Waiting for you' : 'Hold at its turn'), 'hold' in w ? el('small', {}, sent) : null),
-    el('td', {'data-label': 'Since ' + data.blackout_end}, `${hm(a.hours)} of ${hm(v.daily_hours)}`, a.benched ? el('small', {}, `Sits out today: ${a.benched} `, again)
-      : left < 0.25 ? el('small', {}, 'Done for today') : null));
+    el('td', {'data-label': 'This period'}, `${hm(a.hours)} of ${hm(v.daily_hours)}`, a.benched ? el('small', {}, `Sits out this period: ${a.benched} `, again)
+      : left < 0.25 ? el('small', {}, 'Done for this period') : null));
 }
 
 function drawTimeline() {
   const {start, end, stretches, runs, hours} = data.timeline, pos = t => (Math.min(end, Math.max(start, t)) - start) / (end - start) * 100;
-  $('line-title').textContent = 'Timeline: ' + (view.day ? dayName(start, {weekday: 'long', month: 'short', day: 'numeric'}) : 'last 24 hours');
+  $('line-title').textContent = 'Timeline: ' + (view.day ? '' : 'this period, ')
+    + `${dayName(start, {weekday: 'short', month: 'short', day: 'numeric'})} ${clock(start)} to ${dayName(end, {weekday: 'short'})} ${clock(end)}`;
   const ticks = [];
   for (let t = Math.ceil(start / 3600) * 3600; t <= end; t += 3600) if (hourOf(t) % 3 === 0) ticks.push(t);
   const shades = [];
@@ -679,8 +681,8 @@ function drawTimeline() {
       clock(t, {hour: 'numeric'})))), el('div', {className: 'num muted'}, 'online'))]
     : [el('p', {className: 'muted'}, 'Nobody was online.')]));
   $('rolling').classList.toggle('on', !view.day);
-  $('day').value = view.day; $('day').max = isoDay(data.now);
-  $('forward').disabled = !view.day || view.day >= isoDay(data.now);
+  $('day').value = view.day; $('day').max = data.period.day;
+  $('forward').disabled = !view.day || view.day >= data.period.day;
 }
 
 // one blue, light to dark = 0 to 12+ hours; dark mode runs the other way so low stays near the background
@@ -693,14 +695,15 @@ function heat(hours) {
 function drawHistory() {
   const {days, hours} = data.history, at = noon, work = view.perDay === 'working';
   $('per-day').value = view.perDay;
-  $('history-title').textContent = work ? 'Working hours per day' : 'Hours online per day';
-  $('history-note').textContent = work ? "of the script's whole time, breaks and pauses included" : '';
+  $('history-title').textContent = work ? 'Working hours per period' : 'Hours online per period';
+  $('history-note').textContent = (work ? "of the script's whole time, breaks and pauses included. " : '')
+    + `Each period starts at ${clock(data.period.start)} on the day shown.`;
   const whole = work ? total : online;
   const names = data.accounts.map(a => a.name).filter(n => hours[n].some(whole));
   $('history').replaceChildren(names.length ? el('table', {className: 'heat'},
     el('thead', {}, el('tr', {}, el('th', {}, 'Account'), ...days.map(d => el('th', {className: 'day'},
       dayName(at(d), {weekday: 'short'}), el('br'), dayName(at(d), {month: 'numeric', day: 'numeric'}))),
-      el('th', {className: 'num'}, 'Total'), el('th', {className: 'num'}, work ? 'Share working' : 'Per day online'))),
+      el('th', {className: 'num'}, 'Total'), el('th', {className: 'num'}, work ? 'Share working' : 'Per period online'))),
     el('tbody', {}, ...names.map(n => {
       const per = hours[n].map(whole), done = hours[n].map(h => h && h.playing || 0), all = done.reduce((a, b) => a + b, 0), used = per.filter(h => h > 0), sum = used.reduce((a, b) => a + b, 0);
       return el('tr', {}, el('td', {className: 'name', style: {textAlign: 'left', paddingRight: '10px'}}, n),
@@ -710,7 +713,7 @@ function drawHistory() {
           : el('td', {className: 'muted', tip: `${n}, ${dayName(at(days[i]))}: not online`}, '·')),
         el('td', {className: 'total'}, work ? `${all.toFixed(1)} of ${sum.toFixed(1)}` : sum.toFixed(1)),
         el('td', {className: 'total'}, work ? Math.round(all / sum * 100) + '%' : (sum / used.length).toFixed(1)));
-    }))) : el('p', {className: 'muted'}, 'No hours in these days.'));
+    }))) : el('p', {className: 'muted'}, 'No hours in these periods.'));
 }
 
 function drawRuns() {
@@ -998,7 +1001,7 @@ $('fresh-yes').addEventListener('click', async () => {
   if (done) { $('fresh-note').textContent = `Cleared. The old history is in ${done.copy}`; load(); }
 });
 function setDay(day) { view.day = day; load(); }
-function step(n) { setDay(addDays(view.day || today(), n)); }
+function step(n) { setDay(addDays(view.day || data.period.day, n)); }
 $('rolling').addEventListener('click', () => setDay(''));
 $('back').addEventListener('click', () => step(-1));
 $('forward').addEventListener('click', () => step(1));

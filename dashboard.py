@@ -22,7 +22,8 @@ are deleted after STOP_DAYS days, and only the newest STOP_LIMIT are kept.
 item_names.json has the item names the Trades tab suggests, from the OSRS wiki's price list; it is
 fetched again every week. Nothing about you goes out with that, and without internet it still works.
 Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline,
-Pacific; "auto" for the ones in blackout.py, null for none). All times and days on the page are Pacific.
+Pacific; "auto" for the ones in blackout.py, null for none). All times on the page are Pacific. Hours are counted per
+period: from the end of one blackout to the end of the next, like rotate.py does.
 """
 import base64
 import collections
@@ -870,8 +871,9 @@ document.querySelector('form').addEventListener('submit', async e => {
 
 
 # ------------------------------------------------------------------ what the page shows
-# Days are Pacific days whatever this PC's own time zone is. Worked out here because Python on Windows
-# comes without a list of time zones.
+# A period runs from the end of one blackout to the end of the next and goes by the day it starts on
+# (blackout.period). Pacific time whatever this PC's own time zone is. Worked out here because Python on
+# Windows comes without a list of time zones.
 def pacific(at):
     """The date and time in Pacific at this moment (seconds since 1970)."""
     utc = dt.datetime(1970, 1, 1) + dt.timedelta(seconds=at)
@@ -882,10 +884,15 @@ def pacific(at):
     return utc - dt.timedelta(hours=7 if summer else 8)
 
 
-def midnight(day):
-    """When this Pacific day starts, in seconds since 1970."""
-    at = (day - dt.date(1970, 1, 1)).days * 86400 + 7 * 3600
-    return at if pacific(at).date() == day else at + 3600
+def period_start(day):
+    """When the period that goes by this day starts, in seconds since 1970."""
+    start = dt.datetime.combine(day, dt.time()) + dt.timedelta(minutes=blackout.END)
+    at = (start - dt.datetime(1970, 1, 1)).total_seconds() + 7 * 3600
+    return at if pacific(at) == start else at + 3600
+
+
+def period_end(day):
+    return period_start(day + dt.timedelta(days=1))
 
 
 def parse_day(text):
@@ -947,10 +954,10 @@ def simpler(stretches):
 
 
 def page_data(day=None, days=14):
-    """Everything the page needs. day: the date on the timeline, None = the last 24 hours."""
+    """Everything the page needs. day: the period on the timeline, None = the one going on."""
     now = time.time()
-    today = pacific(now).date()
-    line_start, line_end = (midnight(day), midnight(day + dt.timedelta(days=1))) if day else (now - 86400, now)
+    today = blackout.period(pacific(now))
+    line_start, line_end = period_start(day or today), period_end(day or today)
     dates = [today - dt.timedelta(days=n) for n in range(days - 1, -1, -1)]
     with database() as db:
         listed = load_list(db)
@@ -970,12 +977,11 @@ def page_data(day=None, days=14):
                 last = db.execute('SELECT state FROM stretches WHERE run_id = ? ORDER BY end DESC, start DESC LIMIT 1',
                                   (row['id'],)).fetchone()
                 states[name] = last['state'] if last else 'playing'
-        today_hours = hours_by_account(db, midnight(today), now)
-        last_day = hours_by_account(db, now - 86400, now)
+        period_hours = hours_by_account(db, period_start(today), now)
         history = {name: [None] * days for name in names}
         for i, date in enumerate(dates):
-            end = min(now, midnight(date + dt.timedelta(days=1)))
-            for name, hours in hours_by_account(db, midnight(date), end).items():
+            end = min(now, period_end(date))
+            for name, hours in hours_by_account(db, period_start(date), end).items():
                 history[name][i] = hours
         line = {name: [] for name in names}
         for name, state, a, b in stretches_between(db, line_start, line_end):
@@ -1005,7 +1011,8 @@ def page_data(day=None, days=14):
                       'run': describe(latest[n], now, listed) if n in latest else None,
                       'banned': banned[name_key(n)]['day'] if name_key(n) in banned else None,
                       'skills': skills.get(n),
-                      'today': today_hours.get(n, {}), 'last24': last_day.get(n, {})} for n in names],
+                      'period': period_hours.get(n, {})} for n in names],
+        'period': {'day': today.isoformat(), 'start': period_start(today), 'end': period_end(today)},
         'timeline': {'start': line_start, 'end': line_end, 'runs': line_runs, 'hours': line_hours,
                      'stretches': {name: simpler(x) for name, x in line.items()}},
         'history': {'days': [d.isoformat() for d in dates], 'hours': history},
