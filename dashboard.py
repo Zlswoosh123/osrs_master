@@ -8,6 +8,7 @@ On Windows it keeps running in the background, so the window can be closed.
 
 The "Rotation" part of the page steers rotate.py on the VMs: script, preset, hold,
 and the saved rotations: make, edit and switch them, on one VM or on all.
+The "Trades" tab lets an account on a VM trade your main (supply_trade.py on the VM).
 The VMs send their runs here (run_report.py). On start it prints the one line to paste on
 each VM. The page is http://localhost:8765 on this PC. A phone opens this PC's address
 instead and has to be let in once, with a code from "Use it on your phone" on the page.
@@ -18,6 +19,8 @@ knew of the rotations: copy this file to back it up). "Start fresh" on the page 
 the history and leaves the old file beside it as dashboard.db.before-<date>.
 When a script stops unexpectedly its VM also sends a picture of the game (about 100 KB). Those
 are deleted after STOP_DAYS days, and only the newest STOP_LIMIT are kept.
+item_names.json has the item names the Trades tab suggests, from the OSRS wiki's price list; it is
+fetched again every week. Nothing about you goes out with that, and without internet it still works.
 Settings in dashboard.json: "port" and "blackout" (hours shaded on the timeline,
 Pacific; "auto" for the ones in blackout.py, null for none). All times and days on the page are Pacific.
 """
@@ -41,6 +44,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 
 import blackout
@@ -59,6 +63,14 @@ VM_FORGET = 14 * 86400          # a VM not heard from for this long leaves the p
 QUIET_AFTER = 200               # seconds without an update before a run counts as lost
 CLOCK_SLACK = 90                # correct a VM's clock when it is off by more than this
 MAX_BODY = 5_000_000
+ITEMS = os.path.join(HERE, 'item_names.json')
+ITEMS_FROM = 'https://prices.runescape.wiki/api/v1/osrs/mapping'
+ITEMS_DAYS = 7                  # fetched again after this long
+TRADE_WAITS = 4 * 3600          # a trade the VM didn't get to in this time is off
+TRADE_QUIET = 150               # seconds without a word from the VM before a trade counts as lost
+TRADE_LIMIT = 30                # how many the page shows
+TRADE_SLOTS = 28
+MOST = 2 ** 31 - 1              # the largest stack in the game
 STATES = ('playing', 'break', 'paused', 'offline')
 RUN_LIMIT = 300
 STOP_DAYS = 14                  # how long the picture of an unexpected stop is kept
@@ -148,6 +160,17 @@ def create_tables():
             CREATE TABLE IF NOT EXISTS rotation_orders (    -- changes from the page, until the VM did them
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 vm TEXT, account TEXT, action TEXT, value TEXT);
+            CREATE TABLE IF NOT EXISTS trades (             -- asked for on the Trades tab
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                vm TEXT, account TEXT,
+                partner TEXT,           -- your main
+                world INTEGER,          -- NULL = where the account is
+                items TEXT,             -- JSON [{name, amount: number or null for all}], what the account gives
+                state TEXT,             -- waiting, running, done, failed, cancelled
+                text TEXT,              -- what the VM last said about it
+                cancel INTEGER,         -- you pressed Cancel while it was running
+                created REAL, updated REAL);
+            CREATE TABLE IF NOT EXISTS trade_vms (vm TEXT PRIMARY KEY, seen REAL);  -- last asked for trades
             CREATE TABLE IF NOT EXISTS phones (             -- devices let in with a code
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 token TEXT UNIQUE,      -- only its hash; the phone has the token itself
@@ -590,6 +613,134 @@ def vm_data(db, now, listed, rotations):
     return sorted(out, key=lambda v: [int(p) if p.isdigit() else p.lower() for p in re.split(r'(\d+)', v['vm'])])
 
 
+# ------------------------------------------------------------------ trades
+def new_trade(data):
+    """Asked for on the page. The VM fetches it within seconds if it has nothing else to do."""
+    def text(key):
+        value = str(data[key]).strip()[:60]
+        if not value:
+            raise ValueError(f'no {key}')
+        return value
+    vm, account, partner, items = text('vm'), text('account'), text('partner'), {}
+    if name_key(account) == name_key(partner):
+        raise ValueError('an account cannot trade itself')
+    for item in data['items']:
+        name, amount = ' '.join(str(item['name']).split())[:60], item['amount']
+        if not name or not name.isascii() or not name.isprintable():
+            raise ValueError('bad item name')
+        if amount is not None and not 1 <= int(amount) <= MOST:
+            raise ValueError('bad amount')
+        old = items.get(name.casefold())        # the same item twice: together
+        if old:
+            both = None in (amount, old['amount'])
+            old['amount'] = None if both else min(MOST, old['amount'] + int(amount))
+        else:
+            items[name.casefold()] = {'name': name, 'amount': None if amount is None else int(amount)}
+    if len(items) > TRADE_SLOTS:
+        raise ValueError('too many items')
+    world = int(data['world']) if data.get('world') else None
+    if world is not None and not 300 < world < 1000:
+        raise ValueError('bad world')
+    now = time.time()
+    with database() as db:
+        return db.execute("""INSERT INTO trades (vm, account, partner, world, items, state, text, cancel, created, updated)
+                             VALUES (?, ?, ?, ?, ?, 'waiting', '', 0, ?, ?)""",
+                          (vm, account, partner, world, json.dumps(list(items.values())), now, now)).lastrowid
+
+
+def cancel_trade(trade_id):
+    """One that hasn't started, or whose VM is gone, is off at once. Else the VM hears it in seconds."""
+    now = time.time()
+    with database() as db:
+        db.execute("""UPDATE trades SET state = 'cancelled', updated = ? WHERE id = ?
+                      AND (state = 'waiting' OR state = 'running' AND updated < ?)""", (now, int(trade_id), now - TRADE_QUIET))
+        db.execute("UPDATE trades SET cancel = 1 WHERE id = ? AND state = 'running'", (int(trade_id),))
+
+
+def trade_update(vm, trade_id, state, text):
+    """The VM says how a trade goes. state 'claim': it wants to start it. Returns whether it has to stop."""
+    if state not in ('claim', 'running', 'done', 'failed', 'cancelled'):
+        raise ValueError('bad state')
+    with database() as db:
+        db.execute('INSERT OR REPLACE INTO trade_vms VALUES (?, ?)', (str(vm), time.time()))
+        row = db.execute('SELECT * FROM trades WHERE id = ? AND vm = ?', (int(trade_id), str(vm))).fetchone()
+        if not row or row['state'] not in ('waiting', 'running') or state == 'claim' and row['state'] != 'waiting':
+            return True                         # over already, or somebody else does it
+        db.execute('UPDATE trades SET state = ?, text = ?, updated = ? WHERE id = ?',
+                   ('running' if state == 'claim' else state, str(text)[:500], time.time(), row['id']))
+        return bool(row['cancel'])
+
+
+def drop_old_trades(db, now):
+    """You have long stopped waiting for these."""
+    db.execute("""UPDATE trades SET state = 'failed', text = 'the VM did not get to it in time', updated = ?
+                  WHERE state = 'waiting' AND created < ?""", (now, now - TRADE_WAITS))
+
+
+def next_trade(vm, rotating):
+    """The trade this VM has to do now, or None. rotating: rotate.py asks, which does it between two
+    runs. Else the background program asks, and then nothing else may be using the mouse."""
+    vm, now = str(vm), time.time()
+    with database() as db:
+        db.execute('INSERT OR REPLACE INTO trade_vms VALUES (?, ?)', (vm, now))
+        drop_old_trades(db, now)
+        if db.execute("SELECT 1 FROM trades WHERE vm = ? AND state = 'running' AND updated > ?",
+                      (vm, now - TRADE_QUIET)).fetchone():
+            return None
+        row = db.execute("SELECT * FROM trades WHERE vm = ? AND state = 'waiting' ORDER BY id", (vm,)).fetchone()
+        if not row:
+            return None
+        if not rotating:
+            busy = db.execute('SELECT 1 FROM runs WHERE vm = ? AND ended IS NULL AND as_of > ?', (vm, now - QUIET_AFTER)).fetchone()
+            rotation = db.execute('SELECT * FROM rotations WHERE vm = ? AND seen > ?', (vm, now - ROTATION_QUIET)).fetchone()
+            if busy or rotation and json.loads(rotation['info'])['doing'].get('what') != 'stopped':
+                return None
+        return {'id': row['id'], 'account': row['account'], 'partner': row['partner'], 'world': row['world'],
+                'items': json.loads(row['items'])}
+
+
+def trades_data(now):
+    with database() as db:
+        drop_old_trades(db, now)
+        rows = db.execute('SELECT * FROM trades ORDER BY id DESC LIMIT ?', (TRADE_LIMIT,)).fetchall()
+        able = {r['vm']: r['seen'] for r in db.execute('SELECT * FROM trade_vms')}
+    return {'trades': [{'id': r['id'], 'vm': r['vm'], 'account': r['account'], 'partner': r['partner'], 'world': r['world'],
+                        'items': json.loads(r['items']), 'text': r['text'], 'cancel': bool(r['cancel']),
+                        'created': r['created'], 'updated': r['updated'],
+                        'state': 'lost' if r['state'] == 'running' and now - r['updated'] > TRADE_QUIET else r['state']}
+                       for r in rows],
+            'able': sorted(vm for vm, seen in able.items() if now - seen < HERE_QUIET)}
+
+
+def item_names():
+    """Names of everything that can be traded, [] as long as they were never fetched."""
+    try:
+        with open(ITEMS, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def fetch_item_names():
+    """In the background, once a week."""
+    while True:
+        try:
+            old = time.time() - os.path.getmtime(ITEMS) > ITEMS_DAYS * 86400
+        except OSError:
+            old = True
+        if old:
+            try:
+                request = urllib.request.Request(ITEMS_FROM, headers={'User-Agent': 'item name list for a private page'})
+                with urllib.request.urlopen(request, timeout=30) as answer:
+                    names = {str(item['name']) for item in json.load(answer)} | {'Coins', 'Platinum token'}
+                with open(ITEMS + '.tmp', 'w', encoding='utf-8') as f:
+                    json.dump(sorted(names, key=str.lower), f)
+                os.replace(ITEMS + '.tmp', ITEMS)
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                pass                            # no internet just now: the page does without
+        time.sleep(3600)
+
+
 def start_fresh():
     """Empty the run history. The account list, bans and shared presets stay; the old history is kept in a
     copy, whose name is returned. Pictures of stops are not kept, they'd only take up room. A run
@@ -923,6 +1074,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if url.path == '/api/stop':
             stop = load_stop(dict(urllib.parse.parse_qsl(url.query)).get('run'))
             return self.answer(200 if stop else 404, stop or {'error': 'not kept any more'})
+        if url.path == '/api/trades':
+            return self.answer(200, trades_data(time.time()))
+        if url.path == '/api/items':
+            return self.answer(200, {'names': item_names()})
         if url.path == '/api/log':
             log = CONSOLES.show(dict(urllib.parse.parse_qsl(url.query)).get('run'))
             return self.answer(200 if log else 404, log or {'error': 'not kept any more'})
@@ -952,7 +1107,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.answer(200, {})
                 return self.answer(200, {'code': PAIRING.new(), 'minutes': CODE_SECONDS // 60,
                                          'address': f"http://{my_addresses()[0]}:{self.config['port']}"})
-            if self.path in ('/api/account', '/api/list', '/api/banned', '/api/fresh', '/api/order'):      # from the page
+            if self.path in ('/api/account', '/api/list', '/api/banned', '/api/fresh', '/api/order',
+                             '/api/trade/new', '/api/trade/cancel'):      # from the page
                 if not self.may_view() or self.headers.get('Content-Type') != 'application/json':
                     return self.answer(403, {'error': 'not allowed'})
                 data = json.loads(body)
@@ -964,6 +1120,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.answer(200, {})
                 if self.path == '/api/order':
                     order_rotation(data['vm'], data['account'], data['action'], data['value'])
+                    return self.answer(200, {})
+                if self.path == '/api/trade/new':
+                    return self.answer(200, {'id': new_trade(data)})
+                if self.path == '/api/trade/cancel':
+                    cancel_trade(data['id'])
                     return self.answer(200, {})
                 if self.path == '/api/fresh':
                     return self.answer(200, {'copy': start_fresh()})
@@ -981,8 +1142,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, {'saved': save_shared_preset(
                     data['script'], data['name'], data['settings'], data['base'], data['force'], data['vm'])})
             if self.path == '/api/rotation':
-                return self.answer(200, {'orders': rotation_exchange(data['vm'], data['rotation'], data['done'],
-                                                                            data['sent_at'])})
+                orders = rotation_exchange(data['vm'], data['rotation'], data['done'], data['sent_at'])
+                return self.answer(200, {'orders': orders,
+                                         'trade': next_trade(data['vm'], True) if data.get('trades') else None})
+            if self.path == '/api/trade/update':
+                return self.answer(200, {'cancel': trade_update(data['vm'], data['id'], data['state'], data['text'])})
+            if self.path == '/api/here' and data.get('trades'):
+                return self.answer(200, {'trade': next_trade(data['vm'], False)})
             if self.path == '/api/run':
                 save_run(data['run'], data['sent_at'])
             elif self.path not in ('/api/ping', '/api/here'):
@@ -1071,6 +1237,7 @@ def serve(config):
     """Be the dashboard, until stopped."""
     create_tables()
     Handler.config = config
+    threading.Thread(target=fetch_item_names, daemon=True).start()
     for tries_left in range(9, -1, -1):         # the port can take a moment to come free
         try:
             server = Server(('', config['port']), Handler)

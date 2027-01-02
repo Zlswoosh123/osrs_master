@@ -1462,10 +1462,10 @@ def human_type(text):
             time.sleep(gap)
 
 
-def hop_worlds(world = None):
+def hop_worlds(world = None, to=None):
     """Hop to a random world from `worlds` (never `world`, the one we're on) with the
-    RuneLite ::hop command. Returns the new world."""
-    new_world = world
+    RuneLite ::hop command, or to the world `to`. Returns the new world."""
+    new_world = to or world
     while new_world == world:
         new_world = random.choice(worlds)
     focus_game()

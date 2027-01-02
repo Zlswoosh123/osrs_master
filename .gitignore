@@ -29,3 +29,5 @@ images/screenshot2.png
 images/miner_img.png
 images/gf_stage.png
 images/*_enhanced.png
+# Item names for the Trades tab (dashboard.py fetches them)
+item_names.json*

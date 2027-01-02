@@ -229,11 +229,11 @@ def offer_slot(slot, last):
     return None
 
 
-def offer_everything(slots):
+def offer_everything(slots, keep=()):
     """Offers slot by slot, row by row from the top left: the trade window lists items in
     the order they're offered. Doesn't wait for one item to leave before the next, unless
     the next one looks like a copy that is about to leave too. Then anything still there is
-    tried again. Returns (reason it ended, slots still holding an item)."""
+    tried again. keep: slots never to offer. Returns (reason it ended, slots still holding an item)."""
     last = None
     for _ in range(TRIES):
         pictures, offered = slot_pictures(slots), {}
@@ -257,10 +257,10 @@ def offer_everything(slots):
                 if slot not in filled_slots():
                     break
         uncover()
-        f2.wait_for(lambda: not filled_slots(), timeout=LAST_WAIT, poll=(0.05, 0.08))
+        f2.wait_for(lambda: not set(filled_slots()) - set(keep), timeout=LAST_WAIT, poll=(0.05, 0.08))
         if not trade_open() and not f2.wait_for(trade_open, timeout=1.5):   # not just a redraw
             return 'the trade window closed', []
-        slots = filled_slots()
+        slots = [slot for slot in filled_slots() if slot not in keep]
         if not slots:
             break
     return 'done', slots

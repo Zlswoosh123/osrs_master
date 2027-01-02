@@ -30,6 +30,8 @@ sits out play again, and hold an account: when its turn comes its client is brou
 front and the whole rotation waits (accounts on one VM share the mouse) while you move or
 resupply it. It goes on when you untick Hold, or press Enter in this window.
 End run stops the account that is playing now and logs it out; the next account follows.
+A trade asked for on the dashboard (supply_trade.py) comes between two runs, or while an account is
+on hold.
 Script and preset changes count from the account's next turn and stay in the rotation that is
 on; edits to rotation.json count too. In that file "accounts" is the rotation that is on, and
 "others" has the rest.
@@ -41,6 +43,7 @@ import collections
 import csv
 import datetime
 import glob
+import http.client
 import json
 import os
 import random
@@ -94,6 +97,7 @@ NAME_LENGTH = 60
 FIRST_NAME = 'My rotation'               # a rotation made before they had names
 FILES = threading.RLock()                # rotation.json and rotation_state.json: one change at a time
 MIN_SESSION = 15                        # minutes: don't log in for less before the blackout
+TRADE_MINUTES = 45                      # a trade that takes longer hangs: it is stopped
 BLACKOUT_KILL = 5                       # minutes before it: a script still running is stopped
 GOOD_ENDINGS = run_report.EXPECTED_STOPS
 MISSING_TRIES = 3                       # no window for an account this many times: done for today
@@ -954,6 +958,9 @@ def wait_while_held(name, hwnd):
     doing('hold', account=name)
     enter_pressed()                                 # forget anything typed before
     while on_hold(name):
+        if LINK.trade:                              # goes first; then this account's turn comes again
+            doing('between')
+            return
         if enter_pressed():
             try:
                 change_account(name, hold=False)
@@ -986,6 +993,47 @@ def run():
     if missing:
         say(f"Can't find a client for {', '.join(missing)} - they'll be skipped until found")
 
+    def trade(asked):
+        """Let supply_trade.py do a trade you asked for on the dashboard. False when the rotation is over."""
+        nonlocal windows, online
+        name = asked['account']
+        try:
+            if run_report.trade_word(LINK.config, asked['id'], 'claim', 'Starting on the VM'):
+                return True                          # cancelled just now
+        except (OSError, http.client.HTTPException, run_report.Refused, ValueError, KeyError) as error:
+            say(f"Couldn't tell the dashboard that the trade starts ({error}) - leaving it")
+            return True
+        say(f"Trade: {name} with {asked['partner']}")
+        rotation_log('trade_start', name, asked['partner'])
+        doing('trading', account=name)
+        # an account you were moving may be logged in: this logs every client out
+        windows = identify(list(dict.fromkeys(known_accounts(read_config() or config) + [name])))
+        hwnd = windows.get(name)
+        if not hwnd:
+            say(f'No client found for {name} - no trade')
+            run_report.trade_over(LINK.config, asked, f'no RuneLite window of {name} found on this VM')
+            doing('between')
+            return True
+        bring_to_front(hwnd, runelite_windows())
+        minutes = min(TRADE_MINUTES, blackout.minutes_to_start(name) - BLACKOUT_KILL)
+        env = dict(run_report.trade_environment(asked), OSRS_CLIENT_HWND=str(hwnd), OSRS_ROTATION='1')
+        env.pop('OSRS_IGNORE_BLACKOUT', None)
+        end_run.clear()
+        online = hwnd
+        with HoursCounter(name):
+            child = subprocess.Popen([sys.executable, 'supply_trade.py'], cwd=HERE, env=env)
+            ending = wait_for_script(child, {'name': name}, f"trade {asked['id']}", max(1, minutes * 60))
+        why = 'it took too long, so it was stopped' if ending else f'the trade script ended with code {child.returncode}'
+        run_report.trade_over(LINK.config, asked, why)
+        rotation_log('trade_end', name, why)
+        if not logged_out(hwnd):
+            say(f"{name} can't be logged out - ending the rotation, so that no two accounts are online")
+            rotation_log('logout_failed', name)
+            return False
+        online = None
+        doing('between')
+        return True
+
     looked = {}                                     # {name: (times its window was missing, look again at)}
     online = None                                   # the client whose account may still be logged in
 
@@ -999,6 +1047,9 @@ def run():
                 return False
             online = None
         LINK.changed.clear()
+        asked = LINK.take_trade()
+        if asked:
+            return trade(asked)
         new = read_config()                         # changed from the dashboard, or by hand
         if new:
             config = new
@@ -1106,7 +1157,9 @@ def run():
         doing('between')
         gap = random.uniform(*GAP_SECONDS)
         say(f'Next session in {gap:.0f}s')
-        time.sleep(gap)
+        until = time.time() + gap
+        while time.time() < until and not LINK.trade:
+            time.sleep(min(1, max(0, until - time.time())))
         return True
 
     errors = 0                                       # in a row

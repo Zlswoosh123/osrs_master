@@ -43,6 +43,7 @@ Start one with `python NAME.py`. It opens a settings window, where settings can 
 | `gotr.py` | Guardians of the Rift |
 | `routine.py` | Several presets of the above in turn, in one run. First it collects what the Grand Exchange has ready into the bank (`ge_collect.py`) |
 | `trade_all.py` | Offer the whole inventory in a trade. You accept |
+| `supply_trade.py` | Trades your main: gives the items you typed on the dashboard's Trades tab, or takes what you give it. Started from there, not by hand |
 
 What each one needs before Start is at the top of its file.
 
@@ -65,6 +66,10 @@ While one runs:
   hours, progress, supplies, skill levels and why a run stopped. It prints a line to paste on each VM.
 - "Show log" on a VM's card on that page shows what its script prints, live. "Rotation log" does the same for `rotate.py`.
   On the VM itself the scripts a rotation runs print in the window `rotate.py` runs in.
+- The Trades tab on that page: pick an account and type items, and it takes them out of its bank and trades your main, or
+  it takes what you give it. It accepts both screens, only if they name your main; you check and accept on your side. With a
+  rotation the trade comes between two runs. Without one, the VM does it when nothing else runs there: after pulling
+  an update, run `python run_report.py autostart` once on it.
 - After pulling an update of `dashboard.py` or `dashboard.html`, run `python dashboard.py` again.
 - "Share with all VMs" in a settings window keeps that preset the same everywhere.
 - `python bank_pin.py set ACCOUNT` stores a bank PIN in Windows Credential Manager.

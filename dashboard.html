@@ -116,6 +116,18 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
 #skills td.one { color: var(--muted); } #skills img { display: block; margin: 6px 0; }
 #log[open] { display: flex; flex-direction: column; height: calc(100dvh - 20px); overflow: hidden; }
 #log pre { flex: 1; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }
+nav { display: flex; gap: 6px; margin-bottom: 14px; }
+nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+nav a[aria-current] { color: var(--text); border-color: var(--playing); box-shadow: inset 0 0 0 1px var(--playing); }
+.fields { display: flex; gap: 12px 16px; flex-wrap: wrap; align-items: end; margin: 12px 0; }
+.fields > label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); } .fields > label > * { font-size: 14px; color: var(--text); }
+fieldset { border: 0; padding: 0; margin: 12px 0; } legend { padding: 0; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+fieldset label { margin-right: 18px; cursor: pointer; }
+.item { display: grid; grid-template-columns: minmax(0, 320px) 120px auto; gap: 8px; margin-bottom: 6px; justify-content: start; }
+.item small { grid-column: 1 / -1; font-size: 12px; } .item small:empty { display: none; }
+.go { background: var(--playing); border-color: var(--playing); color: #fff; font-weight: 600; padding: 6px 16px; }
+#trade-list small { display: block; font-size: 12px; color: var(--muted); max-width: 520px; }
+#trade-list button { font-size: 12px; padding: 1px 8px; margin: 2px 6px 2px 0; }
 #code { font-size: 26px; font-weight: 600; letter-spacing: 4px; }
 @media (max-width: 700px) {
   main { padding: 12px 10px 40px; }
@@ -125,6 +137,11 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
   tr .ban, .vm .end, td input[type=date], .extra button, button.see { font-size: 14px; min-height: 34px; padding: 2px 10px; }
   .saved .box button, .head button, #everywhere button { font-size: 14px; min-height: 34px; padding: 2px 10px; }
   .saved { grid-template-columns: 1fr; }
+  nav a { flex: 1; text-align: center; padding: 10px; }
+  .item { grid-template-columns: minmax(0, 1fr) 90px auto; }
+  .fields > label { flex: 1 1 140px; } .fields > label > * { font-size: 16px; width: 100%; }
+  fieldset input { min-height: 0; vertical-align: -2px; } fieldset label { display: inline-block; padding: 6px 0; }
+  #trade-list button { font-size: 14px; min-height: 34px; padding: 2px 10px; }
   .who input[type=checkbox] { width: 22px; height: 22px; min-height: 0; vertical-align: -5px; }
   .who { grid-template-columns: 1fr auto; } .who select { grid-column: 1 / -1; grid-row: 2; }
   .vm select { width: 100%; max-width: none; }
@@ -154,7 +171,30 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
 <body>
 <main>
   <header><h1>Account dashboard</h1><span id="summary"></span><span class="muted" id="updated"></span></header>
+  <nav aria-label="Pages"><a href="#">Accounts</a><a href="#trades">Trades</a></nav>
   <div id="problem" role="status" hidden></div>
+  <div id="tab-trades" hidden>
+  <section><h2>New trade</h2>
+    <p class="muted">The account logs in on its VM, takes the items out of its bank as notes, and trades your main. It accepts both screens by itself, but only if they name your main. You check the trade and accept on your main. Stand next to the account, on the same world.</p>
+    <form id="trade-form">
+      <div class="fields">
+        <label>Account on a VM<select id="trade-account" required></select></label>
+        <label>Your main<input id="trade-partner" list="account-names" required maxlength="12" autocomplete="off" spellcheck="false"></label>
+        <label>World (empty: stays where it is)<input id="trade-world" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" autocomplete="off"></label></div>
+      <fieldset><legend>What should happen?</legend>
+        <label><input type="radio" name="way" value="gives" checked> It gives me items</label>
+        <label><input type="radio" name="way" value="gets"> I give it items</label></fieldset>
+      <div id="trade-gives"><div id="trade-items"></div>
+        <div class="bar"><button type="button" id="trade-more">Add an item</button><span class="muted">Amounts can be 500, 10k, 1.5m or all. For gold, type Coins. You can give it items in the same trade.</span></div></div>
+      <p class="muted" id="trade-gets" hidden>It empties its inventory first. Everything you give goes into its bank afterwards.</p>
+      <div class="bar"><button class="go">Start the trade</button><span id="trade-note" role="status"></span></div>
+    </form>
+    <datalist id="item-names"></datalist><datalist id="account-names"></datalist></section>
+  <section><h2>Trades</h2><div class="scroll" id="trade-list"></div></section>
+  <section><h2>Let the account send the request (optional)</h2>
+    <p class="muted">Without this, send the trade request from your main, and the account accepts it. To let the account ask you: on each account, add your main as a friend. In RuneLite's Player Indicators, highlight friends in colour #8000FF and turn on "Draw tiles under players".</p></section>
+  </div>
+  <div id="tab-accounts">
   <section><div class="bar"><h2>Now, today and the last 24 hours</h2><span class="muted" id="account-count"></span><div class="legend right" id="legend"></div>
       <select id="status" aria-label="Which accounts to show"><option value="">All accounts</option><option value="online">Online</option><option value="stopped">Not online</option></select></div>
     <div class="scroll" id="accounts"></div></section>
@@ -190,6 +230,7 @@ dialog pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow
   <section><h2>Start fresh</h2>
     <p class="muted">Clears all runs, hours and skill levels (those come back with an account's next run). Your account list and bans stay, and a copy of the old history (without the pictures of stopped scripts) is kept next to dashboard.py. Older runs that a VM sends later are ignored.</p>
     <div class="bar"><button id="fresh">Clear history</button><button id="fresh-yes" hidden>Yes, clear it</button><button id="fresh-no" hidden>Cancel</button><span class="muted" id="fresh-note"></span></div></section>
+  </div>
 </main>
 <dialog id="stop" aria-labelledby="stop-title"><div class="bar"><h2 id="stop-title"></h2><button class="right" id="stop-close">Close</button></div><div id="stop-body"></div></dialog>
 <dialog id="log" aria-labelledby="log-title"><div class="bar"><h2 id="log-title"></h2><span class="muted" id="log-note" role="status"></span><button class="right" id="log-close">Close</button></div><pre id="log-lines" tabindex="0"></pre></dialog>
@@ -435,7 +476,7 @@ function drawVms() {
   $('vms').replaceChildren(...(data.vms.length ? data.vms.map(v => {
     const r = v.run, d = v.doing, live = v.state === 'running', a = live && data.accounts.find(a => a.run && a.run.id === r.id);
     const [title, note] = live ? [r.script, `${r.account}, since ${when(r.start)}` + (a && a.state === 'offline' ? ', logged out for now' : '')]
-      : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions']
+      : v.state === 'rotation' ? ['Rotation is on', d.what === 'hold' ? `Waiting for you: it's ${d.account}'s turn` : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'trading' ? `${d.account} is trading` : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions']
       : v.state === 'free' ? ['Free', r ? `On, nothing running. Last: ${r.script}, until ${when(r.end)}` : 'On, nothing running']
       : v.state === 'off' ? ['Off', `Last seen ${when(v.seen)}`]
       : ['No script running', "Can't tell if it's on. Run once on it: python run_report.py autostart"];
@@ -556,7 +597,7 @@ function drawRotation(v) {
   const now = !v.running ? `rotate.py is not running (last seen ${when(v.seen)}). Changes are applied when it starts.`
     : d.what === 'playing' ? `${d.account} is playing since ${when(d.since)}`
     : d.what === 'ending' ? `Ending ${d.account}'s run and logging it out`
-    : held ? '' : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions';
+    : held ? '' : d.what === 'done_today' ? 'Every account is done for today' : d.what === 'trading' ? `${d.account} is trading` : d.what === 'blackout' ? 'Blackout until ' + data.blackout_end : 'Between sessions';
   const order = async (a, action, value) => {
     if (await send('/api/order', {vm: v.vm, account: a.name, action, value})) { document.activeElement.blur(); load(); }
     else drawRotations();
@@ -729,6 +770,149 @@ async function send(path, body) {
     return await r.json();
   } catch (e) { problem('Not saved: ' + e.message); return false; }
 }
+
+// ---- the Trades tab
+let trades = {trades: [], able: []}, itemNames = new Map(), tradeTimer = 0, tradesDrawn = '';
+const onTrades = () => location.hash === '#trades';
+const key = name => name.toLowerCase().replace(/[\s_-]/g, '').replace(/0/g, 'o');
+function showTab() {
+  $('tab-trades').hidden = !onTrades(); $('tab-accounts').hidden = onTrades();
+  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', (a.getAttribute('href') === '#trades') === onTrades());
+  scrollTo(0, 0); loadTrades();
+}
+// "10k", "1.5m", "1,000" or "all" (null). undefined if it is none of those
+function amountOf(text) {
+  const t = text.trim().toLowerCase().replace(/[,\s]/g, '');
+  if (t === 'all') return null;
+  const m = /^(\d+(?:\.\d+)?)([kmb]?)$/.exec(t), n = m && Math.round(m[1] * {'': 1, k: 1e3, m: 1e6, b: 1e9}[m[2]]);
+  return n >= 1 && n <= 2147483647 ? n : undefined;
+}
+const itemText = i => `${i.amount == null ? 'all' : count(i.amount)} ${i.name}`;
+function addItem(name = '', amount = '') {
+  const note = el('small', {role: 'status'});
+  const what = el('input', {className: 'what', value: name, maxLength: 60, placeholder: 'Item name', autocomplete: 'off', spellcheck: false, 'aria-label': 'Item name'});
+  what.setAttribute('list', 'item-names');                    // .list can't be set
+  const many = el('input', {className: 'many', value: amount, maxLength: 14, placeholder: 'Amount', autocomplete: 'off', 'aria-label': 'Amount'});
+  const row = el('div', {className: 'item'}, what, many, small('Remove', () => { row.remove(); if (!$('trade-items').children.length) addItem(); }, {type: 'button'}), note);
+  what.addEventListener('change', () => {
+    const known = itemNames.get(what.value.trim().toLowerCase());
+    if (known) what.value = known;
+    note.textContent = known || !what.value.trim() || !itemNames.size ? '' : `"${what.value.trim()}" is not on the list of tradeable items. Check the spelling.`;
+  });
+  $('trade-items').append(row);
+  return what;
+}
+// every account the VMs have told us about, with its VM: [{account, vm}]
+function traders() {
+  const out = new Map(), banned = new Set(data.accounts.filter(a => a.banned).map(a => key(a.name)));
+  const add = (account, vm) => { if (!banned.has(key(account)) && !out.has(key(account))) out.set(key(account), {account, vm}); };
+  for (const v of [...data.rotations].sort((a, b) => b.running - a.running)) for (const name of [...v.accounts.map(a => a.name), ...(v.saved ? v.saved.known : [])]) add(name, v.vm);
+  for (const a of data.accounts) if (a.run && a.run.known) add(a.name, a.run.vm);
+  return [...out.values()].sort((a, b) => a.account.localeCompare(b.account));
+}
+function pickTrader(account, vm) {
+  const pick = $('trade-account'), id = JSON.stringify([account, vm]);
+  if ([...pick.options].some(o => o.value === id)) pick.value = id;
+}
+// the lists in the form; what you typed or picked stays
+function drawTradeForm() {
+  const pick = $('trade-account'), options = traders().map(t => [JSON.stringify([t.account, t.vm]), `${t.account} (${t.vm})`]);
+  if (pick !== document.activeElement && JSON.stringify(options) !== pick.dataset.drawn) {
+    const was = pick.value;
+    pick.replaceChildren(el('option', {value: ''}, options.length ? 'Pick an account' : 'No accounts yet'), ...options.map(([value, text]) => el('option', {value}, text)));
+    pick.dataset.drawn = JSON.stringify(options);
+    pick.value = options.some(([value]) => value === was) ? was : '';
+  }
+  $('account-names').replaceChildren(...data.list.map(value => el('option', {value})));
+}
+function tradeWaits(t) {
+  const v = data.vms.find(v => v.vm === t.vm), r = data.rotations.find(r => r.vm === t.vm && r.running), d = r && r.doing;
+  if (!v || v.state === 'off' || v.state === 'quiet') return [`${t.vm} is not on, or not linked to this page. The trade starts when it is.`];
+  if (r && ['playing', 'ending'].includes(d.what)) {
+    const w = (r.waiting[d.account] || {}).end;
+    return [d.what === 'ending' || w ? `Ending ${d.account}'s run on ${t.vm}. The trade comes next.` : `Starts when ${d.account}'s run on ${t.vm} is over. `,
+      d.what === 'ending' || w ? null : small('End that run now', async () => {
+        if (await send('/api/order', {vm: t.vm, account: d.account, action: 'end', value: {run: d.run, rest: false}})) load(); })];
+  }
+  if (v.state === 'running' && !r) return [`Starts when ${v.run.script} on ${t.vm} is over.`];
+  if (!trades.able.includes(t.vm)) return [`${t.vm} can't do trades yet. Pull the new code there, then ${r ? 'start rotate.py again' : 'run: python run_report.py autostart'}`];
+  return ['Starts in a few seconds.'];
+}
+const TRADE_STATE = {waiting: ['', 'Waiting'], running: ['playing', 'Going on'], done: ['paused', 'Done'], failed: ['ended', 'Did not work'], cancelled: ['ended', 'Cancelled'], lost: ['ended', 'Lost contact']};
+function drawTrades() {
+  drawTradeForm();
+  const rows = trades.trades.map(t => {
+    const [dot, title] = TRADE_STATE[t.state], going = t.state === 'waiting' || t.state === 'running';
+    return el('tr', {},
+      el('td', {className: 'name'}, t.account, el('small', {}, `${t.vm}, ${when(t.created)}`)),
+      el('td', {}, t.items.length ? `Gives ${t.partner}: ${t.items.map(itemText).join(', ')}` : `Gets items from ${t.partner}`, t.world ? el('small', {}, `World ${t.world}`) : null),
+      el('td', {}, el('span', {className: 'dot ' + dot}), t.state === 'running' && t.cancel ? 'Cancelling' : title,
+        t.state === 'waiting' ? el('small', {}, ...tradeWaits(t).filter(Boolean)) : el('small', {}, t.state === 'lost' ? `Nothing heard since ${when(t.updated)}. Look at ${t.vm}. Before that: ${t.text}` : t.text)),
+      el('td', {}, going && !t.cancel || t.state === 'lost' ? small('Cancel', async () => { if (await send('/api/trade/cancel', {id: t.id})) loadTrades(); }, {'aria-label': `Cancel the trade of ${t.account}`}) : null,
+        going ? null : small('Use again', () => fillTrade(t), {'aria-label': `Fill in the form with this trade of ${t.account}`})));
+  });
+  const now = JSON.stringify([trades, data.vms.map(v => [v.vm, v.state]), data.rotations.map(r => [r.vm, r.running, r.doing, r.waiting])]);
+  if (now === tradesDrawn) return;                            // or a button could vanish under your finger
+  tradesDrawn = now;
+  $('trade-list').replaceChildren(rows.length ? el('table', {className: 'cards'},
+    el('thead', {}, el('tr', {}, ...['Account', 'Trade', 'Status', ''].map(t => el('th', {}, t)))), el('tbody', {}, ...rows)) : el('p', {className: 'muted'}, 'No trades yet.'));
+}
+async function loadTrades() {
+  clearTimeout(tradeTimer);
+  if (!onTrades()) return;
+  try {
+    if (!itemNames.size) {
+      const names = (await (await fetch('/api/items')).json()).names;
+      itemNames = new Map(names.map(n => [n.toLowerCase(), n]));
+      $('item-names').replaceChildren(...names.map(value => el('option', {value})));
+    }
+    const r = await fetch('/api/trades');
+    if (r.ok) { trades = await r.json(); if (data) drawTrades(); }
+  } catch (e) { /* load() says so when the dashboard is gone */ }
+  clearTimeout(tradeTimer);
+  tradeTimer = setTimeout(loadTrades, 3000);
+}
+const wayOf = () => document.querySelector('input[name=way]:checked').value;
+function setWay(way) {
+  for (const r of document.getElementsByName('way')) r.checked = r.value === way;
+  $('trade-gives').hidden = way !== 'gives'; $('trade-gets').hidden = way === 'gives';
+}
+function fillTrade(t) {
+  pickTrader(t.account, t.vm); $('trade-partner').value = t.partner; $('trade-world').value = t.world || '';
+  setWay(t.items.length ? 'gives' : 'gets');
+  $('trade-items').replaceChildren();
+  for (const i of t.items.length ? t.items : [{name: '', amount: 0}]) addItem(i.name, i.name ? (i.amount == null ? 'all' : count(i.amount)) : '');
+  $('trade-note').textContent = 'Filled in. Check it, then start.'; $('trade-account').focus();
+}
+async function startTrade() {
+  const note = text => { $('trade-note').textContent = text; }, items = [];
+  const [account, vm] = JSON.parse($('trade-account').value), partner = $('trade-partner').value.trim();
+  if (key(account) === key(partner)) return note('The account and your main are the same.');
+  if (wayOf() === 'gives') {
+    for (const row of $('trade-items').children) {
+      const name = row.querySelector('.what').value.trim().replace(/\s+/g, ' '), many = row.querySelector('.many'), amount = amountOf(many.value);
+      if (!name && !many.value.trim()) continue;
+      if (!name) { row.querySelector('.what').focus(); return note('Type the name of the item.'); }
+      if (amount === undefined) { many.focus(); return note(`Type how many ${name}: 500, 10k, 1.5m or all.`); }
+      items.push({name: itemNames.get(name.toLowerCase()) || name, amount});
+    }
+    if (!items.length) return note('Type an item and an amount, or choose "I give it items".');
+  }
+  const world = $('trade-world').value.trim();
+  if (!await send('/api/trade/new', {vm, account, partner, world: world ? +world : null, items})) return note('Not started.');
+  note(''); problem('');
+  try { localStorage.setItem('tradePartner', partner); } catch (e) { /* only not remembered */ }
+  $('trade-items').replaceChildren(); addItem();
+  load(); loadTrades();
+}
+$('trade-form').addEventListener('submit', e => { e.preventDefault(); startTrade(); });
+$('trade-more').addEventListener('click', () => addItem().focus());
+for (const r of document.getElementsByName('way')) r.addEventListener('change', () => setWay(r.value));
+try { $('trade-partner').value = localStorage.getItem('tradePartner') || ''; } catch (e) { /* type it */ }
+addItem();
+addEventListener('hashchange', showTab);
+showTab();
+
 let listEdited = false;
 async function saveList(names) {
   if (!await send('/api/list', {names})) return;
@@ -743,6 +927,7 @@ function draw() {
   const busy = document.activeElement;
   if (!(busy.type === 'date' && $('accounts').contains(busy))) drawAccounts();
   if (!$('rotations').contains(busy) && !$('everywhere').contains(busy)) drawRotations();              // don't close a list you're using
+  if (onTrades()) drawTrades();
   drawVms(); drawSkills(); drawTimeline(); drawHistory(); drawPhones();
   const calls = data.rotations.filter(v => v.running && v.doing.what === 'hold').map(v => v.vm);
   document.title = (calls.length ? `(${calls.join(', ')} waiting) ` : '') + 'Account dashboard';

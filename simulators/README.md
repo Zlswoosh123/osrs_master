@@ -23,6 +23,8 @@ They need Linux (WSL is fine; the Windows parts are replaced by stand-ins), Pyth
 | `sim_degrime.py` | `herb_clean`, both ways of cleaning | scenario, seed, hours |
 | `sim_fruit_basket.py` | `fruit_basket` | scenario, seed, hours |
 | `sim_trade.py` | `trade_all` | scenario, seed |
+| `sim_supply_trade.py` | `supply_trade`: bank search, trade request, both trade screens | scenario, seed |
+| `sim_trades.py` | the Trades tab with a real dashboard server, `rotate.py` on one VM and a VM without rotation (port 8768) | |
 | `sim_rotation.py` | `rotate.py` steered by a real dashboard server | |
 | `sim_saved_rotations.py` | making, editing and switching saved rotations, on the VM and from the dashboard (port 8766) | |
 | `sim_log.py` | what a script prints reaches the dashboard, also after a restart of it or a crash of the script (port 8767) | |

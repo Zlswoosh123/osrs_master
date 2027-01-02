@@ -2,7 +2,7 @@
 Tell the dashboard on the main PC what this VM is running (see dashboard.py).
 
     python run_report.py setup ADDRESSES KEY --vm NAME   # once per VM; dashboard.py prints this line
-    python run_report.py autostart                       # once: also show when this VM is on but idle
+    python run_report.py autostart                       # once, and after an update: show when this VM is on but idle, do trades
     python run_report.py import                          # once: send the runs already in logs/
     python run_report.py test                            # can this VM reach the dashboard?
     python run_report.py clear-logs                      # delete this VM's old logs (asks first)
@@ -11,7 +11,8 @@ Nothing else to do: every script that keeps a session log (functions2.start_sess
 then reports its start, a progress update every minute, and why it stopped (with a picture
 of the game if it wasn't supposed to). A VM that was
 never set up reports nothing and runs as before. `setup` also does `autostart`: a small
-program that starts with Windows and tells the dashboard twice a minute that this VM is on.
+program that starts with Windows and tells the dashboard every few seconds that this VM is on. When
+nothing else runs here, it also does the trades you ask for on the dashboard (supply_trade.py).
 
 The scripts never wait for the dashboard. If the PC can't be reached, the run is kept in
 run_reports_unsent/ and sent the next time a script on this VM gets through.
@@ -41,7 +42,7 @@ UNSENT = os.path.join(HERE, 'run_reports_unsent')
 LOG_DIR = os.path.join(HERE, 'logs')
 DEFAULT_PORT = 8765
 EVERY_SECONDS = 60
-HERE_SECONDS = 30               # how often a VM says that it is on
+HERE_SECONDS = 10               # how often a VM says that it is on, and asks for a trade to do
 HERE_PORT = 8764                # held on this VM only, so the program runs once
 TIMEOUT = 3                     # seconds to wait for each address
 CLEAR_KEEP_SECONDS = 600        # clear-logs leaves files this new alone
@@ -587,6 +588,40 @@ def clear_logs():
     print(f'Deleted {deleted} file(s).' + (f' Kept {recent} that are in use or only minutes old.' if recent else ''))
 
 
+# ------------------------------------------------------------------ trades asked for on the dashboard
+def trade_word(config, trade_id, state, text=''):
+    """Tell the dashboard about a trade. state: 'claim' (may this VM start it?), 'running', 'done',
+    'failed' or 'cancelled'. Returns True if it has to stop. Raises Refused, OSError or HTTPException."""
+    _, answer = ask(config, '/api/trade/update', {'vm': config['vm'], 'id': trade_id, 'state': state, 'text': text})
+    return bool(json.loads(answer)['cancel'])
+
+
+def trade_over(config, trade, text):
+    """A trade that didn't get to report its own end. If it did, this changes nothing."""
+    try:
+        trade_word(config, trade['id'], 'failed', text)
+    except (OSError, http.client.HTTPException, Refused, ValueError, KeyError):
+        pass                                # the dashboard notices that nothing comes any more
+
+
+def trade_environment(trade):
+    """For supply_trade.py."""
+    return dict(os.environ, OSRS_TRADE=json.dumps(trade), OSRS_ACCOUNT=trade['account'], PYTHONUNBUFFERED='1')
+
+
+def start_trade(config, trade):
+    """Nothing else runs on this VM: start supply_trade.py in a window of its own. Returns it, or None."""
+    if trade_word(config, trade['id'], 'claim', 'Starting on the VM'):
+        return None
+    try:
+        python = os.path.join(os.path.dirname(sys.executable), 'python.exe') if os.name == 'nt' else sys.executable
+        return subprocess.Popen([python, 'supply_trade.py'], cwd=HERE, env=trade_environment(trade),
+                                creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
+    except OSError as error:
+        trade_over(config, trade, f'could not start supply_trade.py: {error}')
+        return None
+
+
 # ------------------------------------------------------------------ "this VM is on"
 def say_here():
     """Runs in the background, for as long as this VM is on."""
@@ -595,12 +630,19 @@ def say_here():
         lock.bind(('127.0.0.1', HERE_PORT))
     except OSError:
         return                              # already running
+    child = trade = None
     while True:
         config = load_config()              # every time: setup may have been run again
         try:
             if config:
-                post(config, '/api/here', {'vm': config['vm']})
-        except (OSError, http.client.HTTPException, Refused):
+                if child and child.poll() is not None:
+                    trade_over(config, trade, f'the trade script ended with code {child.returncode}')
+                    child = None
+                _, text = ask(config, '/api/here', {'vm': config['vm'], 'trades': not child}, 100_000)
+                trade = json.loads(text).get('trade') or trade      # none from an older dashboard
+                if json.loads(text).get('trade'):
+                    child = start_trade(config, trade)
+        except (OSError, http.client.HTTPException, Refused, ValueError, KeyError, AttributeError):
             pass                            # the main PC is off or updating: keep trying
         time.sleep(HERE_SECONDS)
 
@@ -615,6 +657,11 @@ def autostart():
                         'osrs_vm_is_on.bat')
     with open(path, 'w') as f:
         f.write(f'@start "" "{python}" "{program}" here\n')
+    # a copy from before an update would keep running until the next restart of Windows
+    subprocess.run(['powershell', '-NoProfile', '-Command',
+                    "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | "
+                    "Where-Object { $_.CommandLine -like '*run_report.py* here*' } | "
+                    "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)
     subprocess.Popen([python, program, 'here'], cwd=HERE,
                      creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
     print('The dashboard now sees when this VM is on, also with nothing running. It starts with '

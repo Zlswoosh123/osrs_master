@@ -61,6 +61,7 @@ class Game:
     def on_key(s,k): pass
     def on_logout(s): pass
     def paint(s,d): pass
+    def ready(s): pass                  # everything of go() is in place, the script starts next
     def paint_key(s): return ()
     def hover_text(s): return 0        # width of the hover text where the pointer is now
     locked=()
@@ -91,7 +92,7 @@ class Game:
                 d[722:750,695:745]=(25,30,110)
                 for i,k in s.inv.items():
                     x1,x2,y1,y2=f2.inventory_spots[i]; q=s.spr[k]; h,w=q.shape[:2]
-                    X,Y=x1+13-w//2,y1+11-h//2
+                    X,Y=int(x1)+13-w//2,int(y1)+11-h//2
                     if s.selected==i:
                         a=np.pad(q[...,3]>127,2); o=cv2.dilate(a.astype(np.uint8),np.ones((3,3),np.uint8)).astype(bool)&~a
                         d[Y-2:Y+h+2,X-2:X+w+2][o]=255
@@ -198,6 +199,7 @@ class Game:
             f2.SessionLog.close=close
         out=sys.stdout
         if '-v' not in sys.argv: sys.stdout=open('out.txt','w')
+        s.ready()
         try: runpy.run_path(f'{R}/{s.script}.py',run_name='__main__')
         except BaseException as e: s.end=f'CRASH {e!r}'; import traceback; traceback.print_exc()
         finally:

@@ -4,7 +4,7 @@ the one-time `python run_report.py setup ...` line that dashboard.py prints).
 
 Every few seconds a background thread tells the dashboard who is playing, whose turn is next
 and which scripts and presets this VM has, and gets back what you changed on the page:
-another script or preset, hold, "play again today", or another saved rotation. Changes are written to rotation.json
+another script or preset, hold, "play again today", another saved rotation, or a trade. Changes are written to rotation.json
 here, so they stay when the main PC is off. Without the dashboard the rotation runs as before.
 """
 import http.client
@@ -29,6 +29,8 @@ class Link:
         self.done = []                      # ids of changes carried out, until the dashboard knows
         self.seen = set()                   # ids carried out since the start, never done twice
         self.notes = {}                     # account ('' = the rotations themselves) -> why the last change wasn't possible
+        self.trade = None                   # asked for on the Trades tab and not started yet
+        self.trades_seen = set()            # ids started since the start, never done twice
         self.problem = None
         self._wake = threading.Event()
         self._one = threading.Lock()
@@ -43,6 +45,14 @@ class Link:
     def tell(self):
         """Something changed here: let the page know now."""
         self._wake.set()
+
+    def take_trade(self):
+        """The trade to do now, or None."""
+        with self._one:
+            trade, self.trade = self.trade, None
+            if trade:
+                self.trades_seen.add(trade['id'])
+        return trade
 
     def close(self):
         """The rotation ends."""
@@ -79,9 +89,13 @@ class Link:
         done = list(self.done)
         info = dict(self.status(), notes=dict(self.notes))
         _, text = run_report.ask(self.config, '/api/rotation',
-                                 {'vm': self.config['vm'], 'rotation': info, 'done': done}, 1_000_000)
+                                 {'vm': self.config['vm'], 'rotation': info, 'done': done, 'trades': True}, 1_000_000)
         self.done = [i for i in self.done if i not in done]
-        orders = json.loads(text)['orders']
+        answer = json.loads(text)
+        orders, trade = answer['orders'], answer.get('trade')       # an older dashboard has no trades
+        self.trade = trade if trade and trade['id'] not in self.trades_seen else None
+        if self.trade:
+            self.changed.set()
         for account in {order['account'] for order in orders if order['id'] not in self.seen}:
             self.notes.pop(account, None)
         for order in orders:
